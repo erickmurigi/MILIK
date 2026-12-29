@@ -1,155 +1,148 @@
-import React, { useMemo, useEffect } from "react";
-import { useTabState } from "../../hooks/useTabState";
+import React, { useCallback, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FaBoxOpen, FaExclamationTriangle, FaFileInvoice, FaRedoAlt } from "react-icons/fa";
-import { toast } from "react-toastify";
+import { FaFileInvoice, FaPrint, FaRedoAlt } from "react-icons/fa";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { inventoryApi } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import AppSelect from "../../components/common/AppSelect";
+import { useTabState } from "../../hooks/useTabState";
+import { inventoryApi, normalizeList } from "../../services/inventoryApi";
+import { Pill, cell, cellLast, actionBtn } from "./invUi";
+import { activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
+import { printInvList } from "./invPrint";
 
-const Pill = ({ children, color }) => (
-  <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase ${color}`}>{children}</span>
-);
+const NS = "/inventory/low-stock";
+const COLUMNS = [
+  { label: "Product" },
+  { label: "Category", width: "13%" },
+  { label: "On hand", align: "right", width: "11%" },
+  { label: "Reorder at", align: "right", width: "10%" },
+  { label: "Short by", align: "right", width: "9%" },
+  { label: "Suggest order", align: "right", width: "11%" },
+  { label: "Status", width: "8%" },
+];
+
+// Suggested order: enough to bring stock up to twice the reorder level (a simple, explainable rule).
+const suggestQty = (i) => Math.max(Math.ceil(i.reorderLevel * 2 - i.balance), Math.ceil(i.deficit || 0), 1);
 
 const InvLowStock = () => {
   const navigate = useNavigate();
-  const [categoryFilter, setCategoryFilter] = useTabState("/inventory/low-stock:categoryFilter", "");
+  const company = useSelector(selectCurrentCompany);
+  const business = activeBusinessId(company);
+  const [category, setCategory] = useTabState(`${NS}:category`, "");
+  const [search, setSearch] = useTabState(`${NS}:search`, "");
+  const [selected, setSelected] = useState(() => new Set());
 
-  const { data: rawItems = [], isLoading: loading, error, refetch } = useQuery({
-    queryKey: ["inv-low-stock"],
-    queryFn: async () => {
-      const res = await inventoryApi.getLowStock();
-      return Array.isArray(res) ? res : (res?.data ?? []);
-    },
+  const { data, isFetching, refetch } = useQuery({
+    queryKey: ["inv-low-stock", business],
+    queryFn: ({ signal }) => inventoryApi.getLowStock({}, { signal }),
+    enabled: !!business,
+    placeholderData: (prev) => prev,
+  });
+  const all = useMemo(() => normalizeList(data, "data").map((i) => ({ ...i, _id: String(i.product?._id) })), [data]);
+  const categories = useMemo(() => [...new Set(all.map((i) => i.product?.category?.name).filter(Boolean))].sort().map((c) => ({ value: c, label: c })), [all]);
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return all.filter((i) => (!category || i.product?.category?.name === category)
+      && (!q || `${i.product?.name} ${i.product?.sku || ""}`.toLowerCase().includes(q)));
+  }, [all, category, search]);
+  const outCount = useMemo(() => rows.filter((i) => i.balance <= 0).length, [rows]);
+  const orderValue = useMemo(() => rows.reduce((s, i) => s + suggestQty(i) * Number(i.product?.costPrice || 0), 0), [rows]);
+
+  const toggleRow = useCallback((r) => setSelected((p) => { const n = new Set(p); if (n.has(r._id)) n.delete(r._id); else n.add(r._id); return n; }), []);
+  const allChecked = rows.length > 0 && rows.every((r) => selected.has(r._id));
+  const toggleAll = () => setSelected(() => (allChecked ? new Set() : new Set(rows.map((r) => r._id))));
+
+  const orderItems = useCallback((items) => {
+    navigate("/inventory/purchase-orders", {
+      state: { newPoLines: items.map((i) => ({ product: i.product._id, name: i.product.name, qty: suggestQty(i), unitCost: Number(i.product.costPrice || 0) })) },
+    });
+  }, [navigate]);
+
+  const renderRow = useCallback((i) => {
+    const out = i.balance <= 0;
+    return (
+      <>
+        <td className={`${cell} truncate normal-case`}>
+          <span className="font-semibold text-slate-900">{i.product?.name}</span>
+          {i.product?.sku && <span className="ml-1.5 text-slate-500">· {i.product.sku}</span>}
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{i.product?.category?.name || "-"}</td>
+        <td className={`${cell} text-right font-semibold tabular-nums ${out ? "text-red-600" : "text-slate-900"}`}>{fmtQty(i.balance)}<span className="ml-1 font-normal normal-case text-slate-500">{i.product?.unitOfMeasure}</span></td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtQty(i.reorderLevel)}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-900`}>{i.deficit > 0 ? fmtQty(i.deficit) : "-"}</td>
+        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`} title={`Cost about KES ${fmtAmt(suggestQty(i) * Number(i.product?.costPrice || 0))}`}>{fmtQty(suggestQty(i))}</td>
+        <td className={cellLast}><Pill tone={out ? "red" : "amber"}>{out ? "Out" : "Low"}</Pill></td>
+      </>
+    );
+  }, []);
+
+  const renderActions = useCallback((i) => (
+    <div className="flex justify-end">
+      <button type="button" title="Order this item" onClick={() => orderItems([i])} className={actionBtn}><FaFileInvoice size={11} /></button>
+    </div>
+  ), [orderItems]);
+
+  const selectedRows = rows.filter((r) => selected.has(r._id));
+  const print = () => printInvList({
+    title: "Low Stock & Reorder List",
+    company,
+    filters: [["Category", category || "All categories"], ["Search", search]],
+    summaryItems: [["Low", String(rows.length - outCount)], ["Out of stock", String(outCount), outCount ? "neg" : ""], ["Suggested order", `KES ${fmtAmt(orderValue)}`]],
+    columns: [
+      { label: "Product", value: (i) => [i.product?.name, i.product?.sku].filter(Boolean).join(" · ") },
+      { label: "Category", value: (i) => i.product?.category?.name || "" },
+      { label: "On hand", align: "right", value: (i) => fmtQty(i.balance) },
+      { label: "Reorder at", align: "right", value: (i) => fmtQty(i.reorderLevel) },
+      { label: "Suggest order", align: "right", bold: true, value: (i) => fmtQty(suggestQty(i)) },
+      { label: "Est. cost (KES)", align: "right", value: (i) => fmtAmt(suggestQty(i) * Number(i.product?.costPrice || 0)), sum: (i) => suggestQty(i) * Number(i.product?.costPrice || 0), format: fmtAmt },
+      { label: "Status", value: (i) => (i.balance <= 0 ? "Out" : "Low"), tone: (i) => (i.balance <= 0 ? "neg" : "") },
+    ],
+    rows: selectedRows.length ? selectedRows : rows,
+    noun: ["product", "products"],
   });
 
-  useEffect(() => { if (error) toast.error("Failed to load low-stock report"); }, [error]);
-
-  const categories = useMemo(
-    () => [...new Set(rawItems.map((i) => i.product?.category?.name).filter(Boolean))].sort(),
-    [rawItems]
-  );
-
-  const items = useMemo(
-    () => categoryFilter ? rawItems.filter((i) => i.product?.category?.name === categoryFilter) : rawItems,
-    [rawItems, categoryFilter]
-  );
-
-  const outCount = useMemo(() => items.filter((i) => i.balance <= 0).length, [items]);
-  const lowCount = useMemo(() => items.filter((i) => i.balance > 0 && i.balance <= i.reorderLevel).length, [items]);
-
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Filter + action strip */}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-          <AppSelect value={categoryFilter} onChange={(v) => setCategoryFilter(v ?? "")} options={categories.map((c) => ({ value: c, label: c }))} placeholder="All Categories" clearable size="sm" />
-          {outCount > 0 && (
-            <span className="text-[11px] font-bold uppercase tracking-wide text-red-600">
-              Out of Stock: <strong>{outCount}</strong>
-            </span>
-          )}
-          {lowCount > 0 && (
-            <span className="text-[11px] font-bold uppercase tracking-wide text-amber-600">
-              Below Reorder: <strong>{lowCount}</strong>
-            </span>
-          )}
-          <div className="ml-auto flex items-center gap-1.5">
-            <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaRedoAlt className={loading ? "animate-spin" : ""} />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate("/inventory/purchase-orders")}
-              className="inline-flex h-7 items-center gap-1.5 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]"
-            >
-              <FaFileInvoice className="text-[9px]" /> Create PO
-            </button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[750px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Product</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Category</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Unit</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Balance</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Reorder Level</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Deficit</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="px-3 py-12 text-center text-slate-400">Loading…</td>
-                </tr>
-              ) : !items.length ? (
-                <tr>
-                  <td colSpan={8} className="px-3 py-16 text-center">
-                    <FaBoxOpen className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">
-                      {categoryFilter ? "No low-stock alerts for this category" : "All products are above reorder level"}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      Set a reorder level on products to receive alerts here.
-                    </p>
-                  </td>
-                </tr>
-              ) : items.map(({ product: p, balance, reorderLevel, deficit }) => {
-                const isOut  = balance <= 0;
-                const isLow  = !isOut && balance <= reorderLevel;
-                return (
-                  <tr key={p._id} className={`border-b border-slate-100 hover:bg-slate-50 ${isOut ? "bg-red-50/40" : isLow ? "bg-amber-50/30" : ""}`}>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-1.5 font-semibold text-slate-800">
-                        <FaExclamationTriangle className={`shrink-0 text-[10px] ${isOut ? "text-red-500" : "text-amber-500"}`} />
-                        {p.name}
-                      </div>
-                      {p.sku && <div className="font-mono text-[10px] text-slate-400">{p.sku}</div>}
-                    </td>
-                    <td className="px-3 py-2 text-slate-500">{p.category?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-500">{p.unitOfMeasure || "—"}</td>
-                    <td className={`px-3 py-2 text-right font-extrabold ${isOut ? "text-red-600" : "text-amber-600"}`}>
-                      {balance}
-                    </td>
-                    <td className="px-3 py-2 text-right text-slate-600">{reorderLevel}</td>
-                    <td className={`px-3 py-2 text-right font-bold ${deficit > 0 ? "text-red-600" : "text-slate-400"}`}>
-                      {deficit > 0 ? deficit : "—"}
-                    </td>
-                    <td className="px-3 py-2">
-                      {isOut
-                        ? <Pill color="border-red-200 bg-red-50 text-red-700">Out of Stock</Pill>
-                        : <Pill color="border-amber-200 bg-amber-50 text-amber-700">Low Stock</Pill>}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => navigate("/inventory/adjustments")}
-                          className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]"
-                        >
-                          Adjust
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate("/inventory/purchase-orders")}
-                          className="inline-flex items-center gap-1 border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 hover:bg-amber-100"
-                        >
-                          Order
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Low" value={rows.length - outCount} />
+        <ListToolbar.Stat label="Out of stock" value={outCount} tone={outCount ? "warn" : "neutral"} />
+        <ListToolbar.Stat label="Suggested order" value={`KES ${fmtAmt(orderValue)}`} title="Suggested quantities × average cost" />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[180px]" placeholder="Product or SKU…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <AppSelect value={category} onChange={(v) => setCategory(v ?? "")} options={categories} placeholder="All categories" clearable compact />
+        {(search || category) && <ListToolbar.Button onClick={() => { setSearch(""); setCategory(""); }} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => refetch()} icon={FaRedoAlt} variant="outline" iconClassName={isFetching ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={print} icon={FaPrint} variant="outline" disabled={!rows.length}>Print</ListToolbar.Button>
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => orderItems(selectedRows.length ? selectedRows : rows)} icon={FaFileInvoice} disabled={!rows.length}>
+          {selectedRows.length ? `Order ${selectedRows.length} selected` : "Order all"}
+        </ListToolbar.Button>
+      </ListToolbar>
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={isFetching && !data}
+          refreshing={isFetching && !!data}
+          tableFixed
+          minWidth="860px"
+          actionsWidth="84px"
+          empty={search || category ? "Nothing low in this filter." : "Everything is above its reorder level. Set reorder levels on products to get alerts here."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={selectedRows.length > 0 && !allChecked}
+          onCheckAll={toggleAll}
+          isChecked={(r) => selected.has(r._id)}
+          onCheckRow={toggleRow}
+          onRowClick={toggleRow}
+        />
       </div>
     </InventoryShell>
   );

@@ -6,11 +6,16 @@ import {
   resolveActiveBusinessId,
   currentUserId,
   escapeRegex,
-  parseDateRange,
+  dayRangeFilter,
 } from "../services/inventoryScope.js";
 import { andInto, movementSearchFilter } from "../services/inventorySearch.js";
-import { postStockEntry, getStockBalance as computeBalance } from "../services/stockLedger.js";
-import { postStockAdjustmentLedger } from "../services/inventoryAccountingService.js";
+import InvStockLevel from "../models/InvStockLevel.js";
+import "../models/InvCategory.js"; // registers the model getLowStock populates
+import {
+  postStockEntry, getStockBalance as computeBalance, runInvTransaction, getProductTotals, ensureBusinessSeeded,
+} from "../services/stockLedger.js";
+import { postStockAdjustmentLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import { assertOwnedRefs } from "../services/ownership.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
 const MANUAL_TYPES = new Set(["adjustment", "writeoff", "opening", "return"]);
@@ -33,34 +38,65 @@ export const listStockMovements = async (req, res, next) => {
     if (req.query.reference) {
       filter.reference = new RegExp(escapeRegex(String(req.query.reference).trim()), "i");
     }
-    if (req.query.date) {
-      const { start, end } = parseDateRange(req.query.date);
-      filter.createdAt = { $gte: start, $lt: end };
-    } else if (req.query.from || req.query.to) {
-      filter.createdAt = {};
-      if (req.query.from) filter.createdAt.$gte = new Date(req.query.from);
-      if (req.query.to) filter.createdAt.$lte = new Date(req.query.to);
-    }
+    const dayRange = dayRangeFilter(req.query);
+    if (dayRange) filter.createdAt = dayRange;
     // free-text search: reference / notes, or the product's name / SKU / barcode
     andInto(filter, await movementSearchFilter(business, req.query.search));
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
+    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
+    const SORT = { createdAt: -1, _id: -1 };
 
-    const [entries, total] = await Promise.all([
+    // Stock card: one product (optionally one location) with no other filter → every row carries the
+    // balance after it, worked out from the whole history, so page 2 doesn't restart from zero.
+    const stockCard = !!filter.product && Object.keys(filter).every((k) => ["business", "product", "location"].includes(k));
+    const aggMatch = stockCard ? {
+      business: new mongoose.Types.ObjectId(String(business)),
+      product: new mongoose.Types.ObjectId(filter.product),
+      ...(filter.location ? { location: new mongoose.Types.ObjectId(filter.location) } : {}),
+    } : null;
+    const sumQty = (pipeline) => InvStockEntry.aggregate([{ $match: aggMatch }, ...pipeline, { $group: { _id: null, qty: { $sum: "$qty" } } }])
+      .then(([r]) => Number(r?.qty || 0));
+
+    const [entries, total, allQty, newerQty] = await Promise.all([
       InvStockEntry.find(filter)
         .populate("location", "name type")
         .populate("product", "name sku unitOfMeasure")
         .populate("createdBy", "name username surname otherNames")
-        .sort({ createdAt: -1 })
+        .sort(SORT)
         .skip(skip)
         .limit(limit)
         .lean(),
       InvStockEntry.countDocuments(filter),
+      stockCard ? sumQty([]) : null,
+      stockCard && skip > 0 ? sumQty([{ $sort: SORT }, { $limit: skip }]) : 0,
     ]);
 
-    res.json({ success: true, data: entries, total, page, pages: Math.ceil(total / limit) });
+    let summary = null;
+    if (stockCard) {
+      let running = Math.round((allQty - newerQty) * 1e6) / 1e6;
+      for (const e of entries) {
+        e.balanceAfter = running;
+        running = Math.round((running - Number(e.qty || 0)) * 1e6) / 1e6;
+      }
+      summary = { balance: allQty };
+    } else if (req.query.summary) {
+      // toolbar figures over the whole filter: value of stock in and out (at cost)
+      const match = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
+      for (const k of ["location", "product"]) if (typeof match[k] === "string") match[k] = new mongoose.Types.ObjectId(match[k]);
+      const [agg] = await InvStockEntry.aggregate([
+        { $match: match },
+        { $group: {
+          _id: null,
+          valueIn: { $sum: { $cond: [{ $gt: ["$qty", 0] }, "$totalCost", 0] } },
+          valueOut: { $sum: { $cond: [{ $lt: ["$qty", 0] }, "$totalCost", 0] } },
+        } },
+      ]);
+      summary = { valueIn: Math.round(Number(agg?.valueIn || 0) * 100) / 100, valueOut: Math.round(Number(agg?.valueOut || 0) * 100) / 100 };
+    }
+
+    res.json({ success: true, data: entries, total, page, pages: Math.ceil(total / limit), summary });
   } catch (err) {
     next(err);
   }
@@ -85,12 +121,14 @@ export const getProductBalance = async (req, res, next) => {
   }
 };
 
-// Manual stock entry: adjustment, write-off, opening stock
+// Manual stock entry: adjustment, write-off, opening stock, customer return. One transaction: the
+// stock move, its cost and its journal. Stock going out always leaves at the average cost (a typed
+// cost would make the books disagree with the valuation); a write-off always takes stock OUT.
 export const createManualEntry = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { location, product, type, qty, unitCost, reference, batch, expiryDate, notes } = req.body;
+    const { location, product, type, unitCost, reference, batch, expiryDate, notes } = req.body;
 
     if (!location || !mongoose.Types.ObjectId.isValid(String(location))) {
       throw createError(400, "Valid location is required");
@@ -101,35 +139,42 @@ export const createManualEntry = async (req, res, next) => {
     if (!type || !MANUAL_TYPES.has(type)) {
       throw createError(400, `Type must be one of: ${[...MANUAL_TYPES].join(", ")}`);
     }
-    if (qty === undefined || qty === null || Number(qty) === 0) {
-      throw createError(400, "Qty cannot be zero");
+    const rawQty = Number(req.body.qty);
+    if (!Number.isFinite(rawQty) || rawQty === 0) throw createError(400, "Qty must be a number other than zero");
+    if (unitCost !== undefined && unitCost !== null && unitCost !== "" && !(Number(unitCost) >= 0)) {
+      throw createError(400, "Unit cost cannot be negative");
     }
-    if (isNaN(Number(qty))) throw createError(400, "Qty must be a number");
-    if (unitCost !== undefined && Number(unitCost) < 0) throw createError(400, "Unit cost cannot be negative");
+    const qty = type === "writeoff" ? -Math.abs(rawQty) : rawQty;
+    if ((type === "opening" || type === "return") && qty < 0) {
+      throw createError(400, `${type === "opening" ? "Opening stock" : "A return"} must be a positive quantity`);
+    }
 
+    await assertOwnedRefs(business, { locations: [location] });
     const invProduct = await InvProduct.findOne({ _id: product, business, active: true }).lean();
     if (!invProduct) throw createError(404, "Product not found");
+    if (!invProduct.trackStock) throw createError(400, `${invProduct.name} is not stock-tracked`);
+    const typedCost = unitCost !== undefined && unitCost !== null && unitCost !== "" ? Number(unitCost) : null;
 
-    const entry = await postStockEntry({
-      business,
-      location: String(location),
-      product: String(product),
-      type,
-      qty: Number(qty),
-      unitCost: Number(unitCost || invProduct.costPrice || 0),
-      reference: reference ? String(reference).trim() : `MANUAL-${type.toUpperCase()}`,
-      batch: batch ? String(batch).trim() : "",
-      expiryDate: expiryDate ? new Date(expiryDate) : null,
-      notes: notes ? String(notes).trim() : "",
-      createdBy: userId,
+    const { entry, touched } = await runInvTransaction(async (txn) => {
+      const entry = await postStockEntry({
+        session: txn,
+        business,
+        location: String(location),
+        product: String(product),
+        type,
+        qty,
+        unitCost: qty > 0 ? (typedCost ?? (Number(invProduct.costPrice) || 0)) : undefined,
+        reference: reference ? String(reference).trim() : `MANUAL-${type.toUpperCase()}`,
+        batch: batch ? String(batch).trim() : "",
+        expiryDate: expiryDate ? new Date(expiryDate) : null,
+        notes: notes ? String(notes).trim() : "",
+        createdBy: userId,
+      });
+      const touched = await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId, session: txn });
+      return { entry, touched };
     });
 
-    try {
-      await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId });
-    } catch (err) {
-      console.error("[INV GL] postStockAdjustmentLedger failed:", err);
-    }
-
+    await refreshInvBalances(business, touched);
     const newBalance = await computeBalance(business, String(location), String(product));
 
     if (type === "writeoff" || type === "adjustment") {
@@ -141,8 +186,8 @@ export const createManualEntry = async (req, res, next) => {
         targetType: "InvProduct",
         targetId: product,
         targetName: invProduct.name || String(product),
-        message: `${type === "writeoff" ? "Wrote off" : "Adjusted"} ${Math.abs(Number(qty))} unit(s) of ${invProduct.name}${notes ? `: ${notes}` : ""}`,
-        metadata: { qty: Number(qty), unitCost: Number(unitCost || invProduct.costPrice || 0), location: String(location) },
+        message: `${type === "writeoff" ? "Wrote off" : "Adjusted"} ${Math.abs(qty)} unit(s) of ${invProduct.name}${notes ? `: ${notes}` : ""}`,
+        metadata: { qty, unitCost: entry.unitCost, location: String(location) },
       });
     }
 
@@ -152,37 +197,22 @@ export const createManualEntry = async (req, res, next) => {
   }
 };
 
-// Low-stock alert: products where balance ≤ reorderLevel (and reorderLevel > 0)
+// Low stock: tracked products with a reorder level whose total on hand (every location) is at or below
+// it — including products that have never had any stock at all (those were missed before).
 export const getLowStock = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-
-    const balances = await InvStockEntry.aggregate([
-      { $match: { business: new mongoose.Types.ObjectId(String(business)) } },
-      { $group: { _id: "$product", balance: { $sum: "$qty" } } },
-    ]);
-
-    if (!balances.length) return res.json({ success: true, data: [], total: 0 });
-
-    const productIds = balances.map((b) => b._id);
-    const products = await InvProduct.find({
-      _id: { $in: productIds },
-      business,
-      trackStock: true,
-      reorderLevel: { $gt: 0 },
-    })
+    const products = await InvProduct.find({ business, active: true, trackStock: true, reorderLevel: { $gt: 0 } })
       .populate("category", "name")
       .lean();
+    if (!products.length) return res.json({ success: true, data: [], total: 0 });
 
-    const balanceMap = new Map(balances.map((b) => [String(b._id), b.balance]));
-
+    const totals = await getProductTotals(business, { productIds: products.map((p) => String(p._id)) });
     const items = products
-      .map((p) => ({
-        product: p,
-        balance: balanceMap.get(String(p._id)) ?? 0,
-        reorderLevel: p.reorderLevel,
-        deficit: Math.max(0, p.reorderLevel - (balanceMap.get(String(p._id)) ?? 0)),
-      }))
+      .map((p) => {
+        const balance = totals.get(String(p._id)) ?? 0;
+        return { product: p, balance, reorderLevel: p.reorderLevel, deficit: Math.max(0, p.reorderLevel - balance) };
+      })
       .filter((item) => item.balance <= item.reorderLevel)
       .sort((a, b) => a.balance - b.balance);
 
@@ -192,56 +222,37 @@ export const getLowStock = async (req, res, next) => {
   }
 };
 
-// Stock valuation: balance × cost per product per location
+// Stock valuation: on hand × the product's weighted average cost, per location. This is the figure
+// the Inventory (1300) account carries — the old report used an arbitrary "last" entry cost.
 export const stockValuation = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const locationFilter = req.query.location && mongoose.Types.ObjectId.isValid(String(req.query.location))
-      ? { location: new mongoose.Types.ObjectId(String(req.query.location)) }
-      : {};
+    await ensureBusinessSeeded(business);
+    const match = { business: new mongoose.Types.ObjectId(String(business)), qty: { $gt: 0 } };
+    if (req.query.location && mongoose.Types.ObjectId.isValid(String(req.query.location))) {
+      match.location = new mongoose.Types.ObjectId(String(req.query.location));
+    }
 
-    const rows = await InvStockEntry.aggregate([
-      { $match: { business: new mongoose.Types.ObjectId(String(business)), ...locationFilter } },
-      {
-        $group: {
-          _id: { location: "$location", product: "$product" },
-          balance: { $sum: "$qty" },
-          lastUnitCost: { $last: "$unitCost" },
-        },
-      },
-      { $match: { balance: { $gt: 0 } } },
-      {
-        $lookup: {
-          from: "invproducts",
-          localField: "_id.product",
-          foreignField: "_id",
-          as: "productDoc",
-        },
-      },
-      { $unwind: { path: "$productDoc", preserveNullAndEmptyArrays: false } },
-      {
-        $lookup: {
-          from: "invlocations",
-          localField: "_id.location",
-          foreignField: "_id",
-          as: "locationDoc",
-        },
-      },
-      { $unwind: { path: "$locationDoc", preserveNullAndEmptyArrays: false } },
+    const rows = await InvStockLevel.aggregate([
+      { $match: match },
+      { $lookup: { from: "invproducts", localField: "product", foreignField: "_id", as: "productDoc" } },
+      { $unwind: "$productDoc" },
+      { $lookup: { from: "invlocations", localField: "location", foreignField: "_id", as: "locationDoc" } },
+      { $unwind: "$locationDoc" },
       {
         $project: {
           _id: 0,
-          location: { _id: "$_id.location", name: "$locationDoc.name" },
-          product: { _id: "$_id.product", name: "$productDoc.name", sku: "$productDoc.sku", unitOfMeasure: "$productDoc.unitOfMeasure" },
-          balance: 1,
-          unitCost: "$lastUnitCost",
-          totalValue: { $multiply: ["$balance", "$lastUnitCost"] },
+          location: { _id: "$location", name: "$locationDoc.name" },
+          product: { _id: "$product", name: "$productDoc.name", sku: "$productDoc.sku", unitOfMeasure: "$productDoc.unitOfMeasure" },
+          balance: "$qty",
+          unitCost: { $ifNull: ["$productDoc.costPrice", 0] },
+          totalValue: { $round: [{ $multiply: ["$qty", { $ifNull: ["$productDoc.costPrice", 0] }] }, 2] },
         },
       },
       { $sort: { "location.name": 1, "product.name": 1 } },
     ]);
 
-    const grandTotal = rows.reduce((acc, r) => acc + r.totalValue, 0);
+    const grandTotal = Math.round(rows.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
     res.json({ success: true, data: rows, grandTotal });
   } catch (err) {
     next(err);

@@ -8,7 +8,8 @@ import {
   currentUserId,
   parseBoolean,
 } from "../services/inventoryScope.js";
-import { getMultiLocationBalances } from "../services/stockLedger.js";
+import { getMultiLocationBalances, getProductTotals, runInvTransaction, ensureBusinessSeeded } from "../services/stockLedger.js";
+import { postCostRevaluationLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { andInto, productSearchFilter } from "../services/inventorySearch.js";
 
 export const listProducts = async (req, res, next) => {
@@ -22,21 +23,25 @@ export const listProducts = async (req, res, next) => {
       filter.category = String(req.query.category);
     }
     if (req.query.trackStock !== undefined) filter.trackStock = parseBoolean(req.query.trackStock);
+    if (req.query.vatRate !== undefined && req.query.vatRate !== "" && [0, 8, 16].includes(Number(req.query.vatRate))) {
+      filter.vatRate = Number(req.query.vatRate);
+    }
     // substring, every word must match (name / SKU / barcode / description) - $text only found whole words
     andInto(filter, productSearchFilter(req.query.search));
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
+    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 
-    const [products, total] = await Promise.all([
+    const [products, total, summary] = await Promise.all([
       InvProduct.find(filter)
         .populate("category", "name")
-        .sort({ name: 1 })
+        .sort({ name: 1, _id: 1 })
         .skip(skip)
         .limit(limit)
         .lean(),
       InvProduct.countDocuments(filter),
+      req.query.summary === "1" ? productListSummary(business, filter) : null,
     ]);
 
     // Attach stock on hand: the balance at one location when ?location= is given, otherwise (?withStock=true) the total
@@ -55,11 +60,41 @@ export const listProducts = async (req, res, next) => {
       }
     }
 
-    res.json({ success: true, data: products, total, page, pages: Math.ceil(total / limit) });
+    res.json({ success: true, data: products, total, page, pages: Math.ceil(total / limit), summary });
   } catch (err) {
     next(err);
   }
 };
+
+// Toolbar figures for the products list, over the whole filter (not just the page): stock value
+// (on hand × average cost) and how many tracked products are at or below their reorder level.
+async function productListSummary(business, filter) {
+  await ensureBusinessSeeded(business);
+  // aggregate() does not cast like find(): ids must be ObjectIds here
+  const match = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
+  if (typeof match.category === "string") match.category = new mongoose.Types.ObjectId(match.category);
+  if (match.trackStock === false) return { stockValue: 0, lowStock: 0 };
+  match.trackStock = { $ne: false };
+  const [row] = await InvProduct.aggregate([
+    { $match: match },
+    { $lookup: {
+      from: "invstocklevels",
+      let: { pid: "$_id" },
+      pipeline: [
+        { $match: { $expr: { $and: [{ $eq: ["$business", new mongoose.Types.ObjectId(String(business))] }, { $eq: ["$product", "$$pid"] }] } } },
+        { $group: { _id: null, qty: { $sum: "$qty" } } },
+      ],
+      as: "lv",
+    } },
+    { $addFields: { onHand: { $ifNull: [{ $first: "$lv.qty" }, 0] } } },
+    { $group: {
+      _id: null,
+      stockValue: { $sum: { $multiply: [{ $max: ["$onHand", 0] }, { $ifNull: ["$costPrice", 0] }] } },
+      lowStock: { $sum: { $cond: [{ $and: [{ $ne: ["$active", false] }, { $gt: ["$reorderLevel", 0] }, { $lte: ["$onHand", "$reorderLevel"] }] }, 1, 0] } },
+    } },
+  ]);
+  return { stockValue: Math.round((row?.stockValue || 0) * 100) / 100, lowStock: row?.lowStock || 0 };
+}
 
 export const getProduct = async (req, res, next) => {
   try {
@@ -146,9 +181,13 @@ export const updateProduct = async (req, res, next) => {
     if (b.unitOfMeasure !== undefined) product.unitOfMeasure = String(b.unitOfMeasure).trim() || "pcs";
     if (b.description !== undefined) product.description = String(b.description).trim();
     if (b.imageUrl !== undefined) product.imageUrl = String(b.imageUrl).trim();
+    // Cost is the weighted average the stock engine keeps. A manual change while stock is on hand is a
+    // revaluation and is booked (below) so the Inventory account still equals the stock valuation.
+    let newCost = null;
     if (b.costPrice !== undefined) {
       if (isNaN(Number(b.costPrice)) || Number(b.costPrice) < 0) throw createError(400, "Cost price cannot be negative");
-      product.costPrice = Number(b.costPrice);
+      newCost = Math.round(Number(b.costPrice) * 10000) / 10000;
+      if (newCost === Number(product.costPrice || 0)) newCost = null;
     }
     if (b.sellingPrice !== undefined) {
       if (isNaN(Number(b.sellingPrice)) || Number(b.sellingPrice) < 0) throw createError(400, "Selling price cannot be negative");
@@ -163,7 +202,13 @@ export const updateProduct = async (req, res, next) => {
       if (isNaN(Number(b.reorderLevel)) || Number(b.reorderLevel) < 0) throw createError(400, "Reorder level cannot be negative");
       product.reorderLevel = Number(b.reorderLevel);
     }
-    if (b.trackStock !== undefined) product.trackStock = Boolean(b.trackStock);
+    if (b.trackStock !== undefined && Boolean(b.trackStock) !== Boolean(product.trackStock)) {
+      if (!b.trackStock) {
+        const onHand = (await getProductTotals(business, { productIds: [String(product._id)] })).get(String(product._id)) ?? 0;
+        if (onHand !== 0) throw createError(400, `${product.name} still has ${onHand} in stock — write it off or adjust it to zero before turning off stock tracking`);
+      }
+      product.trackStock = Boolean(b.trackStock);
+    }
     if (b.serialized !== undefined) product.serialized = Boolean(b.serialized);
     if (b.active !== undefined) product.active = Boolean(b.active);
     if (b.category !== undefined) {
@@ -173,6 +218,26 @@ export const updateProduct = async (req, res, next) => {
     }
 
     await product.save();
+
+    if (newCost !== null) {
+      const userId = currentUserId(req);
+      const touched = await runInvTransaction(async (txn) => {
+        const fresh = await InvProduct.findOne({ _id: product._id, business }).select("name sku costPrice").session(txn);
+        const [row] = await InvStockEntry.aggregate([
+          { $match: { business: new mongoose.Types.ObjectId(String(business)), product: product._id } },
+          { $group: { _id: null, qty: { $sum: "$qty" } } },
+        ]).session(txn);
+        const onHand = Math.round(Number(row?.qty ?? 0) * 1000) / 1000;
+        const oldCost = Number(fresh.costPrice || 0);
+        await InvProduct.updateOne({ _id: fresh._id }, { $set: { costPrice: newCost } }, { session: txn });
+        return onHand > 0
+          ? postCostRevaluationLedger({ businessId: business, product: fresh, qtyOnHand: onHand, oldCost, newCost, userId, session: txn })
+          : [];
+      });
+      await refreshInvBalances(business, touched);
+      product.costPrice = newCost;
+    }
+
     res.json({ success: true, data: product });
   } catch (err) {
     next(err);

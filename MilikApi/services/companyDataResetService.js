@@ -100,6 +100,7 @@ const TRANSACTIONS = [
   ["InvSupplierPayment", "Inventory", "Supplier payments"],
   ["InvStockTransfer", "Inventory", "Stock transfers"],
   ["InvStockEntry", "Inventory", "Stock entries"],
+  ["InvStockLevel", "Inventory", "Stock on hand"],
   ["InvPurchaseOrder", "Inventory", "Purchase orders"],
 
   ["HRPayslip", "HR", "Payslips"],

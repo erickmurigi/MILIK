@@ -7,6 +7,7 @@ import { fmtDate } from '../../utils/dates';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const STATUS_BADGE = {
   Pending:   'ess-badge-yellow',
@@ -180,7 +181,7 @@ export default function ESSLeave() {
         <div className="ess-table-wrap">
           {stale && <TableProgressBar />}
           {showSpinner
-            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
             : displayRows.length === 0
               ? <div className="ess-empty">No leave applications found</div>
               : (

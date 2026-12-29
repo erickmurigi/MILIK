@@ -69,7 +69,7 @@ export const downloadPaymentVoucherPdf = async (req, res, next) => {
       company: { ...company, taxPIN: company?.taxPIN || company?.kraPin },
       docType: "Payment Voucher",
       docNumber: voucher.voucherNo,
-      status: { label: voucher.status || "draft", tone: STATUS[voucher.status] || "neutral" },
+      status: { label: (voucher.status || "draft").replace(/^./, (c) => c.toUpperCase()), tone: STATUS[voucher.status] || "neutral" },
       watermark: paid ? "PAID" : voucher.status === "reversed" ? "VOID" : "",
       meta: [
         ["Due date", fmtDate(voucher.dueDate)],
@@ -104,8 +104,10 @@ export const downloadPaymentVoucherPdf = async (req, res, next) => {
       table: voucher.lines?.length
         ? {
             columns: [
+              { label: "#", value: (r, i) => i + 1 },
               { label: "Description", value: (r) => r.description },
-              { label: "Property", value: (r) => r.property },
+              // a property column only when the lines are for different properties
+              ...(new Set(voucher.lines.map((l) => String(l.property?._id || l.property || ""))).size > 1 ? [{ label: "Property", value: (r) => r.property }] : []),
               { label: "Account", value: (r) => r.account },
               { label: `Amount (${currency})`, align: "right", value: (r) => fmt(r.amount) },
               { label: `WHT (${currency})`, align: "right", value: (r) => (r.wht ? fmt(r.wht) : "") },

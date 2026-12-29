@@ -1,0 +1,132 @@
+import mongoose from "mongoose";
+import POSSale from "../models/POSSale.js";
+import POSSession from "../models/POSSession.js";
+import InvPurchaseOrder from "../models/InvPurchaseOrder.js";
+import InvStockTransfer from "../models/InvStockTransfer.js";
+import InvProduct from "../models/InvProduct.js";
+import InvStockLevel from "../models/InvStockLevel.js";
+import { resolveActiveBusinessId, dayStart, dayEnd } from "../services/inventoryScope.js";
+import { ensureBusinessSeeded } from "../services/stockLedger.js";
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const ymd = (d) => new Date(d.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10); // EAT calendar day
+
+// One request for the Inventory dashboard: the day's takings and gross profit, payment mix, top
+// sellers, a 7-day trend, and correct counts (the page used to count the first 100 POs/transfers).
+export const getDashboard = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const biz = new mongoose.Types.ObjectId(String(business));
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : ymd(new Date());
+    const start = dayStart(day);
+    const end = dayEnd(day);
+    const weekStart = new Date(start.getTime() - 6 * 24 * 3600 * 1000);
+    await ensureBusinessSeeded(business);
+
+    const completedToday = { business: biz, status: "completed", createdAt: { $gte: start, $lt: end } };
+    const [
+      [daySum], payments, top, trend, voids, openSessions, poCounts, inTransit, stock, recent,
+    ] = await Promise.all([
+      POSSale.aggregate([
+        { $match: completedToday },
+        { $unwind: "$lines" },
+        { $group: {
+          _id: "$_id",
+          grandTotal: { $first: "$grandTotal" }, totalVat: { $first: "$totalVat" }, totalDiscount: { $first: "$totalDiscount" },
+          net: { $sum: "$lines.netAmount" }, cost: { $sum: { $multiply: ["$lines.costPrice", "$lines.qty"] } },
+        } },
+        { $group: {
+          _id: null, count: { $sum: 1 }, grandTotal: { $sum: "$grandTotal" }, totalVat: { $sum: "$totalVat" },
+          totalDiscount: { $sum: "$totalDiscount" }, net: { $sum: "$net" }, cost: { $sum: "$cost" },
+        } },
+      ]),
+      POSSale.aggregate([
+        { $match: completedToday },
+        { $unwind: "$payments" },
+        { $group: { _id: "$payments.method", total: { $sum: "$payments.amount" } } },
+      ]),
+      POSSale.aggregate([
+        { $match: completedToday },
+        { $unwind: "$lines" },
+        { $group: { _id: "$lines.product", name: { $first: "$lines.productName" }, qty: { $sum: "$lines.qty" }, revenue: { $sum: "$lines.lineTotal" } } },
+        { $sort: { revenue: -1 } },
+        { $limit: 6 },
+      ]),
+      POSSale.aggregate([
+        { $match: { business: biz, status: "completed", createdAt: { $gte: weekStart, $lt: end } } },
+        { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "+03:00" } }, total: { $sum: "$grandTotal" }, count: { $sum: 1 } } },
+      ]),
+      POSSale.countDocuments({ business: biz, status: "voided", voidedAt: { $gte: start, $lt: end } }),
+      POSSession.countDocuments({ business: biz, status: "open" }),
+      InvPurchaseOrder.aggregate([
+        { $match: { business: biz, status: { $in: ["draft", "sent", "partially_received"] } } },
+        { $group: { _id: null, count: { $sum: 1 }, value: { $sum: { $ifNull: ["$totalAmount", 0] } } } },
+      ]),
+      InvStockTransfer.countDocuments({ business: biz, status: { $in: ["in_transit", "partially_received"] } }),
+      InvProduct.aggregate([
+        { $match: { business: biz, trackStock: { $ne: false }, active: { $ne: false } } },
+        { $lookup: {
+          from: InvStockLevel.collection.name,
+          let: { pid: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $and: [{ $eq: ["$business", biz] }, { $eq: ["$product", "$$pid"] }] } } },
+            { $group: { _id: null, qty: { $sum: "$qty" } } },
+          ],
+          as: "lv",
+        } },
+        { $addFields: { onHand: { $ifNull: [{ $first: "$lv.qty" }, 0] } } },
+        { $group: {
+          _id: null,
+          value: { $sum: { $multiply: [{ $max: ["$onHand", 0] }, { $ifNull: ["$costPrice", 0] }] } },
+          low: { $sum: { $cond: [{ $and: [{ $gt: ["$reorderLevel", 0] }, { $gt: ["$onHand", 0] }, { $lte: ["$onHand", "$reorderLevel"] }] }, 1, 0] } },
+          out: { $sum: { $cond: [{ $and: [{ $gt: ["$reorderLevel", 0] }, { $lte: ["$onHand", 0] }] }, 1, 0] } },
+        } },
+      ]),
+      POSSale.find({ business: biz, createdAt: { $gte: start, $lt: end } })
+        .select("receiptNumber createdAt customerName customerPhone grandTotal status payments.method location cashier")
+        .populate("location", "name").populate("cashier", "name username surname otherNames")
+        .sort({ createdAt: -1 }).limit(8).lean(),
+    ]);
+
+    const trendMap = new Map(trend.map((t) => [t._id, t]));
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = ymd(new Date(weekStart.getTime() + i * 24 * 3600 * 1000 + 12 * 3600 * 1000));
+      return { date: d, total: round2(trendMap.get(d)?.total), count: trendMap.get(d)?.count || 0 };
+    });
+    const net = round2(daySum?.net);
+    const cost = round2(daySum?.cost);
+
+    res.json({
+      success: true,
+      data: {
+        date: day,
+        sales: {
+          count: daySum?.count || 0,
+          takings: round2(daySum?.grandTotal),
+          vat: round2(daySum?.totalVat),
+          discount: round2(daySum?.totalDiscount),
+          netSales: net,
+          cost,
+          grossProfit: round2(net - cost),
+          margin: net > 0 ? round2(((net - cost) / net) * 100) : null,
+          voids,
+          byMethod: Object.fromEntries(payments.map((p) => [p._id, round2(p.total)])),
+        },
+        topProducts: top.map((t) => ({ product: t._id, name: t.name, qty: t.qty, revenue: round2(t.revenue) })),
+        trend: days,
+        counts: {
+          openSessions,
+          openPurchaseOrders: poCounts[0]?.count || 0,
+          openPurchaseValue: round2(poCounts[0]?.value),
+          inTransit,
+          lowStock: stock[0]?.low || 0,
+          outOfStock: stock[0]?.out || 0,
+        },
+        stockValue: round2(stock[0]?.value),
+        recentSales: recent,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};

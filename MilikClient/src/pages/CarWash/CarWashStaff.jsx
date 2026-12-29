@@ -20,6 +20,7 @@ import { fmtDate } from "../../utils/dates";
 
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const GRN = "#0B3B2E";
 const emptyForm = { name: "", phone: "", role: "", startDate: "", active: true, branch: "", commissionEligible: true };
@@ -395,7 +396,7 @@ const CarWashStaff = () => {
           {stale && <TableProgressBar />}
           <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
           {showSpinner ? (
-            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</p>
+            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></p>
           ) : displayRows.length ? displayRows.map((row) => (
             <div key={row._id} className="p-3 space-y-1.5">
               <div className="flex items-start justify-between gap-2">
@@ -440,7 +441,7 @@ const CarWashStaff = () => {
           </thead>
           <tbody className={stale ? STALE_BODY_CLASS : undefined}>
             {showSpinner ? (
-              <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+              <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></td></tr>
             ) : displayRows.length ? displayRows.map((row) => {
               const expanded = expandedIds.includes(row._id);
               return (

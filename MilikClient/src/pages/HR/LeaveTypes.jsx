@@ -11,6 +11,7 @@ import DashboardLayout from '../../components/Layout/DashboardLayout';
 import MilikConfirmDialog from '../../components/Modals/MilikConfirmDialog';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const BLANK = {
   name: '', code: '', description: '', daysPerYear: 21, maxCarryover: 5,
@@ -217,7 +218,7 @@ export default function LeaveTypes() {
             )}
 
             {loading ? (
-              <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading...</div>
+              <div className="flex h-32 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
             ) : types.length === 0 ? (
               <div className="flex h-32 flex-col items-center justify-center gap-2 text-slate-300">
                 <FaTag size={28} />

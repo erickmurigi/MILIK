@@ -37,6 +37,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -402,25 +403,50 @@ const Maintenances = () => {
     window.URL.revokeObjectURL(url);
   };
 
-  const handlePrint = () => {
-    if (filteredRequests.length === 0) { toast.info("There are no maintenance requests to print."); return; }
+  // prints every request that matches the filters, not just the page on screen
+  const handlePrint = async () => {
+    let rows;
+    try {
+      const pages = await fetchAllPages((page, limit) => fetchListPage({ ...listParams, page, limit }), 200);
+      rows = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error("Could not load the maintenance requests to print");
+      return;
+    }
+    if (rows.length === 0) { toast.info("There are no maintenance requests to print."); return; }
+    const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, " ") : "");
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
+    const num = (v) => Number(v || 0);
+    const open = rows.filter((r) => !["completed", "cancelled"].includes(r.status)).length;
     const printed = printTabularList({
       title: "Maintenance Requests",
-      subtitle: `${filteredRequests.length} request${filteredRequests.length !== 1 ? "s" : ""}`,
+      subtitle: "Grouped by property",
       company: currentCompany,
-      columns: [
-        { label: "Title", value: (r) => r.title || "—", bold: true },
-        { label: "Property", value: (r) => getRequestPropertyName(r) || "—" },
-        { label: "Unit", value: (r) => r.unit?.unitNumber || "—" },
-        { label: "Tenant", value: (r) => r.tenant?.name || "—" },
-        { label: "Priority", value: (r) => r.priority || "medium" },
-        { label: "Status", value: (r) => String(r.status || "pending").replace(/_/g, " ") },
-        { label: "Assigned To", value: (r) => r.assignedTo || "—" },
-        { label: "Scheduled", value: (r) => (r.scheduledDate ? fmtDate(r.scheduledDate) : "—") },
-        { label: "Est. Cost", align: "right", value: (r) => money(r.estimatedCost) },
-        { label: "Actual Cost", align: "right", value: (r) => money(r.actualCost) },
+      filters: [["Status", cap(statusFilter) || "All"], ["Priority", cap(priorityFilter) || "All"], ["Search", debouncedSearch.trim()]],
+      printedBy,
+      summaryItems: [
+        ["Requests", rows.length.toLocaleString()],
+        ["Open", open.toLocaleString(), open ? "neg" : ""],
+        ["Emergency", rows.filter((r) => r.priority === "emergency").length.toLocaleString()],
+        ["Estimated cost", money(rows.reduce((s, r) => s + num(r.estimatedCost), 0))],
+        ["Actual cost", money(rows.reduce((s, r) => s + num(r.actualCost), 0))],
       ],
-      rows: filteredRequests,
+      noun: ["request", "requests"],
+      groupNoun: ["property", "properties"],
+      groupBy: (r) => getRequestPropertyName(r) || "No property",
+      columns: [
+        { label: "#", value: (r, i) => i + 1 },
+        { label: "Title", value: (r) => r.title || "—", bold: true },
+        { label: "Unit", value: (r) => r.unit?.unitNumber || "—", narrow: true },
+        { label: "Tenant", value: (r) => r.tenant?.name || "—" },
+        { label: "Priority", value: (r) => cap(r.priority || "medium"), narrow: true },
+        { label: "Status", value: (r) => cap(r.status || "pending"), narrow: true },
+        { label: "Assigned to", value: (r) => r.assignedTo || "—" },
+        { label: "Scheduled", value: (r) => (r.scheduledDate ? fmtDate(r.scheduledDate) : "—"), narrow: true },
+        { label: "Est. cost", align: "right", value: (r) => money(r.estimatedCost), sum: (r) => num(r.estimatedCost), format: money },
+        { label: "Actual cost", align: "right", value: (r) => money(r.actualCost), sum: (r) => num(r.actualCost), format: money },
+      ],
+      rows,
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };

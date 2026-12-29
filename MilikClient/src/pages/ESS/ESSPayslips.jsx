@@ -6,6 +6,7 @@ import { printPayslipDocument } from '../../utils/printPayslip';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmtC = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
 
@@ -94,7 +95,7 @@ export default function ESSPayslips() {
         <div className="ess-table-wrap">
           {stale && <TableProgressBar />}
           {showSpinner
-            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
             : displayRows.length === 0
               ? <div className="ess-empty">No payslips found</div>
               : (

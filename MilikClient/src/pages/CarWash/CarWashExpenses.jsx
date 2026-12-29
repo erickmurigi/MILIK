@@ -25,6 +25,7 @@ import { useIsDesktop } from "../../hooks/useIsDesktop";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDate, fmtDateTime, todayISO, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const NS = "/carwash/expenses";
 const DRAFT_KEY = "cw-expenses-form";
@@ -635,7 +636,7 @@ const CarWashExpenses = () => {
             {stale && <TableProgressBar />}
             <div className={`divide-y divide-slate-200 ${stale ? STALE_BODY_CLASS : ""}`}>
               {showSpinner ? (
-                <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+                <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></div>
               ) : displayRows.length ? displayRows.map((row) => {
                 const expanded = expandedMobile === row._id;
                 return (

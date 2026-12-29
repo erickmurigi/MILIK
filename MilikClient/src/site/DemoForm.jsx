@@ -5,7 +5,8 @@ import { wireDemoForm } from "./wireDemoForm";
 // Posts to the existing public lead endpoint (POST /api/trial), which validates,
 // rate-limits, emails the team and syncs the request into the Sales CRM.
 // app: the app ticked by default (a landing page passes its own), unless ?app= names another.
-export default function DemoForm({ app }) {
+// hint: the example in "Anything we should know?", in that visitor's own terms.
+export default function DemoForm({ app, hint = "e.g. 120 units across 4 landlords, paybill already set up" }) {
   const form = useRef(null);
   useEffect(() => wireDemoForm(form.current), []);
 
@@ -38,7 +39,7 @@ export default function DemoForm({ app }) {
           </div>
           <p className="hint">Accounting and Listings come included.</p>
         </fieldset>
-        <label>Anything we should know?<textarea name="notes" rows={3} placeholder="e.g. 120 units across 4 landlords, paybill already set up" /></label>
+        <label>Anything we should know?<textarea name="notes" rows={3} placeholder={hint} /></label>
         <p className="err" role="alert" data-error hidden><span />{" "}You can also WhatsApp us on {PHONE_DISPLAY}.</p>
         <button className="btn big" type="submit">Book my free demo</button>
       </form>

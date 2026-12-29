@@ -2,19 +2,19 @@ import { Fragment, memo, Suspense, useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 import ErrorBoundary from "../common/ErrorBoundary";
+import { AreaLoader } from "../common/MilikLoader";
 import { selectCurrentCompany } from "../../redux/selectors";
 import { DashboardChrome } from "./DashboardLayout";
+import { setPrintUser } from "../../utils/printKit";
+
+const selectPrintUserName = (state) => {
+  const u = state.auth?.currentUser;
+  return u ? [u.otherNames, u.surname].filter(Boolean).join(" ") || u.email || "" : "";
+};
 
 const selectCompanyKey = (state) => String(selectCurrentCompany(state)?._id || "none");
 
-const ContentLoader = () => (
-  <div className="flex h-full min-h-[50vh] items-center justify-center bg-white">
-    <div
-      className="h-8 w-8 animate-spin"
-      style={{ border: "3px solid #e2e8f0", borderTopColor: "#0A3127", borderRightColor: "#0B3B2E", animationDuration: "0.9s" }}
-    />
-  </div>
-);
+const ContentLoader = () => <AreaLoader size="lg" className="h-full min-h-[50vh] bg-white" />;
 
 // Shown when a page crashes outside its own layout's boundary; clears itself once the user navigates away.
 const PageCrash = ({ reset }) => {
@@ -67,6 +67,9 @@ const AppShell = () => {
   const [lockContentScroll, setLockContentScroll] = useState(true);
   const companyKey = useSelector(selectCompanyKey);
   const settled = useSwitchSettled(companyKey);
+  // every list printout says who printed it; a string selector so the shell only re-renders on a real change
+  const printUser = useSelector(selectPrintUserName);
+  useEffect(() => { setPrintUser(printUser); }, [printUser]);
 
   return (
     <DashboardChrome lockContentScroll={lockContentScroll} setLockContentScroll={setLockContentScroll}>

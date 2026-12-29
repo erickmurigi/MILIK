@@ -4,6 +4,7 @@ import { useTabState } from '../../hooks/useTabState';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './LandlordPortal.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmtC = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
 const fmtD = (d) => (d ? new Date(d).toLocaleDateString('en-KE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -126,7 +127,7 @@ function LiveSnapshot() {
         </div>
 
         {loading ? (
-          <div className="lp-loading">Loading…</div>
+          <div className="lp-loading"><MilikLoader size="md" /></div>
         ) : error ? (
           <div className="lp-empty">Could not load the live snapshot. Please try again.</div>
         ) : snapshot ? (
@@ -217,7 +218,7 @@ export default function LandlordPortalStatements() {
         <div className="lp-table-wrap">
           {stale && <TableProgressBar />}
           {showSpinner
-            ? <div className={`lp-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            ? <div className={`lp-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
             : displayRows.length === 0
               ? <div className="lp-empty">No statements found</div>
               : (

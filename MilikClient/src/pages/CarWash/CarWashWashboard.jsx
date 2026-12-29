@@ -4,6 +4,7 @@ import { toast } from "react-toastify";
 import { FaRedoAlt, FaClock, FaExclamationTriangle, FaTv } from "react-icons/fa";
 import { carWashApi, formatMoney, normalizeListPayload } from "../../services/carWashApi";
 import CarWashShell from "./CarWashShell";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const POLL_INTERVAL = 20_000;
 
@@ -281,7 +282,7 @@ const CarWashWashboard = () => {
         </div>
       </div>
       {loading ? (
-        <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Loading…</div>
+        <div className="flex flex-1 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
       ) : (
         <div className="flex flex-1 min-h-0 flex-col gap-2 p-2 overflow-hidden">
           {/* ── Active columns ── */}

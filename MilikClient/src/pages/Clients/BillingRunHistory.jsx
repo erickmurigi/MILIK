@@ -75,7 +75,7 @@ const RunDetail = ({ id }) => {
   };
 
   if (!run) {
-    return <div className="flex flex-1 items-center justify-center gap-2 text-slate-400">{error ? <span className="text-xs font-semibold text-red-600">{error}</span> : <><Spinner size="sm" /><span className="text-xs font-semibold">Loading run…</span></>}</div>;
+    return <div className="flex flex-1 items-center justify-center gap-2 text-slate-400">{error ? <span className="text-xs font-semibold text-red-600">{error}</span> : <><Spinner size="md" /></>}</div>;
   }
   return (
     <div className="flex h-full min-h-0 flex-col">

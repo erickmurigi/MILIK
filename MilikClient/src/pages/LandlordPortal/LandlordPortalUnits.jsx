@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { landlordPortalRequests } from '../../utils/landlordPortalRequests';
 import './LandlordPortal.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmtC = (n) => `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
 
@@ -37,7 +38,7 @@ export default function LandlordPortalUnits() {
         </div>
         <div className="lp-table-wrap">
           {loading
-            ? <div className="lp-loading">Loading...</div>
+            ? <div className="lp-loading"><MilikLoader size="md" /></div>
             : units.length === 0
               ? <div className="lp-empty">No units found</div>
               : (

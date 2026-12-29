@@ -16,7 +16,6 @@ import {
   FaStickyNote,
   FaHome,
   FaWarehouse,
-  FaSpinner,
   FaCog,
   FaArrowLeft,
 } from "react-icons/fa";
@@ -33,6 +32,7 @@ import { toast } from "react-toastify";
 import MilikConfirmDialog from "../Modals/MilikConfirmDialog";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
+import MilikLoader from "../common/MilikLoader";
 const PropertyMapPicker = lazy(() => import("../common/PropertyMapPicker"));
 
 const MILIK_ORANGE_BG = "bg-orange-600";
@@ -2002,7 +2002,7 @@ const AddProperty = () => {
                   disabled={loading || justEnteredLastTab}
                   className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-3 py-1.5 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {loading ? <><FaSpinner className="animate-spin" /> Saving…</> : <><FaSave /> {isEditMode ? "Update" : "Save"} {termProperty}</>}
+                  {loading ? <><MilikLoader size="xs" /> Saving…</> : <><FaSave /> {isEditMode ? "Update" : "Save"} {termProperty}</>}
                 </button>
               )}
               </div>

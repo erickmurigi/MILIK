@@ -1,312 +1,239 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaCashRegister, FaPlus, FaRedoAlt, FaTimes, FaToggleOff, FaToggleOn, FaTrash } from "react-icons/fa";
+import React, { useCallback, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
+import { FaEdit, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
-import { useTabState } from "../../hooks/useTabState";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useConfirm } from "../../context/ConfirmContext";
+import { useTabState } from "../../hooks/useTabState";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { inventoryApi, normalizeList } from "../../services/inventoryApi";
+import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
+import { useInvSelection, runBulk } from "./useInvSelection";
+import { BulkActions } from "./invBulk";
+import {
+  Field, Pill, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
+import { activeBusinessId, personName } from "./invHelpers";
 
-const EMPTY_ROWS = [];
+const NS = "/inventory/tills";
+const fetchTills = () => inventoryApi.listTills();
+const matchTill = (t, q) => [t.name, t.description, t.location?.name].some((v) => (v || "").toLowerCase().includes(q));
+const tillActive = (t) => t.isActive !== false;
+
+const COLUMNS = [
+  { label: "Till" },
+  { label: "Location", width: "20%" },
+  { label: "Shift", width: "30%" },
+  { label: "Status", width: "9%" },
+];
+
+const fmtOpened = (d) => (d ? new Date(d).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
 const emptyForm = () => ({ location: "", name: "", description: "" });
 
-const InvTills = () => {
-  const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [locFilter, setLocFilter] = useTabState("/inventory/tills:locFilter", "");
-  const [showModal, setShowModal] = useState(false);
-  const [editing,   setEditing]   = useState(null);
-  const [form,      setForm]      = useState(emptyForm());
-  const [saving,    setSaving]    = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
+const TillModal = ({ editing, locationOptions, defaultLocation, onClose, onSave }) => {
+  const [form, setForm] = useState(() => (editing
+    ? { location: editing.location?._id || editing.location || "", name: editing.name, description: editing.description || "" }
+    : { ...emptyForm(), location: defaultLocation }));
+  const [saving, setSaving] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ['inv-locations-ref'],
-    queryFn: async () => {
-      const data = await inventoryApi.listLocations({ active: true });
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
-    staleTime: 5 * 60_000,
-  });
-
-  const { data: tills = EMPTY_ROWS, isLoading: loading, error, refetch } = useQuery({
-    queryKey: ['inv-tills', locFilter],
-    queryFn: async () => {
-      const t = await inventoryApi.listTills(locFilter ? { location: locFilter } : {});
-      return Array.isArray(t) ? t : (t?.data ?? []);
-    },
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load tills"); }, [error]);
-
-  // Selection
-  const allPageIds  = useMemo(() => tills.map((t) => t._id), [tills]);
-  // a location change empties `tills` while it loads: the last location's tills stay on screen, faded
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(tills, loading);
-  const allSelected = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount    = selectedIds.size;
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  // Bulk actions
-  const handleBulkActivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateTill(id, { isActive: true })));
-      toast.success(`${selCount} till(s) activated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDeactivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateTill(id, { isActive: false })));
-      toast.success(`${selCount} till(s) deactivated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDelete = async () => {
-    const ok = await confirm({ title: "Delete Tills", message: `Delete ${selCount} till(s)? This cannot be undone.`, confirmText: "Delete", isDangerous: true });
-    if (!ok) return;
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all([...selectedIds].map((id) => inventoryApi.deleteTill(id).catch(() => { failed++; })));
-    if (failed) toast.error(`${failed} till(s) could not be deleted`);
-    else toast.success(`${selCount} till(s) deleted`);
-    clearSelection();
-    queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    setBulkWorking(false);
-  };
-
-  const openCreate = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
-  const openEdit   = (till) => {
-    setEditing(till);
-    setForm({ location: till.location?._id || till.location, name: till.name, description: till.description || "" });
-    setShowModal(true);
-  };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
-
-  const handleSave = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!form.location) { toast.error("Select a location"); return; }
-    if (!form.name.trim()) { toast.error("Till name is required"); return; }
+    if (!form.location) { toast.error("Choose the location"); return; }
+    if (!form.name.trim()) { toast.error("Enter the till name"); return; }
     setSaving(true);
-    try {
-      if (editing) {
-        await inventoryApi.updateTill(editing._id, { name: form.name, description: form.description });
-        toast.success("Till updated");
-      } else {
-        await inventoryApi.createTill({ location: form.location, name: form.name, description: form.description });
-        toast.success("Till created");
-      }
-      closeModal();
-      queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Save failed");
-    } finally {
-      setSaving(false);
-    }
+    const body = { name: form.name.trim(), description: form.description.trim() };
+    const ok = await onSave(editing ? body : { ...body, location: form.location });
+    if (!ok) setSaving(false);
   };
-
-  const toggleActive = async (till) => {
-    try {
-      await inventoryApi.updateTill(till._id, { isActive: !till.isActive });
-      toast.success(till.isActive ? "Till deactivated" : "Till activated");
-      queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to update till");
-    }
-  };
-
-  const handleDelete = async (till) => {
-    const ok = await confirm({ title: "Delete Till", message: `Delete "${till.name}"? This cannot be undone.`, confirmText: "Delete", isDangerous: true });
-    if (!ok) return;
-    try {
-      await inventoryApi.deleteTill(till._id);
-      toast.success("Till deleted");
-      queryClient.invalidateQueries({ queryKey: ['inv-tills'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Delete failed");
-    }
-  };
-
-  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar: bulk action bar OR filter strip */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkActivate}
-              className="inline-flex items-center gap-1 border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              <FaToggleOn /> Activate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDeactivate}
-              className="inline-flex items-center gap-1 border border-orange-300 bg-white px-2.5 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50">
-              <FaToggleOff /> Deactivate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDelete}
-              className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-              <FaTrash className="text-[9px]" /> Delete
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <AppSelect value={locFilter} onChange={(v) => setLocFilter(v ?? "")} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="All Locations" clearable size="sm" />
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={openCreate} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Till
-              </button>
-            </div>
-          </div>
-        )}
+    <Modal
+      title={editing ? `Edit till · ${editing.name}` : "New till"}
+      onClose={onClose}
+      size="sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => setForm({ ...emptyForm(), location: defaultLocation })} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-till-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save till"}</button>
+        </>
+      }
+    >
+      <form id="inv-till-form" onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <Field label="Location" required hint={editing ? "Can't be moved to another location" : undefined}>
+          {editing
+            ? <input className={inputClass} value={editing.location?.name || "-"} disabled />
+            : <AppSelect value={form.location} onChange={(v) => setForm((f) => ({ ...f, location: v ?? "" }))} options={locationOptions} placeholder="Choose location" size="sm" searchable />}
+        </Field>
+        <Field label="Till name" required>
+          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Till 1, Counter" />
+        </Field>
+        <Field label="Description" className="col-span-2">
+          <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+        </Field>
+        <p className="col-span-2 text-[11px] text-slate-600">
+          A till is one cash register. A cashier opens a shift on it before selling and closes it at the end of the day.
+        </p>
+      </form>
+    </Modal>
+  );
+};
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[640px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Till Name</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Location</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Description</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Actions</th>
-              </tr>
-              {stale && <TableProgressBar colSpan={6} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={6} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={6} className="px-3 py-14 text-center">
-                    <FaCashRegister className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">No tills configured</p>
-                    <p className="mt-0.5 text-xs text-slate-400">Add a till for each physical cash register at your locations.</p>
-                  </td>
-                </tr>
-              ) : displayRows.map((till) => {
-                const isSelected = selectedIds.has(till._id);
-                return (
-                  <tr key={till._id}
-                    onClick={() => toggleOne(till._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(till._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2 font-bold text-slate-800">
-                      <span className="flex items-center gap-1.5">
-                        <FaCashRegister className="shrink-0 text-[#0B3B2E] text-[10px]" />
-                        {till.name}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">{till.location?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-500">{till.description || "—"}</td>
-                    <td className="px-3 py-2">
-                      <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase ${till.isActive ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
-                        {till.isActive ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex gap-1">
-                        <button type="button" onClick={() => openEdit(till)} className="border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50">Edit</button>
-                        <button type="button" onClick={() => toggleActive(till)} className={`border px-2 py-0.5 text-[10px] font-bold ${till.isActive ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100" : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}>
-                          {till.isActive ? "Deactivate" : "Activate"}
-                        </button>
-                        <button type="button" onClick={() => handleDelete(till)} className="border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-100">Delete</button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+const InvTills = () => {
+  const confirm = useConfirm();
+  const business = activeBusinessId(useSelector(selectCurrentCompany));
+  const [location, setLocation] = useTabState(`${NS}:location`, "");
+  const byLocation = useCallback((t) => String(t.location?._id || t.location) === location, [location]);
+  const list = useInvSetupList({
+    ns: NS, queryKey: "inv-tills", fetchList: fetchTills, matches: matchTill, isActive: tillActive,
+    where: location ? byLocation : undefined,
+  });
+  const { write, refresh, setPage } = list;
+  useChangeEffect(() => setPage(1), [location]);
+  const [modal, setModal] = useState(null); // null | { editing }
+  const sel = useInvSelection(list.rows, `${list.search}|${list.status}|${location}|${list.page}|${list.pageSize}`);
+
+  const { data: locations = [] } = useQuery({
+    queryKey: ["inv-locations-ref", business],
+    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
+    staleTime: 5 * 60_000,
+    enabled: !!business,
+  });
+  const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
+  const defaultLocation = location || locations.find((l) => l.isDefault)?._id || locations[0]?._id || "";
+  const openCount = useMemo(() => list.all.filter((t) => t.openSession).length, [list.all]);
+
+  const save = (body) => write(
+    () => (modal.editing ? inventoryApi.updateTill(modal.editing._id, body) : inventoryApi.createTill(body)),
+    modal.editing ? "Till updated" : "Till created",
+  ).then((ok) => { if (ok) setModal(null); return ok; });
+
+  const toggle = useCallback((t) => write(
+    () => inventoryApi.updateTill(t._id, { isActive: !tillActive(t) }),
+    tillActive(t) ? "Till deactivated" : "Till activated",
+  ), [write]);
+
+  const remove = useCallback(async (t) => {
+    if (!(await confirm({ title: "Delete till", message: `Delete ${t.name}? This can't be undone.`, confirmText: "Delete", isDangerous: true }))) return;
+    write(() => inventoryApi.deleteTill(t._id), "Till deleted", "Could not delete the till");
+  }, [confirm, write]);
+
+  const bulk = async (kind) => {
+    const ids = [...sel.selected];
+    if (kind === "delete" && !(await confirm({ title: "Delete tills", message: `Delete ${ids.length} till(s)? Tills with a shift open are skipped.`, confirmText: "Delete", isDangerous: true }))) return;
+    await runBulk(
+      ids,
+      (id) => (kind === "delete" ? inventoryApi.deleteTill(id) : inventoryApi.updateTill(id, { isActive: kind === "activate" })),
+      { noun: "till", verb: kind === "delete" ? "deleted" : kind === "activate" ? "activated" : "deactivated" },
+    );
+    sel.clear();
+    refresh();
+  };
+
+  const renderRow = useCallback((t) => {
+    const s = t.openSession;
+    const who = s?.openedBy ? personName(s.openedBy) : "";
+    return (
+      <>
+        <td className={`${cell} truncate normal-case`} title={[t.name, t.description].filter(Boolean).join(" · ")}>
+          <span className="font-semibold text-slate-900">{t.name}</span>
+          {t.description && <span className="ml-1.5 text-slate-500">· {t.description}</span>}
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{t.location?.name || "-"}</td>
+        <td className={`${cell} truncate normal-case`} title={s ? `Shift ${s.sessionNumber || ""} opened ${fmtOpened(s.openedAt)}${who ? ` by ${who}` : ""}` : undefined}>
+          {s ? (
+            <>
+              <Pill tone="amber">Open</Pill>
+              <span className="ml-1.5 text-slate-900">{who || s.sessionNumber || "Shift"}</span>
+              {s.openedAt && <span className="ml-1.5 text-slate-500">· since {fmtOpened(s.openedAt)}</span>}
+            </>
+          ) : <span className="text-slate-400">No shift open</span>}
+        </td>
+        <td className={cellLast}><ActivePill active={tillActive(t)} /></td>
+      </>
+    );
+  }, []);
+
+  const renderActions = useCallback((t) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Edit" onClick={() => setModal({ editing: t })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={tillActive(t) ? "Deactivate" : "Activate"} onClick={() => toggle(t)} className={actionBtn}>
+        {tillActive(t) ? <FaToggleOn size={12} /> : <FaToggleOff size={12} />}
+      </button>
+      <button type="button" title={t.openSession ? "Close the open shift first" : "Delete"} disabled={!!t.openSession} onClick={() => remove(t)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [toggle, remove]);
+
+  const hasFilters = !!(list.search || list.status || location);
+  const resetFilters = () => { list.setSearch(""); list.setStatus(""); setLocation(""); };
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Tills" value={list.all.length} />
+        <ListToolbar.Stat label="Active" value={list.activeCount} />
+        <ListToolbar.Stat label="Shifts open" value={openCount} />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[170px]" placeholder="Search tills…" value={list.search} onChange={(e) => list.setSearch(e.target.value)} />
+        <AppSelect value={location} onChange={(v) => setLocation(v ?? "")} options={locationOptions} placeholder="All locations" searchable clearable compact />
+        <AppSelect value={list.status} onChange={(v) => list.setStatus(v ?? "")} options={STATUS_FILTER_OPTIONS} placeholder="All statuses" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={resetFilters} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={refresh} icon={FaRedoAlt} variant="outline" iconClassName={list.loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <BulkActions
+          disabled={!sel.count}
+          items={[
+            { label: "Activate", icon: FaToggleOn, onClick: () => bulk("activate") },
+            { label: "Deactivate", icon: FaToggleOff, onClick: () => bulk("deactivate") },
+            { label: "Delete", icon: FaTrashAlt, danger: true, onClick: () => bulk("delete") },
+          ]}
+        />
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Till</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={list.rows}
+          loading={list.blank}
+          tableFixed
+          minWidth="760px"
+          actionsWidth="108px"
+          empty={hasFilters ? "No tills match these filters." : "No tills yet. Add one for each cash register at your locations."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          {...sel.tableProps}
+        />
+        <PaginationBar
+          page={list.page}
+          pages={list.pages}
+          total={list.filteredCount}
+          label="tills"
+          pageSize={list.pageSize}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+          leftExtra={sel.leftExtra}
+        />
       </div>
 
-      {showModal && (
-        <Modal
-          title={editing ? `Edit Till — ${editing.name}` : "New Till / Register"}
-          onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="till-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : editing ? "Save Changes" : "Create Till"}
-              </button>
-            </>
-          }
-        >
-          <form id="till-form" onSubmit={handleSave} className="space-y-3">
-            {!editing && (
-              <div>
-                <AppSelect label="Location" required value={form.location} onChange={(v) => setForm((f) => ({ ...f, location: v ?? "" }))} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="— Select location —" size="md" searchable />
-              </div>
-            )}
-            {editing && (
-              <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                Location: <strong>{editing.location?.name}</strong>
-              </div>
-            )}
-            <div>
-              <label className={labelClass}>Till Name *</label>
-              <input required className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Till 1, Counter, Mobile Cashier" />
-            </div>
-            <div>
-              <label className={labelClass}>Description</label>
-              <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional description" />
-            </div>
-            <div className="rounded border border-amber-100 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
-              Each till represents a physical cash register. A session (shift) must be opened on a till before making sales.
-            </div>
-          </form>
-        </Modal>
+      {modal && (
+        <TillModal
+          editing={modal.editing}
+          locationOptions={locationOptions}
+          defaultLocation={defaultLocation}
+          onClose={() => setModal(null)}
+          onSave={save}
+        />
       )}
     </InventoryShell>
   );

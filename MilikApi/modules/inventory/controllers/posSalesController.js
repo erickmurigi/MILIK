@@ -2,17 +2,23 @@ import mongoose from "mongoose";
 import POSSale from "../models/POSSale.js";
 import POSSession from "../models/POSSession.js";
 import InvProduct from "../models/InvProduct.js";
+import InvStockEntry from "../models/InvStockEntry.js";
+import InvPOSSettings from "../models/InvPOSSettings.js";
 import { createError } from "../../../utils/error.js";
 import { round2 } from "../../../utils/math.js";
 import {
   resolveActiveBusinessId,
   currentUserId,
   escapeRegex,
-  parseDateRange,
+  dayRangeFilter,
 } from "../services/inventoryScope.js";
-import { postStockEntry, getMultiProductBalances } from "../services/stockLedger.js";
+import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
+import { priceSale } from "../services/posPricing.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
-import { postPosSaleLedger, reversePosSaleLedger } from "../services/inventoryAccountingService.js";
+import { postPosSaleLedger, reversePosSaleLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import { resolveVoidDate } from "../../../services/ledgerPostingService.js";
+import { attachResolvedCompany } from "../../../controllers/verifyToken.js";
+import { hasCompanyActionPermission, isSystemAdminUser } from "../../../utils/permissionControl.js";
 import InvPaymentMethod from "../models/InvPaymentMethod.js";
 import { andInto, saleSearchFilter } from "../services/inventorySearch.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
@@ -44,6 +50,7 @@ export const listSales = async (req, res, next) => {
     if (req.query.cashier && mongoose.Types.ObjectId.isValid(String(req.query.cashier))) {
       filter.cashier = String(req.query.cashier);
     }
+    if (req.query.method) filter["payments.method"] = String(req.query.method).trim().toLowerCase();
     if (req.query.receiptNumber) {
       filter.receiptNumber = new RegExp(escapeRegex(String(req.query.receiptNumber).trim()), "i");
     }
@@ -57,20 +64,10 @@ export const listSales = async (req, res, next) => {
     }
     // free-text search: receipt number, customer name / phone, notes
     andInto(filter, saleSearchFilter(req.query.search));
-    if (req.query.date) {
-      const { start, end } = parseDateRange(req.query.date);
-      filter.createdAt = { $gte: start, $lt: end };
-    } else if (req.query.from || req.query.to) {
-      filter.createdAt = {};
-      if (req.query.from) filter.createdAt.$gte = new Date(req.query.from);
-      if (req.query.to) {
-        const toDate = new Date(req.query.to);
-        toDate.setDate(toDate.getDate() + 1);
-        filter.createdAt.$lt = toDate;
-      }
-    }
+    const dayRange = dayRangeFilter(req.query);
+    if (dayRange) filter.createdAt = dayRange;
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 
@@ -100,13 +97,23 @@ export const getSale = async (req, res, next) => {
   }
 };
 
+// Can this user change prices / discount above the limit? Asked only when a line needs it.
+const canOverridePrices = async (req) => {
+  if (isSystemAdminUser(req.user)) return true;
+  const company = await attachResolvedCompany(req);
+  return hasCompanyActionPermission({ user: req.user, company, moduleKey: "inventory", resource: "pos-terminal", action: "override" });
+};
+
 export const createSale = async (req, res, next) => {
+  const claimedRefs = [];
+  const saleId = new mongoose.Types.ObjectId();
+  let business = null;
   try {
-    const business = resolveActiveBusinessId(req);
+    business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
     const {
       location, session, lines = [], payments = [],
-      customerName, customerPhone, amountTendered, notes,
+      customerName, customerPhone, notes,
     } = req.body;
 
     if (!location || !mongoose.Types.ObjectId.isValid(String(location))) {
@@ -115,174 +122,184 @@ export const createSale = async (req, res, next) => {
     if (!session || !mongoose.Types.ObjectId.isValid(String(session))) {
       throw createError(400, "Valid session is required");
     }
-
-    const activeSession = await POSSession.findOne({ _id: session, business, status: "open" }).lean();
-    if (!activeSession) throw createError(400, "Session is not open");
-    if (String(activeSession.location) !== String(location)) {
-      throw createError(400, "Session does not belong to this location");
-    }
-
     if (!Array.isArray(lines) || !lines.length) throw createError(400, "At least one sale line is required");
     if (!Array.isArray(payments) || !payments.length) throw createError(400, "At least one payment is required");
 
-    // Validate payment methods dynamically — fall back to 4 built-ins if collection is empty
-    const customMethods = await InvPaymentMethod.find({ business, active: true }).select("code").lean();
-    const validCodes = customMethods.length
-      ? new Set(customMethods.map((m) => String(m.code).toLowerCase()))
-      : BUILT_IN_PAYMENT_CODES;
-
-    for (const p of payments) {
-      if (!validCodes.has(String(p.method || "").toLowerCase())) {
-        throw createError(400, `Invalid payment method "${p.method}"`);
-      }
-      if (!p.amount || Number(p.amount) <= 0 || !Number.isFinite(Number(p.amount))) {
-        throw createError(400, "Each payment amount must be greater than zero");
-      }
-    }
-
-    // Validate line structure upfront before any DB calls
     for (const line of lines) {
       if (!line.product || !mongoose.Types.ObjectId.isValid(String(line.product))) {
         throw createError(400, "Each line must have a valid product");
       }
-      if (Number(line.qty || 0) <= 0) throw createError(400, "Line qty must be positive");
+      const qty = Number(line.qty);
+      if (!Number.isFinite(qty) || qty <= 0) throw createError(400, "Line qty must be positive");
     }
 
-    // Batch fetch all products in one query
     const lineProductIds = [...new Set(lines.map((l) => String(l.product)))];
-    const productDocs = await InvProduct.find({ _id: { $in: lineProductIds }, business, active: true }).lean();
+    const [openSession, settings, methodDocs, productDocs] = await Promise.all([
+      POSSession.findOne({ _id: session, business, status: "open" }).select("location").lean(),
+      InvPOSSettings.findOne({ business }).select("pricesIncludeVat maxDiscountPercent").lean(),
+      InvPaymentMethod.find({ business, active: true }).select("code name requireRef refLabel").lean(),
+      InvProduct.find({ _id: { $in: lineProductIds }, business, active: true }).lean(),
+    ]);
+    if (!openSession) throw createError(400, "This till session is not open");
+    if (String(openSession.location) !== String(location)) {
+      throw createError(400, "This till session belongs to another location");
+    }
     const productMap = new Map(productDocs.map((p) => [String(p._id), p]));
     for (const id of lineProductIds) {
-      if (!productMap.has(id)) throw createError(404, `Product ${id} not found or inactive`);
+      if (!productMap.has(id)) throw createError(404, "A product on this sale was not found or is inactive");
     }
 
-    // Batch stock check — single aggregation for all tracked products
-    const trackedIds = lineProductIds.filter((id) => productMap.get(id)?.trackStock);
-    const balances = trackedIds.length ? await getMultiProductBalances(business, String(location), trackedIds) : {};
-    for (const line of lines) {
+    // ── Price every line by the rules, never by what the screen claims ─────────────
+    const pricesIncludeVat = Boolean(settings?.pricesIncludeVat);
+    const maxDiscountPercent = Number(settings?.maxDiscountPercent ?? 100);
+    let needsOverride = false;
+    const rawLines = lines.map((line) => {
       const product = productMap.get(String(line.product));
-      if (product?.trackStock) {
-        const qty = Number(line.qty || 0);
-        const balance = balances[String(line.product)] ?? 0;
-        if (balance < qty) {
-          throw createError(409, `Insufficient stock for ${product.name}. Available: ${balance}, Required: ${qty}`);
-        }
-      }
-    }
-
-    // Enrich lines using already-fetched products
-    let subtotal = 0;
-    let totalDiscount = 0;
-    let totalVat = 0;
-    const enrichedLines = [];
-
-    for (const line of lines) {
-      const product = productMap.get(String(line.product));
-      const qty = Number(line.qty || 0);
-      const unitPrice = Number(line.unitPrice ?? product.sellingPrice ?? 0);
+      const listPrice = Number(product.sellingPrice) || 0;
+      const unitPrice = line.unitPrice !== undefined && line.unitPrice !== null && line.unitPrice !== "" ? Number(line.unitPrice) : listPrice;
       const discount = Number(line.discount || 0);
-      const vatRate = Number(line.vatRate ?? product.vatRate ?? 0);
-      const netPrice = round2(unitPrice - discount);
-      const lineTotal = round2(netPrice * qty);
-      const vatAmount = round2(lineTotal * (vatRate / 100));
-
-      subtotal += round2(unitPrice * qty);
-      totalDiscount += round2(discount * qty);
-      totalVat += vatAmount;
-
-      enrichedLines.push({
+      if (!Number.isFinite(unitPrice) || unitPrice < 0) throw createError(400, `Invalid price for ${product.name}`);
+      if (!Number.isFinite(discount) || discount < 0) throw createError(400, `Invalid discount for ${product.name}`);
+      if (discount > unitPrice) throw createError(400, `The discount on ${product.name} is more than its price`);
+      const priceChanged = Math.abs(unitPrice - listPrice) > 0.005;
+      const overLimit = unitPrice > 0 && discount > round2((unitPrice * maxDiscountPercent) / 100) + 0.005;
+      if (priceChanged || overLimit) needsOverride = true;
+      return {
         product: String(line.product),
         productName: product.name,
         sku: product.sku || "",
-        qty,
+        qty: Number(line.qty),
         unitPrice,
         discount,
-        vatRate,
-        vatAmount,
-        lineTotal,
-        costPrice: product.costPrice || 0,
+        vatRate: Number(product.vatRate) || 0,
+        priceOverridden: priceChanged || overLimit,
         trackStock: Boolean(product.trackStock),
-      });
+      };
+    });
+    if (needsOverride && !(await canOverridePrices(req))) {
+      throw createError(403, `Changing a price, or a discount above ${maxDiscountPercent}%, needs a manager`);
     }
+    const priced = priceSale(rawLines, { pricesIncludeVat });
+    const { grandTotal } = priced;
+    if (grandTotal <= 0) throw createError(400, "The sale total must be more than zero");
 
-    const grandTotal = round2(subtotal - totalDiscount + totalVat);
-    const paymentTotal = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
-
+    // ── Payments: only cash can be over the total (the excess is change) ─────────
+    const validCodes = methodDocs.length
+      ? new Set(methodDocs.map((m) => String(m.code).toLowerCase()))
+      : BUILT_IN_PAYMENT_CODES;
+    const methodByCode = new Map(methodDocs.map((m) => [String(m.code).toLowerCase(), m]));
+    const payLines = payments.map((p) => {
+      const method = String(p.method || "").toLowerCase();
+      const amount = round2(Number(p.amount));
+      if (!validCodes.has(method)) throw createError(400, `Invalid payment method "${p.method}"`);
+      if (!Number.isFinite(amount) || amount <= 0) throw createError(400, "Each payment amount must be greater than zero");
+      const ref = p.ref ? String(p.ref).trim() : "";
+      const def = methodByCode.get(method);
+      if (def?.requireRef && !ref) throw createError(400, `${def.refLabel || "A reference"} is required for ${def.name}`);
+      return { method, amount, ref };
+    });
+    if (payLines.some((p) => p.method === "credit") && !String(customerName || "").trim()) {
+      throw createError(400, "A credit sale needs the customer's name");
+    }
+    const paymentTotal = round2(payLines.reduce((s, p) => s + p.amount, 0));
+    const nonCashTotal = round2(payLines.filter((p) => p.method !== "cash").reduce((s, p) => s + p.amount, 0));
     if (paymentTotal < grandTotal) {
-      throw createError(400, `Payment total (${paymentTotal}) is less than grand total (${grandTotal})`);
+      throw createError(400, `Payments (${paymentTotal.toFixed(2)}) are less than the total (${grandTotal.toFixed(2)})`);
+    }
+    if (nonCashTotal > grandTotal) {
+      throw createError(400, "Only cash can be more than the total — M-Pesa, card and credit must not exceed it");
+    }
+    // Cash lines are stored net of change, so every payment figure is money actually kept.
+    const change = round2(paymentTotal - grandTotal);
+    let toNet = change;
+    for (let i = payLines.length - 1; i >= 0 && toNet > 0; i -= 1) {
+      if (payLines[i].method !== "cash") continue;
+      const cut = Math.min(payLines[i].amount, toNet);
+      payLines[i].amount = round2(payLines[i].amount - cut);
+      toNet = round2(toNet - cut);
+    }
+    const keptPayments = payLines.filter((p) => p.amount > 0);
+
+    // A reference (M-Pesa code, card auth) can only ever pay for one thing in the whole system.
+    for (const p of keptPayments) {
+      if (!p.ref) continue;
+      await claimPaymentReference({ business, reference: p.ref, sourceModel: "POSSale", sourceId: saleId });
+      claimedRefs.push(p.ref);
     }
 
     const receiptNumber = await nextSequenceNumber(business, "receipt", "RCP");
 
-    const sale = await POSSale.create({
-      business,
-      location: String(location),
-      session: String(session),
-      receiptNumber,
-      lines: enrichedLines,
-      payments: payments.map((p) => ({
-        method: String(p.method),
-        amount: round2(Number(p.amount || 0)),
-        ref: p.ref ? String(p.ref).trim() : "",
-      })),
-      subtotal: round2(subtotal),
-      totalDiscount: round2(totalDiscount),
-      totalVat: round2(totalVat),
-      grandTotal,
-      amountTendered: round2(Number(amountTendered || paymentTotal)),
-      change: round2(Number(amountTendered || paymentTotal) - grandTotal),
-      customerName: customerName ? String(customerName).trim() : "",
-      customerPhone: customerPhone ? String(customerPhone).trim() : "",
-      ...(userId ? { cashier: userId } : {}),
-      notes: notes ? String(notes).trim() : "",
-      status: "completed",
+    // ── One transaction: stock out at average cost, the sale, its books ───────────
+    const { sale, touched } = await runInvTransaction(async (txn) => {
+      const stamped = await POSSession.updateOne(
+        { _id: session, business, status: "open" },
+        { $set: { lastSaleAt: new Date() } },
+        { session: txn }
+      );
+      if (!stamped.matchedCount) throw createError(400, "This till session was closed");
+
+      const tracked = priced.lines.filter((l) => l.trackStock);
+      const stockRows = await postStockEntries(
+        tracked.map((l) => ({
+          business,
+          location: String(location),
+          product: l.product,
+          type: "sale",
+          qty: -l.qty,
+          reference: receiptNumber,
+          posSale: saleId,
+          notes: `POS sale ${receiptNumber}`,
+          createdBy: userId,
+        })),
+        { session: txn }
+      );
+      const costByProduct = new Map(stockRows.map((e) => [String(e.product), e.unitCost]));
+
+      const [doc] = await POSSale.create([{
+        _id: saleId,
+        business,
+        location: String(location),
+        session: String(session),
+        receiptNumber,
+        lines: priced.lines.map((l) => ({
+          product: l.product,
+          productName: l.productName,
+          sku: l.sku,
+          qty: l.qty,
+          unitPrice: l.unitPrice,
+          discount: l.discount,
+          vatRate: l.vatRate,
+          vatAmount: l.vatAmount,
+          netAmount: l.netAmount,
+          lineTotal: l.lineTotal,
+          costPrice: costByProduct.get(l.product) ?? (Number(productMap.get(l.product)?.costPrice) || 0),
+          priceOverridden: l.priceOverridden,
+        })),
+        payments: keptPayments,
+        subtotal: priced.subtotal,
+        totalDiscount: priced.totalDiscount,
+        totalVat: priced.totalVat,
+        grandTotal,
+        pricesIncludeVat,
+        amountTendered: paymentTotal,
+        change,
+        customerName: customerName ? String(customerName).trim() : "",
+        customerPhone: customerPhone ? String(customerPhone).trim() : "",
+        ...(userId ? { cashier: userId } : {}),
+        notes: notes ? String(notes).trim() : "",
+        status: "completed",
+      }], { session: txn });
+
+      const accountIds = await postPosSaleLedger({ businessId: business, sale: doc, userId, session: txn });
+      return { sale: doc, touched: accountIds };
     });
 
-    // Each non-blank payment-leg ref is claimed independently — a sale can carry several
-    // (e.g. split cash + M-Pesa + card); a duplicate rolls back whatever was already claimed.
-    const claimedRefs = [];
-    try {
-      for (const p of sale.payments) {
-        if (!p.ref) continue;
-        await claimPaymentReference({ business, reference: p.ref, sourceModel: "POSSale", sourceId: sale._id });
-        claimedRefs.push(p.ref);
-      }
-    } catch (refErr) {
-      await Promise.all(claimedRefs.map((ref) =>
-        releasePaymentReference({ business, reference: ref, sourceModel: "POSSale", sourceId: sale._id }).catch(() => {})
-      ));
-      await POSSale.deleteOne({ _id: sale._id });
-      return next(refErr);
-    }
-
-    // Deduct stock for tracked products — parallel across all lines
-    await Promise.all(
-      enrichedLines
-        .filter((line) => line.trackStock)
-        .map((line) =>
-          postStockEntry({
-            business,
-            location: String(location),
-            product: String(line.product),
-            type: "sale",
-            qty: -line.qty,
-            unitCost: line.costPrice,
-            reference: receiptNumber,
-            posSale: sale._id,
-            notes: `POS sale: ${receiptNumber}`,
-            createdBy: userId,
-          })
-        )
-    );
-
-    try {
-      await postPosSaleLedger({ businessId: business, sale, userId });
-    } catch (err) {
-      console.error("[INV GL] postPosSaleLedger failed:", err);
-    }
-
+    await refreshInvBalances(business, touched);
     res.status(201).json({ success: true, data: sale });
   } catch (err) {
+    await Promise.all(claimedRefs.map((ref) =>
+      releasePaymentReference({ business, reference: ref, sourceModel: "POSSale", sourceId: saleId }).catch(() => {})
+    ));
     next(err);
   }
 };
@@ -291,53 +308,53 @@ export const voidSale = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const { voidReason } = req.body;
+    const voidReason = String(req.body?.voidReason || "").trim();
+    if (!voidReason) throw createError(400, "Void reason is required");
 
-    const sale = await POSSale.findOne({ _id: req.params.id, business });
-    if (!sale) throw createError(404, "Sale not found");
-    if (sale.status !== "completed") throw createError(400, "Only completed sales can be voided");
-    if (!voidReason?.trim()) throw createError(400, "Void reason is required");
+    const existing = await POSSale.findOne({ _id: req.params.id, business }).select("status createdAt").lean();
+    if (!existing) throw createError(404, "Sale not found");
+    if (existing.status !== "completed") throw createError(400, "Only completed sales can be voided");
+    // QuickBooks/Xero rule: reverse in the sale's own period while it is open, otherwise today.
+    const reversalDate = await resolveVoidDate({ businessId: business, originalDate: existing.createdAt });
 
-    // Reverse stock entries for tracked products — batch-fetch to avoid N+1
-    const productIds = [...new Set(sale.lines.map((l) => String(l.product)))];
-    const stockProducts = await InvProduct.find({ _id: { $in: productIds }, business }).select("trackStock").lean();
-    const trackStockMap = Object.fromEntries(stockProducts.map((p) => [String(p._id), p.trackStock]));
+    const { sale, touched } = await runInvTransaction(async (txn) => {
+      // Claim the sale first — a second click finds it already voided and stops here.
+      const doc = await POSSale.findOneAndUpdate(
+        { _id: req.params.id, business, status: "completed" },
+        { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason } },
+        { new: true, session: txn }
+      );
+      if (!doc) throw createError(400, "This sale has already been voided");
 
-    await Promise.all(
-      sale.lines
-        .filter((line) => trackStockMap[String(line.product)])
-        .map((line) =>
-          postStockEntry({
-            business,
-            location: String(sale.location),
-            product: String(line.product),
-            type: "return",
-            qty: line.qty,
-            unitCost: line.costPrice,
-            reference: sale.receiptNumber,
-            posSale: sale._id,
-            notes: `Void of sale ${sale.receiptNumber}: ${voidReason}`,
-            createdBy: userId,
-          })
-        )
-    );
+      // Put back exactly what the sale took, at the cost it left at.
+      const taken = await InvStockEntry.find({ business, posSale: doc._id, type: "sale" }).session(txn).lean();
+      await postStockEntries(
+        taken.map((e) => ({
+          business,
+          location: String(e.location),
+          product: String(e.product),
+          type: "return",
+          qty: Math.abs(e.qty),
+          unitCost: e.unitCost,
+          costMode: "in",
+          reference: doc.receiptNumber,
+          posSale: doc._id,
+          notes: `Void of sale ${doc.receiptNumber}: ${voidReason}`,
+          createdBy: userId,
+        })),
+        { session: txn }
+      );
 
-    sale.status = "voided";
-    sale.voidedBy = userId;
-    sale.voidedAt = new Date();
-    sale.voidReason = String(voidReason).trim();
-    await sale.save();
+      const accountIds = await reversePosSaleLedger({ businessId: business, sale: doc, userId, session: txn, reversalDate });
+      return { sale: doc, touched: accountIds };
+    });
+
     await Promise.all(
       sale.payments.filter((p) => p.ref).map((p) =>
         releasePaymentReference({ business, reference: p.ref, sourceModel: "POSSale", sourceId: sale._id }).catch(() => {})
       )
     );
-
-    try {
-      await reversePosSaleLedger({ businessId: business, sale, userId });
-    } catch (err) {
-      console.error("[INV GL] reversePosSaleLedger failed:", err);
-    }
+    await refreshInvBalances(business, touched);
 
     logAuditEvent({
       req, company: business, actor: { id: userId },
@@ -348,7 +365,7 @@ export const voidSale = async (req, res, next) => {
       targetId: sale._id,
       targetName: sale.receiptNumber,
       message: `Voided POS sale ${sale.receiptNumber}: ${sale.voidReason}`,
-      metadata: { amount: sale.total, reason: sale.voidReason },
+      metadata: { amount: sale.grandTotal, reason: sale.voidReason },
     });
 
     res.json({ success: true, data: sale });
@@ -371,18 +388,8 @@ export const salesSummary = async (req, res, next) => {
     if (req.query.location && mongoose.Types.ObjectId.isValid(String(req.query.location))) {
       filter.location = new mongoose.Types.ObjectId(String(req.query.location));
     }
-    if (req.query.date) {
-      const { start, end } = parseDateRange(req.query.date);
-      filter.createdAt = { $gte: start, $lt: end };
-    } else if (req.query.from || req.query.to) {
-      filter.createdAt = {};
-      if (req.query.from) filter.createdAt.$gte = new Date(req.query.from);
-      if (req.query.to) {
-        const toDate = new Date(req.query.to);
-        toDate.setDate(toDate.getDate() + 1);
-        filter.createdAt.$lt = toDate;
-      }
-    }
+    const dayRange = dayRangeFilter(req.query);
+    if (dayRange) filter.createdAt = dayRange;
 
     const [[summary], paymentBreakdown] = await Promise.all([
       POSSale.aggregate([

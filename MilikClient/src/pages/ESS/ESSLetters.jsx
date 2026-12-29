@@ -8,6 +8,7 @@ import './ESS.css';
 import { fmtDate } from '../../utils/dates';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
+import MilikLoader from "../../components/common/MilikLoader";
 
 export default function ESSLetters() {
   const { employee, company: essCompany } = useESS();
@@ -67,7 +68,7 @@ export default function ESSLetters() {
         <div className="ess-table-wrap">
           {stale && <TableProgressBar />}
           {showSpinner
-            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
             : displayRows.length === 0
               ? <div className="ess-empty">No letters issued to you yet</div>
               : (

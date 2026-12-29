@@ -19,6 +19,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const STATUS_STYLE = {
   draft:   'bg-slate-100 text-slate-600',
@@ -419,7 +420,7 @@ export default function HRLetters() {
             {stale && <TableProgressBar />}
             <div className={`flex-1 overflow-y-auto divide-y divide-slate-50${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
               {showSpinner ? (
-                <div className={`flex h-24 items-center justify-center text-xs text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
+                <div className={`flex h-24 items-center justify-center text-xs text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}><MilikLoader size="md" /></div>
               ) : displayRows.length === 0 ? (
                 <div className="flex h-32 flex-col items-center justify-center gap-2 text-slate-300">
                   <FaFileAlt size={20} />

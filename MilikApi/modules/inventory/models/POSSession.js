@@ -26,6 +26,9 @@ const posSessionSchema = new mongoose.Schema(
     totalCredit:     { type: Number, default: 0 },
     totalVoids:      { type: Number, default: 0 },
     salesCount:      { type: Number, default: 0 },
+    // Stamped by every sale inside its transaction, so a sale and a close on the same session
+    // conflict and run one after the other — a close can never miss a sale committing alongside it.
+    lastSaleAt:      { type: Date, default: null },
     notes:           { type: String, trim: true, default: "" },
   },
   { timestamps: true }

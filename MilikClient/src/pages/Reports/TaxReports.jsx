@@ -19,6 +19,7 @@ import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { fmtDate } from "../../utils/dates";
 
 const DEFAULT_RATE = 16;
 
@@ -255,7 +256,7 @@ const TaxReports = () => {
     if (!canExportReports) { toast.error("You do not have permission to print reports"); return; }
     const printed = printTabularList({
       title: 'Tax Report',
-      subtitle: `Period: ${filters.startDate} to ${filters.endDate}`,
+      subtitle: `Period: ${fmtDate(filters.startDate)} to ${fmtDate(filters.endDate)}`,
       company: currentCompany,
       columns: [
         { label: 'Date', value: (r) => (r.date ? new Date(r.date).toLocaleDateString() : '—') },

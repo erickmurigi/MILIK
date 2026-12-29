@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import DashboardLayout from "../Layout/DashboardLayout";
-import { FaSave, FaTimes, FaChevronDown, FaSpinner, FaPlus, FaTrash, FaCalculator, FaArrowLeft } from "react-icons/fa";
+import { FaSave, FaTimes, FaChevronDown, FaPlus, FaTrash, FaCalculator, FaArrowLeft } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { createUnit, getUnits, updateUnit } from "../../redux/unitRedux";
 import { useEntityCache } from "../../hooks/useEntityCache";
@@ -16,6 +16,7 @@ import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
 import ListingImagesField from "../common/ListingImagesField";
 import AppSelect from "../common/AppSelect";
 import { useTerms } from "../../hooks/useTerm";
+import MilikLoader from "../common/MilikLoader";
 
 // One-time starting guess only, applied when a unit is first created — never re-derived
 // at invoice time. See models/Unit.js's unitRentTaxSettingsSchema comment for why.
@@ -1271,7 +1272,7 @@ const AddUnit = () => {
               </button>
             )}
             <button type="submit" form="unit-form" disabled={loading} className="flex h-7 items-center gap-1.5 bg-[#0B3B2E] px-3 text-xs font-black text-white hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60">
-              {loading ? <FaSpinner className="animate-spin" /> : <FaSave />}
+              {loading ? <MilikLoader size="xs" /> : <FaSave />}
               {loading ? "Saving…" : isEditMode ? `Update ${termUnit}` : `Save ${termUnit}`}
             </button>
           </div>

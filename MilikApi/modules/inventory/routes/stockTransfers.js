@@ -4,6 +4,7 @@ import {
   listTransfers, getTransfer, createTransfer, updateTransfer,
   dispatchTransfer, receiveTransfer, cancelTransfer,
 } from "../controllers/stockTransfersController.js";
+import { downloadTransferPdf } from "../controllers/pdfController.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -12,6 +13,7 @@ const can = (action) => requireCompanyPermission("inv-transfers", action, "inven
 // part of the same "create" capability that drafted it; dispatch/receive remain their own rights.
 
 router.get("/",                       can("view"), listTransfers);
+router.get("/:id/pdf",                can("view"), downloadTransferPdf);
 router.get("/:id",                    can("view"), getTransfer);
 router.post("/",                      can("create"), createTransfer);
 router.put("/:id",                    can("create"), updateTransfer);

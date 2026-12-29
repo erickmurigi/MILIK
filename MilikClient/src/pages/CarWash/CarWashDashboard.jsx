@@ -11,6 +11,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import DashboardCard, { DashboardStatCard } from "../../components/Dashboard/DashboardCard";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const paymentLabels = { cash: "Cash", mpesa: "M-Pesa", bank: "Bank", card: "Card", other: "Other" };
 
@@ -298,7 +299,7 @@ const CarWashDashboard = () => {
           {jobsStale && <div className="xl:hidden"><TableProgressBar /></div>}
           <div className={`divide-y divide-slate-100 xl:hidden ${jobsStale ? STALE_BODY_CLASS : ""}`}>
             {jobsSpinner ? (
-              <p className={`px-3 py-8 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+              <p className={`px-3 py-8 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></p>
             ) : shownJobs.length ? shownJobs.slice(0, 10).map((job) => (
               <div key={job._id} className="flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="min-w-0">
@@ -341,7 +342,7 @@ const CarWashDashboard = () => {
               </thead>
               <tbody className={jobsStale ? STALE_BODY_CLASS : undefined}>
                 {jobsSpinner ? (
-                  <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                  <tr><td colSpan={8} className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></td></tr>
                 ) : shownJobs.length ? shownJobs.map((job) => (
                   <tr key={job._id} className="border-b border-slate-100 hover:bg-slate-50">
                     <td className="px-3 py-2 text-slate-400">{fmt(job.createdAt)}</td>

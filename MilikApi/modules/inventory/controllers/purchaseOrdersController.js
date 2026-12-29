@@ -1,16 +1,17 @@
 import mongoose from "mongoose";
 import InvPurchaseOrder from "../models/InvPurchaseOrder.js";
-import InvProduct from "../models/InvProduct.js";
 import { createError } from "../../../utils/error.js";
 import {
   resolveActiveBusinessId,
   currentUserId,
+  dayRangeFilter,
 } from "../services/inventoryScope.js";
+import InvSupplierPayment from "../models/InvSupplierPayment.js";
 import InvStockEntry from "../models/InvStockEntry.js";
-import { postStockEntry } from "../services/stockLedger.js";
+import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
 import { andInto, purchaseOrderSearchFilter } from "../services/inventorySearch.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
-import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger } from "../services/inventoryAccountingService.js";
+import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import User from "../../../models/User.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
@@ -117,7 +118,7 @@ export const repairReceiptGL = async (req, res, next) => {
 
 const populatePO = (q) =>
   q
-    .populate("supplier", "name phone email")
+    .populate("supplier", "name contactName phone email address kraPin")
     .populate("location", "name type")
     .populate("lines.product", "name sku unitOfMeasure costPrice")
     .populate("receipts.lines.product", "name sku")
@@ -138,26 +139,74 @@ export const listPurchaseOrders = async (req, res, next) => {
     }
     // PO number or supplier (name / contact / phone), every word must match
     andInto(filter, await purchaseOrderSearchFilter(business, req.query.search));
-    if (req.query.from || req.query.to) {
-      filter.orderDate = {};
-      if (req.query.from) filter.orderDate.$gte = new Date(req.query.from);
-      if (req.query.to) filter.orderDate.$lte = new Date(req.query.to);
-    }
+    const dayRange = dayRangeFilter({ from: req.query.from, to: req.query.to });
+    if (dayRange) filter.orderDate = dayRange;
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 
-    const [orders, total] = await Promise.all([
+    // toolbar figures over the whole filter: order value, open / part-received counts, and what is
+    // still owed to suppliers (goods received on active receipts less confirmed payments)
+    const aggMatch = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
+    for (const k of ["supplier", "location"]) if (typeof aggMatch[k] === "string") aggMatch[k] = new mongoose.Types.ObjectId(aggMatch[k]);
+    const receivedExpr = {
+      $sum: {
+        $map: {
+          input: { $filter: { input: { $ifNull: ["$receipts", []] }, as: "r", cond: { $eq: ["$$r.status", "active"] } } },
+          as: "r",
+          in: { $sum: { $map: { input: "$$r.lines", as: "l", in: { $multiply: ["$$l.qty", "$$l.unitCost"] } } } },
+        },
+      },
+    };
+
+    const [orders, total, [agg]] = await Promise.all([
       populatePO(InvPurchaseOrder.find(filter))
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .lean(),
       InvPurchaseOrder.countDocuments(filter),
+      InvPurchaseOrder.aggregate([
+        { $match: aggMatch },
+        { $project: { status: 1, totalAmount: 1, received: receivedExpr } },
+        { $lookup: {
+          from: InvSupplierPayment.collection.name,
+          let: { po: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$purchaseOrder", "$$po"] }, status: "confirmed" } },
+            { $group: { _id: null, amount: { $sum: "$amount" } } },
+          ],
+          as: "paid",
+        } },
+        { $group: {
+          _id: null,
+          value: { $sum: { $cond: [{ $eq: ["$status", "cancelled"] }, 0, "$totalAmount"] } },
+          open: { $sum: { $cond: [{ $in: ["$status", ["draft", "sent"]] }, 1, 0] } },
+          partial: { $sum: { $cond: [{ $eq: ["$status", "partially_received"] }, 1, 0] } },
+          received: { $sum: "$received" },
+          // per order, so one overpaid order never hides what is owed on the others
+          owed: { $sum: { $max: [0, { $subtract: ["$received", { $ifNull: [{ $arrayElemAt: ["$paid.amount", 0] }, 0] }] }] } },
+        } },
+      ]),
     ]);
 
-    res.json({ success: true, data: orders, total, page, pages: Math.ceil(total / limit) });
+    // what has been paid against each PO on this page
+    const paidRows = orders.length ? await InvSupplierPayment.aggregate([
+      { $match: { business: aggMatch.business, status: "confirmed", purchaseOrder: { $in: orders.map((o) => o._id) } } },
+      { $group: { _id: "$purchaseOrder", amount: { $sum: "$amount" } } },
+    ]) : [];
+    const paidBy = new Map(paidRows.map((r) => [String(r._id), r.amount]));
+    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+    for (const o of orders) o.paidAmount = r2(paidBy.get(String(o._id)));
+    const summary = {
+      value: r2(agg?.value),
+      open: agg?.open || 0,
+      partial: agg?.partial || 0,
+      owed: r2(agg?.owed),
+    };
+
+    res.json({ success: true, data: orders, total, page, pages: Math.max(1, Math.ceil(total / limit)), summary });
   } catch (err) {
     next(err);
   }
@@ -286,121 +335,98 @@ export const updatePurchaseOrder = async (req, res, next) => {
   }
 };
 
-// Receive goods against PO lines (supports partial)
+// Receive goods against PO lines (supports partial). One transaction: stock in (blending the delivery's
+// cost into each product's average), the supplier payable, and the PO update — all or nothing. Two
+// people receiving the same PO at once can't double the stock: the second re-reads the PO and finds
+// nothing left to receive.
 export const receiveGoods = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business });
-    if (!order) throw createError(404, "Purchase order not found");
-    if (!["sent", "draft", "partially_received"].includes(order.status)) {
-      throw createError(400, "Purchase order cannot receive goods in its current status");
-    }
-
     const receivedLines = req.body.lines; // [{ lineId, qtyReceived, unitCost? }]
     if (!Array.isArray(receivedLines) || !receivedLines.length) {
       throw createError(400, "Provide lines with quantities received");
     }
 
-    // Pre-validate all lines and build work items before any async ops
-    const workItems = [];
-    for (const recv of receivedLines) {
-      const line = order.lines.id(recv.lineId);
-      if (!line) throw createError(400, `Line ${recv.lineId} not found on this PO`);
-      const pending = Number(line.qtyOrdered) - Number(line.qtyReceived);
-      const requested = Number(recv.qtyReceived || 0);
-      if (!Number.isFinite(requested)) throw createError(400, "Received quantity must be a number");
-      const qty = Math.min(requested, pending);
-      if (qty <= 0) continue;
-      const unitCost = Number(recv.unitCost ?? line.unitCost ?? 0);
-      if (unitCost < 0) throw createError(400, "Unit cost cannot be negative");
-      workItems.push({ line, qty, unitCost, hasNewCost: recv.unitCost !== undefined });
-    }
+    const { order, touched, allReceived } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      if (!["sent", "draft", "partially_received"].includes(order.status)) {
+        throw createError(400, "Purchase order cannot receive goods in its current status");
+      }
 
-    if (!workItems.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
+      const workItems = [];
+      for (const recv of receivedLines) {
+        const line = order.lines.id(recv.lineId);
+        if (!line) throw createError(400, `Line ${recv.lineId} not found on this PO`);
+        const pending = Number(line.qtyOrdered) - Number(line.qtyReceived);
+        const requested = Number(recv.qtyReceived || 0);
+        if (!Number.isFinite(requested)) throw createError(400, "Received quantity must be a number");
+        const qty = Math.min(requested, pending);
+        if (qty <= 0) continue;
+        const unitCost = Number(recv.unitCost ?? line.unitCost ?? 0);
+        if (!Number.isFinite(unitCost) || unitCost < 0) throw createError(400, "Unit cost cannot be negative");
+        workItems.push({ line, qty, unitCost, hasNewCost: recv.unitCost !== undefined });
+      }
+      if (!workItems.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
 
-    // userId fallback: use the PO's creator if the current request token lacks a user id
-    const effectiveUserId = userId || String(order.updatedBy || order.createdBy || "");
-
-    // Parallel: stock entries + product cost updates
-    const results = await Promise.all(
-      workItems.map(({ line, qty, unitCost }) =>
-        Promise.all([
-          postStockEntry({
-            business,
-            location: String(order.location),
-            product: String(line.product),
-            type: "purchase",
-            qty,
-            unitCost,
-            reference: order.poNumber,
-            purchaseOrder: order._id,
-            notes: `Goods received from PO ${order.poNumber}`,
-            createdBy: effectiveUserId || null,
-          }),
-          InvProduct.updateOne({ _id: line.product, business }, { $set: { costPrice: unitCost } }),
-        ])
-      )
-    );
-
-    // Await GL posting — failure is logged and stored on the receipt but does not
-    // roll back the stock entry (stock and GL are reconciled via glStatus).
-    let glPosted = true;
-    let glErrorMsg = "";
-    try {
-      await Promise.all(
-        results.map(([stockEntry]) =>
-          postPurchaseReceiptLedger({
-            businessId: business,
-            stockEntry,
-            poNumber: order.poNumber,
-            supplierId: order.supplier,
-            userId: effectiveUserId,
-          })
-        )
+      const effectiveUserId = userId || String(order.updatedBy || order.createdBy || "") || null;
+      const entries = await postStockEntries(
+        workItems.map(({ line, qty, unitCost }) => ({
+          business,
+          location: String(order.location),
+          product: String(line.product),
+          type: "purchase",
+          qty,
+          unitCost,
+          costMode: "in",
+          reference: order.poNumber,
+          purchaseOrder: order._id,
+          notes: `Goods received from PO ${order.poNumber}`,
+          createdBy: effectiveUserId,
+        })),
+        { session: txn }
       );
-    } catch (err) {
-      glPosted = false;
-      glErrorMsg = err?.message || String(err);
-      console.error("[INV GL] postPurchaseReceiptLedger failed for PO", order.poNumber, err);
-    }
 
-    // Record this receive action as a traceable receipt
-    order.receipts.push({
-      grnRef: req.body.grnRef ? String(req.body.grnRef).trim() : "",
-      receivedAt: new Date(),
-      receivedBy: effectiveUserId || null,
-      lines: workItems.map(({ line, qty, unitCost }, i) => ({
-        lineRef:      line._id,
-        product:      line.product,
-        qty,
-        unitCost,
-        stockEntryId: results[i][0]._id,
-      })),
-      status: "active",
-      glStatus: glPosted ? "posted" : "failed",
-      glError:  glPosted ? "" : glErrorMsg,
+      const touched = [];
+      for (const stockEntry of entries) {
+        touched.push(...await postPurchaseReceiptLedger({
+          businessId: business, stockEntry, poNumber: order.poNumber, supplierId: order.supplier, userId: effectiveUserId, session: txn,
+        }));
+      }
+
+      order.receipts.push({
+        grnRef: req.body.grnRef ? String(req.body.grnRef).trim() : "",
+        receivedAt: new Date(),
+        receivedBy: effectiveUserId,
+        lines: workItems.map(({ line, qty, unitCost }, i) => ({
+          lineRef: line._id,
+          product: line.product,
+          qty,
+          unitCost,
+          stockEntryId: entries[i]._id,
+        })),
+        status: "active",
+        glStatus: "posted",
+        glError: "",
+      });
+
+      workItems.forEach(({ line, qty, unitCost, hasNewCost }) => {
+        line.qtyReceived = Number(line.qtyReceived) + qty;
+        if (hasNewCost) line.unitCost = unitCost;
+        line.totalCost = Math.round(Number(line.qtyOrdered) * line.unitCost * 100) / 100;
+      });
+      const allReceived = order.lines.every((l) => Number(l.qtyReceived) >= Number(l.qtyOrdered));
+      const anyReceived = order.lines.some((l) => Number(l.qtyReceived) > 0);
+      order.status = allReceived ? "received" : anyReceived ? "partially_received" : order.status;
+      if (allReceived) order.receivedAt = new Date();
+      order.totalAmount = order.lines.reduce((sum, l) => sum + (Number(l.qtyOrdered) * Number(l.unitCost)), 0);
+      order.updatedBy = userId;
+      await order.save({ session: txn });
+      return { order, touched, allReceived };
     });
 
-    // Apply in-memory subdocument mutations after all async work completes
-    workItems.forEach(({ line, qty, unitCost, hasNewCost }) => {
-      line.qtyReceived = Number(line.qtyReceived) + qty;
-      if (hasNewCost) line.unitCost = unitCost;
-      line.totalCost = Math.round(Number(line.qtyOrdered) * line.unitCost * 100) / 100;
-    });
-
-    const allReceived = order.lines.every(
-      (l) => Number(l.qtyReceived) >= Number(l.qtyOrdered)
-    );
-    const anyReceived = order.lines.some((l) => Number(l.qtyReceived) > 0);
-    order.status = allReceived ? "received" : anyReceived ? "partially_received" : order.status;
-    if (allReceived) order.receivedAt = new Date();
-    order.totalAmount = order.lines.reduce(
-      (sum, l) => sum + (Number(l.qtyOrdered) * Number(l.unitCost)),
-      0
-    );
-    order.updatedBy = userId;
-    await order.save();
+    await refreshInvBalances(business, touched);
 
     logAuditEvent({
       req, company: business, actor: { id: userId },
@@ -420,59 +446,88 @@ export const receiveGoods = async (req, res, next) => {
   }
 };
 
+// What a PO currently has in stock, line by line, at the cost each part arrived at: active receipts
+// carry their own cost; quantities received before receipts were recorded (older POs) use the line cost.
+const receivedStockRows = (order) => {
+  const rows = [];
+  for (const line of order.lines) {
+    let covered = 0;
+    for (const r of order.receipts || []) {
+      if (r.status !== "active") continue;
+      for (const rl of r.lines) {
+        if (String(rl.lineRef) !== String(line._id)) continue;
+        covered += Number(rl.qty);
+        rows.push({ product: String(line.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0 });
+      }
+    }
+    const legacy = Math.round((Number(line.qtyReceived) - covered) * 1000) / 1000;
+    if (legacy > 0) rows.push({ product: String(line.product), qty: legacy, unitCost: Number(line.unitCost) || 0 });
+  }
+  return rows.filter((r) => r.qty > 0);
+};
+
+// Takes received stock back out and reverses its payable, inside the caller's transaction. Refuses (409)
+// if the goods have already been sold or moved — you can't un-receive what's no longer on the shelf.
+const reverseReceivedStock = async ({ business, order, rows, stockEntryIds, userId, note, txn }) => {
+  await postStockEntries(
+    rows.map((r) => ({
+      business,
+      location: String(order.location),
+      product: r.product,
+      type: "adjustment",
+      qty: -r.qty,
+      unitCost: r.unitCost,
+      costMode: "reverse_in",
+      reference: order.poNumber,
+      purchaseOrder: order._id,
+      notes: note,
+      createdBy: userId,
+    })),
+    { session: txn }
+  );
+  return reversePurchaseReceiptLedger({
+    businessId: business, stockEntryIds, poNumber: order.poNumber,
+    userId: userId || String(order.updatedBy || order.createdBy || ""), session: txn,
+  });
+};
+
+const allPurchaseEntryIds = async (business, order, txn) =>
+  (await InvStockEntry.find({ business, purchaseOrder: order._id, type: "purchase" }).select("_id").session(txn).lean())
+    .map((e) => String(e._id));
+
 export const cancelPurchaseOrder = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business });
-    if (!order) throw createError(404, "Purchase order not found");
-    if (["received", "cancelled"].includes(order.status)) {
-      throw createError(400, "Cannot cancel a received or already-cancelled purchase order");
-    }
 
-    // If goods were partially received, reverse the stock entries and GL
-    if (order.status === "partially_received") {
-      const receivedLines = order.lines.filter((l) => Number(l.qtyReceived) > 0);
-
-      // Fetch the original stock entries for this PO to get their IDs for GL reversal
-      const stockEntries = await InvStockEntry.find({
-        business,
-        purchaseOrder: order._id,
-        type: "purchase",
-      }).select("_id product qtyReceived unitCost").lean();
-
-      const stockEntryIds = stockEntries.map((e) => String(e._id));
-
-      // Reverse each received line's stock entry — parallel
-      await Promise.all(
-        receivedLines.map((line) =>
-          postStockEntry({
-            business,
-            location: String(order.location),
-            product: String(line.product),
-            type: "adjustment",
-            qty: -Number(line.qtyReceived),
-            unitCost: Number(line.unitCost || 0),
-            reference: order.poNumber,
-            purchaseOrder: order._id,
-            notes: `PO ${order.poNumber} cancelled — reversing received qty`,
-            createdBy: userId,
-          })
-        )
-      );
-
-      // Reverse GL entries for all received stock entries
-      const effectiveCancelUserId = userId || String(order.updatedBy || order.createdBy || "");
-      try {
-        await reversePurchaseReceiptLedger({ businessId: business, stockEntryIds, poNumber: order.poNumber, userId: effectiveCancelUserId });
-      } catch (err) {
-        console.error("[INV GL] reversePurchaseReceiptLedger failed for PO", order.poNumber, err);
+    const { order, touched } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      if (["received", "cancelled"].includes(order.status)) {
+        throw createError(400, "Cannot cancel a received or already-cancelled purchase order");
       }
-    }
+      let touched = [];
+      if (order.status === "partially_received") {
+        touched = await reverseReceivedStock({
+          business, order, rows: receivedStockRows(order), stockEntryIds: await allPurchaseEntryIds(business, order, txn),
+          userId, note: `PO ${order.poNumber} cancelled — received goods taken back out`, txn,
+        });
+        for (const r of order.receipts) {
+          if (r.status !== "active") continue;
+          r.status = "cancelled";
+          r.cancelledAt = new Date();
+          r.cancelledBy = userId;
+          r.cancelReason = "Purchase order cancelled";
+        }
+        for (const line of order.lines) line.qtyReceived = 0;
+      }
+      order.status = "cancelled";
+      order.updatedBy = userId;
+      await order.save({ session: txn });
+      return { order, touched };
+    });
 
-    order.status = "cancelled";
-    order.updatedBy = userId;
-    await order.save();
+    await refreshInvBalances(business, touched);
 
     logAuditEvent({
       req, company: business, actor: { id: userId },
@@ -496,58 +551,33 @@ export const cancelPurchaseOrder = async (req, res, next) => {
 // Moves PO back to "sent" status.
 export const cancelAllReceiving = async (req, res, next) => {
   try {
-    const business  = resolveActiveBusinessId(req);
-    const userId    = currentUserId(req);
-    const order     = await InvPurchaseOrder.findOne({ _id: req.params.id, business });
-    if (!order) throw createError(404, "Purchase order not found");
-    if (!["received", "partially_received"].includes(order.status)) {
-      throw createError(400, "Only received or partially received orders can have their receiving cancelled");
-    }
+    const business = resolveActiveBusinessId(req);
+    const userId   = currentUserId(req);
 
-    const receivedLines = order.lines.filter((l) => Number(l.qtyReceived) > 0);
-    if (!receivedLines.length) throw createError(400, "No received quantities to reverse");
-
-    const stockEntries = await InvStockEntry.find({
-      business,
-      purchaseOrder: order._id,
-      type: "purchase",
-    }).select("_id").lean();
-    const stockEntryIds = stockEntries.map((e) => String(e._id));
-
-    await Promise.all(
-      receivedLines.map((line) =>
-        postStockEntry({
-          business,
-          location:      String(order.location),
-          product:       String(line.product),
-          type:          "adjustment",
-          qty:           -Number(line.qtyReceived),
-          unitCost:      Number(line.unitCost || 0),
-          reference:     order.poNumber,
-          purchaseOrder: order._id,
-          notes:         `Receiving cancelled — PO ${order.poNumber}`,
-          createdBy:     userId,
-        })
-      )
-    );
-
-    if (stockEntryIds.length) {
-      const effectiveCancelUserId = userId || String(order.updatedBy || order.createdBy || "");
-      try {
-        await reversePurchaseReceiptLedger({ businessId: business, stockEntryIds, poNumber: order.poNumber, userId: effectiveCancelUserId });
-      } catch (err) {
-        console.error("[INV GL] reversePurchaseReceiptLedger failed for PO", order.poNumber, err);
+    const { order, touched } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      if (!["received", "partially_received"].includes(order.status)) {
+        throw createError(400, "Only received or partially received orders can have their receiving cancelled");
       }
-    }
+      const rows = receivedStockRows(order);
+      if (!rows.length) throw createError(400, "No received quantities to reverse");
 
-    // Reset all received quantities and clear receipt sub-documents
-    for (const line of order.lines) line.qtyReceived = 0;
-    order.receipts = [];
-    order.status   = "sent";
-    order.receivedAt = null;
-    order.updatedBy  = userId;
-    await order.save();
+      const touched = await reverseReceivedStock({
+        business, order, rows, stockEntryIds: await allPurchaseEntryIds(business, order, txn),
+        userId, note: `Receiving cancelled — PO ${order.poNumber}`, txn,
+      });
 
+      for (const line of order.lines) line.qtyReceived = 0;
+      order.receipts = [];
+      order.status   = "sent";
+      order.receivedAt = null;
+      order.updatedBy  = userId;
+      await order.save({ session: txn });
+      return { order, touched };
+    });
+
+    await refreshInvBalances(business, touched);
     const populated = await populatePO(InvPurchaseOrder.findById(order._id)).lean();
     res.json({ success: true, data: populated });
   } catch (err) {
@@ -561,74 +591,53 @@ export const cancelReceipt = async (req, res, next) => {
     const userId = currentUserId(req);
     const { id, receiptId } = req.params;
 
-    const order = await InvPurchaseOrder.findOne({ _id: id, business });
-    if (!order) throw createError(404, "Purchase order not found");
+    const { order, touched } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      const receipt = order.receipts.id(receiptId);
+      if (!receipt) throw createError(404, "Receipt not found on this purchase order");
+      if (receipt.status === "cancelled") throw createError(400, "Receipt is already cancelled");
 
-    const receipt = order.receipts.id(receiptId);
-    if (!receipt) throw createError(404, "Receipt not found on this purchase order");
-    if (receipt.status === "cancelled") throw createError(400, "Receipt is already cancelled");
+      const touched = await reverseReceivedStock({
+        business, order,
+        rows: receipt.lines.map((rl) => ({ product: String(rl.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0 })),
+        stockEntryIds: receipt.lines.map((rl) => String(rl.stockEntryId)).filter(Boolean),
+        userId, note: `Receipt cancelled — PO ${order.poNumber}`, txn,
+      });
 
-    // Reverse each received line's stock — parallel
-    await Promise.all(
-      receipt.lines.map((rl) =>
-        postStockEntry({
-          business,
-          location: String(order.location),
-          product:  String(rl.product),
-          type:     "adjustment",
-          qty:      -Number(rl.qty),
-          unitCost: Number(rl.unitCost),
-          reference:     order.poNumber,
-          purchaseOrder: order._id,
-          notes:    `Receipt cancelled — PO ${order.poNumber}`,
-          createdBy: userId,
-        })
-      )
-    );
+      receipt.status      = "cancelled";
+      receipt.cancelledAt = new Date();
+      receipt.cancelledBy = userId;
+      receipt.cancelReason = req.body.cancelReason ? String(req.body.cancelReason).trim() : "";
 
-    // Reverse GL for the stock entries belonging to this receipt
-    const stockEntryIds = receipt.lines.map((rl) => String(rl.stockEntryId)).filter(Boolean);
-    const effectiveCancelUserId = userId || String(order.updatedBy || order.createdBy || "");
-    try {
-      await reversePurchaseReceiptLedger({ businessId: business, stockEntryIds, poNumber: order.poNumber, userId: effectiveCancelUserId });
-    } catch (err) {
-      console.error("[INV GL] reversePurchaseReceiptLedger failed for PO", order.poNumber, err);
-    }
-
-    // Mark receipt cancelled
-    receipt.status      = "cancelled";
-    receipt.cancelledAt = new Date();
-    receipt.cancelledBy = userId;
-    receipt.cancelReason = req.body.cancelReason ? String(req.body.cancelReason).trim() : "";
-
-    // Recalculate qtyReceived per PO line from remaining active receipts
-    for (const poLine of order.lines) {
-      let total = 0;
-      for (const r of order.receipts) {
-        if (r.status !== "active") continue;
-        for (const rl of r.lines) {
-          if (String(rl.lineRef) === String(poLine._id)) total += Number(rl.qty);
+      // Recalculate qtyReceived per PO line from remaining active receipts
+      for (const poLine of order.lines) {
+        let total = 0;
+        for (const r of order.receipts) {
+          if (r.status !== "active") continue;
+          for (const rl of r.lines) {
+            if (String(rl.lineRef) === String(poLine._id)) total += Number(rl.qty);
+          }
         }
+        poLine.qtyReceived = Math.round(total * 1000) / 1000;
       }
-      poLine.qtyReceived = Math.round(total * 1000) / 1000;
-    }
 
-    // Recompute PO status
-    const anyActive      = order.receipts.some((r) => r.status === "active");
-    const anyReceived    = order.lines.some((l) => Number(l.qtyReceived) > 0);
-    const allReceived    = order.lines.every((l) => Number(l.qtyReceived) >= Number(l.qtyOrdered));
+      const anyActive   = order.receipts.some((r) => r.status === "active");
+      const anyReceived = order.lines.some((l) => Number(l.qtyReceived) > 0);
+      const allReceived = order.lines.every((l) => Number(l.qtyReceived) >= Number(l.qtyOrdered));
+      if (!anyActive || !anyReceived) {
+        order.status = ["received", "partially_received"].includes(order.status) ? "sent" : order.status;
+      } else if (allReceived) {
+        order.status = "received";
+      } else {
+        order.status = "partially_received";
+      }
+      order.updatedBy = userId;
+      await order.save({ session: txn });
+      return { order, touched };
+    });
 
-    if (!anyActive || !anyReceived) {
-      order.status = ["received", "partially_received"].includes(order.status) ? "sent" : order.status;
-    } else if (allReceived) {
-      order.status = "received";
-    } else {
-      order.status = "partially_received";
-    }
-
-    order.updatedBy = userId;
-    await order.save();
-
+    await refreshInvBalances(business, touched);
     const populated = await populatePO(InvPurchaseOrder.findById(order._id)).lean();
     res.json({ success: true, data: populated });
   } catch (err) {

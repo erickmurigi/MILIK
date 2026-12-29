@@ -64,7 +64,7 @@ const ContractVersionsTab = ({ contract, canApprove, onChanged }) => {
     }
   };
 
-  if (!versions) return <div className="flex items-center justify-center gap-2 py-10 text-slate-400"><Spinner size="sm" /><span className="text-xs font-semibold">Loading versions…</span></div>;
+  if (!versions) return <div className="flex items-center justify-center gap-2 py-10 text-slate-400"><Spinner size="md" /></div>;
   if (!versions.length) return <EmptyNote>No versions yet — version 1 is recorded when the contract is activated.</EmptyNote>;
 
   return (

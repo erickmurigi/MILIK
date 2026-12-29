@@ -23,6 +23,7 @@ import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import printTabularList from "../../utils/printList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 
 const AUTO_RELOAD = 30; // seconds
 
@@ -714,44 +715,64 @@ export default function PmsMpesaNotifications() {
     ];
   }, [summaryMap]);
 
-  const handlePrint = useCallback(() => {
+  // prints every collection that matches the filters, not just the page on screen
+  const handlePrint = useCallback(async () => {
+    let rows;
+    try {
+      const pages = await fetchAllPages(async (pageNo, limit) => {
+        const res = await adminRequests.get("/mpesa-collections", {
+          params: {
+            business:  businessId,
+            status:    applied.status    || undefined,
+            shortCode: applied.shortCode || undefined,
+            search:    applied.search    || undefined,
+            dateFrom:  applied.dateFrom  || undefined,
+            dateTo:    applied.dateTo    || undefined,
+            page: pageNo, limit,
+          },
+        });
+        return { data: res?.data?.data || [], pages: res?.data?.pagination?.pages || 1 };
+      }, 200);
+      rows = pages.flatMap((pg) => pg.data);
+    } catch {
+      toast.error("Could not load the M-Pesa collections to print");
+      return;
+    }
+    if (!rows.length) { toast.info("No M-Pesa collections to print"); return; }
+
     const dateRange   = [applied.dateFrom && fmtDate(applied.dateFrom), applied.dateTo && fmtDate(applied.dateTo)].filter(Boolean).join(" – ") || "All dates";
-    const statusLabel = applied.status ? (STATUS_META[applied.status]?.label || applied.status) : "All statuses";
-    const captured    = summaryMap.captured;
-    const summaryLine = [
-      `Captured: ${captured?.count || 0} (${formatMoney(captured?.totalAmount || 0)})`,
-      `Unmatched: ${(summaryMap.unmatched?.count || 0) + (summaryMap.matched_tenant?.count || 0)}`,
-      `Duplicate: ${summaryMap.duplicate?.count || 0}`,
-      `Ignored: ${summaryMap.ignored?.count || 0}`,
-      `Filter: ${statusLabel} · ${dateRange}`,
-    ].join("   ·   ");
+    const statusLabel = applied.status ? (STATUS_META[applied.status]?.label || applied.status) : "All";
+    const unmatched   = (summaryMap.unmatched?.count || 0) + (summaryMap.matched_tenant?.count || 0);
+    const amount      = (n) => Number(n.amount || 0);
 
     printTabularList({
       title:    "M-Pesa Collections",
-      subtitle: dateRange,
       company:  currentCompany,
-      summary:  summaryLine,
+      filters:  [["Period", dateRange], ["Status", statusLabel], ["Paybill", applied.shortCode || ""], ["Search", applied.search || ""]],
+      summaryItems: [
+        ["Transactions", rows.length.toLocaleString()],
+        ["Total amount", formatMoney(rows.reduce((s, n) => s + amount(n), 0))],
+        ["Captured", `${summaryMap.captured?.count || 0}`],
+        ["Unmatched", unmatched.toLocaleString(), unmatched ? "neg" : ""],
+        ["Duplicate", `${summaryMap.duplicate?.count || 0}`],
+      ],
+      noun: ["transaction", "transactions"],
       columns: [
-        { label: "Date",       value: (n) => fmtDate(n.transactionDate || n.createdAt) },
-        { label: "Status",     value: (n) => STATUS_META[n.matchingStatus]?.label || n.matchingStatus || "—" },
-        { label: "Account Ref",value: (n) => n.accountReference || "—" },
-        { label: "Amount",     value: (n) => n.amount > 0 ? formatMoney(n.amount) : "—", align: "right" },
+        { label: "#",          value: (n, i) => i + 1 },
+        { label: "Date",       value: (n) => fmtDate(n.transactionDate || n.createdAt), narrow: true },
+        { label: "Code",       value: (n) => n.transactionCode || "—", narrow: true },
         { label: "Payer",      value: (n) => n.payerName || "—" },
-        { label: "Transaction Code", value: (n) => n.transactionCode || "—" },
-        { label: "Paybill",    value: (n) => n.configName || "—" },
+        { label: "Account ref", value: (n) => n.accountReference || "—", narrow: true },
         { label: termTenant,   value: (n) => getTenantLabel(n.tenant) !== "—" ? getTenantLabel(n.tenant) : "Unmatched" },
         { label: termProperty, value: (n) => n.tenant?.unit?.property?.propertyName || n.tenant?.property?.propertyName || "—" },
-        { label: termUnit,     value: (n) => n.tenant?.unit?.unitName || n.tenant?.unit?.unitNumber || n.tenant?.unit?.name || "—" },
-        { label: "Receipt",    value: (n) => n.matchedReceipt ? (n.matchedReceipt.receiptNumber || n.matchedReceipt.referenceNumber || "linked") : "—" },
+        { label: termUnit,     value: (n) => n.tenant?.unit?.unitName || n.tenant?.unit?.unitNumber || n.tenant?.unit?.name || "—", narrow: true },
+        { label: "Status",     value: (n) => STATUS_META[n.matchingStatus]?.label || n.matchingStatus || "—", narrow: true },
+        { label: "Receipt",    value: (n) => n.matchedReceipt ? (n.matchedReceipt.receiptNumber || n.matchedReceipt.referenceNumber || "linked") : "—", narrow: true },
+        { label: "Amount",     value: (n) => amount(n) > 0 ? formatMoney(amount(n)) : "—", align: "right", sum: amount, format: formatMoney },
       ],
-      rows: notifications,
-      totalsRow: [
-        `Total (${notifications.length.toLocaleString()} records)`, "", "",
-        formatMoney(notifications.reduce((s, n) => s + Number(n.amount || 0), 0)),
-        "", "", "", "", "", "", "",
-      ],
+      rows,
     });
-  }, [notifications, applied, summaryMap, currentCompany]);
+  }, [businessId, applied, summaryMap, currentCompany, termTenant, termProperty, termUnit]);
 
   // ─── MilikTable props, stabilized ──────────────────────────────────────────
   // MilikTable is React.memo'd; passing any of these inline (as they were) recreates a new

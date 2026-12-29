@@ -4,12 +4,17 @@ import POSSale from "../models/POSSale.js";
 import POSTillMovement from "../models/POSTillMovement.js";
 import InvTill from "../models/InvTill.js";
 import { createError } from "../../../utils/error.js";
+import { computeSessionTotals } from "../services/posSessionTotals.js";
 import {
   resolveActiveBusinessId,
   currentUserId,
+  dayRangeFilter,
 } from "../services/inventoryScope.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { round2 } from "../../../utils/math.js";
+import { runInvTransaction } from "../services/stockLedger.js";
+import { postSessionVarianceLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 
 export const listSessions = async (req, res, next) => {
   try {
@@ -26,28 +31,52 @@ export const listSessions = async (req, res, next) => {
     if (req.query.openedBy && mongoose.Types.ObjectId.isValid(String(req.query.openedBy))) {
       filter.openedBy = String(req.query.openedBy);
     }
-    if (req.query.from || req.query.to) {
-      filter.openedAt = {};
-      if (req.query.from) filter.openedAt.$gte = new Date(req.query.from);
-      if (req.query.to)   filter.openedAt.$lte = new Date(req.query.to);
-    }
+    const dayRange = dayRangeFilter({ from: req.query.from, to: req.query.to });
+    if (dayRange) filter.openedAt = dayRange;
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page  = Math.max(Number(req.query.page || 1), 1);
     const skip  = (page - 1) * limit;
 
-    const [sessions, total] = await Promise.all([
+    // toolbar figures over the whole filter: sessions still open, and the net till difference of closed ones
+    const aggMatch = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
+    for (const k of ["location", "till", "openedBy"]) if (typeof aggMatch[k] === "string") aggMatch[k] = new mongoose.Types.ObjectId(aggMatch[k]);
+    const [sessions, total, [agg]] = await Promise.all([
       POSSession.find(filter)
         .populate("till",      "name")
         .populate("location",  "name type")
-        .populate("openedBy",  "name username")
-        .populate("closedBy",  "name username")
-        .sort({ openedAt: -1 })
+        .populate("openedBy",  "name username surname otherNames")
+        .populate("closedBy",  "name username surname otherNames")
+        .sort({ openedAt: -1, _id: -1 })
         .skip(skip).limit(limit).lean(),
       POSSession.countDocuments(filter),
+      POSSession.aggregate([
+        { $match: aggMatch },
+        { $group: {
+          _id: null,
+          open: { $sum: { $cond: [{ $eq: ["$status", "open"] }, 1, 0] } },
+          variance: { $sum: { $cond: [{ $eq: ["$status", "closed"] }, { $ifNull: ["$cashVariance", 0] }, 0] } },
+          sales: { $sum: { $ifNull: ["$totalSales", 0] } },
+        } },
+      ]),
     ]);
 
-    res.json({ success: true, data: sessions, total, page, pages: Math.ceil(total / limit) });
+    // open sessions only get their totals written at close, so count their sales live
+    const openIds = await POSSession.find({ ...filter, status: "open" }).distinct("_id");
+    const live = openIds.length ? await POSSale.aggregate([
+      { $match: { business: aggMatch.business, session: { $in: openIds }, status: "completed" } },
+      { $group: { _id: "$session", totalSales: { $sum: "$grandTotal" }, salesCount: { $sum: 1 } } },
+    ]) : [];
+    const liveBy = new Map(live.map((r) => [String(r._id), r]));
+    let liveSales = 0;
+    for (const r of live) liveSales += r.totalSales;
+    for (const ses of sessions) {
+      const l = ses.status === "open" ? liveBy.get(String(ses._id)) : null;
+      if (l) { ses.totalSales = round2(l.totalSales); ses.salesCount = l.salesCount; }
+    }
+    const summary = { open: agg?.open || 0, variance: round2(agg?.variance || 0), sales: round2((agg?.sales || 0) + liveSales) };
+
+    res.json({ success: true, data: sessions, total, page, pages: Math.ceil(total / limit), summary });
   } catch (err) { next(err); }
 };
 
@@ -113,9 +142,21 @@ export const openSession = async (req, res, next) => {
     const existing = await POSSession.findOne({ business, till: till._id, status: "open" }).lean();
     if (existing) throw createError(409, "There is already an open session for this till");
 
+    // Claim the till atomically — two people pressing Open at once can't both get a session.
+    const sessionId = new mongoose.Types.ObjectId();
+    const claimed = await InvTill.findOneAndUpdate(
+      { _id: till._id, business, $or: [{ openSession: null }, { openSession: { $exists: false } }] },
+      { $set: { openSession: sessionId } },
+      { new: true }
+    ).select("_id").lean();
+    if (!claimed) throw createError(409, "There is already an open session for this till");
+
+    let session;
+    try {
     const sessionNumber = await nextSequenceNumber(business, "pos_session", "SES");
 
-    const session = await POSSession.create({
+    session = await POSSession.create({
+      _id: sessionId,
       business,
       till:          till._id,
       location:      till.location,
@@ -136,6 +177,11 @@ export const openSession = async (req, res, next) => {
       reason:    "Session opened",
       createdBy: userId,
     });
+    } catch (err) {
+      await InvTill.updateOne({ _id: till._id, openSession: sessionId }, { $set: { openSession: null } });
+      if (session) await POSSession.deleteOne({ _id: sessionId });
+      throw err;
+    }
 
     const populated = await POSSession.findById(session._id)
       .populate("till", "name")
@@ -151,104 +197,83 @@ export const closeSession = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId   = currentUserId(req);
+    const closingFloat = round2(Number(req.body.closingFloat ?? 0));
+    if (!Number.isFinite(closingFloat) || closingFloat < 0) throw createError(400, "Counted cash cannot be negative");
 
-    const session = await POSSession.findOne({ _id: req.params.id, business });
-    if (!session)              throw createError(404, "Session not found");
-    if (session.status !== "open") throw createError(400, "Session is already closed");
+    // One transaction: claim the session (a second click finds it closed), total it, record the
+    // closing float and book any cash difference. A sale still in flight writes to this session row,
+    // so it either lands before the totals or is refused as "session closed" — never missed.
+    const { closed, touched } = await runInvTransaction(async (txn) => {
+      const session = await POSSession.findOneAndUpdate(
+        { _id: req.params.id, business, status: "open" },
+        { $set: { status: "closed", closedBy: userId || null, closedAt: new Date() } },
+        { new: true, session: txn }
+      );
+      if (!session) {
+        const exists = await POSSession.exists({ _id: req.params.id, business }).session(txn);
+        throw createError(exists ? 400 : 404, exists ? "Session is already closed" : "Session not found");
+      }
 
-    // Single aggregation pass + movements fetch in parallel
-    const [[facet], movements] = await Promise.all([
-      POSSale.aggregate([
-        { $match: { business: session.business, session: session._id } },
-        {
-          $facet: {
-            payments: [
-              { $match: { status: "completed" } },
-              { $unwind: "$payments" },
-              { $group: { _id: "$payments.method", total: { $sum: "$payments.amount" } } },
-            ],
-            sales: [
-              { $match: { status: "completed" } },
-              { $group: { _id: null, totalSales: { $sum: "$grandTotal" }, salesCount: { $sum: 1 } } },
-            ],
-            voids: [
-              { $match: { status: "voided" } },
-              { $count: "count" },
-            ],
-          },
-        },
-      ]),
-      POSTillMovement.find({ business, session: session._id }).lean(),
-    ]);
+      const t = await computeSessionTotals(session, txn);
+      const expectedCash = t.expectedCash;
+      session.totalSales   = t.totalSales;
+      session.salesCount   = t.salesCount;
+      session.totalVoids   = t.totalVoids;
+      session.totalCash    = t.totalCash;
+      session.totalMpesa   = t.totalMpesa;
+      session.totalCard    = t.totalCard;
+      session.totalCredit  = t.totalCredit;
+      session.totalCashIn  = t.totalCashIn;
+      session.totalCashOut = t.totalCashOut;
+      session.closingFloat = closingFloat;
+      session.expectedCash = expectedCash;
+      session.cashVariance = round2(closingFloat - expectedCash);
+      if (req.body.notes) session.notes = String(req.body.notes).trim();
+      await session.save({ session: txn });
 
-    const paymentMap = Object.fromEntries((facet.payments ?? []).map((r) => [r._id, r.total]));
-    const salesAgg   = facet.sales?.[0];
-    const voidAgg    = facet.voids?.[0];
+      if (session.till) {
+        const v = session.cashVariance;
+        await POSTillMovement.create([{
+          business,
+          session:   session._id,
+          till:      session.till,
+          location:  session.location,
+          type:      "closing_float",
+          amount:    closingFloat,
+          reason:    v === 0 ? "Session closed — balanced" :
+                     v < 0  ? `Session closed — shortage of ${Math.abs(v).toFixed(2)}` :
+                              `Session closed — overage of ${v.toFixed(2)}`,
+          createdBy: userId,
+        }], { session: txn });
+      }
 
-    const totalCash   = paymentMap["cash"]   ?? 0;
-    const totalMpesa  = paymentMap["mpesa"]  ?? 0;
-    const totalCard   = paymentMap["card"]   ?? 0;
-    const totalCredit = paymentMap["credit"] ?? 0;
+      const accountIds = await postSessionVarianceLedger({ businessId: business, posSession: session, userId, session: txn });
+      return { closed: session, touched: accountIds };
+    });
 
-    const totalCashIn  = movements.filter((m) => m.type === "cash_in").reduce((s, m) => s + m.amount, 0);
-    const totalCashOut = movements.filter((m) => m.type === "cash_out").reduce((s, m) => s + m.amount, 0);
-
-    const closingFloat = Number(req.body.closingFloat ?? 0);
-    const expectedCash = session.openingFloat + totalCash + totalCashIn - totalCashOut;
-    const cashVariance = closingFloat - expectedCash;
-
-    session.totalSales  = salesAgg?.totalSales  ?? 0;
-    session.salesCount  = salesAgg?.salesCount  ?? 0;
-    session.totalVoids  = voidAgg?.count        ?? 0;
-    session.totalCash   = totalCash;
-    session.totalMpesa  = totalMpesa;
-    session.totalCard   = totalCard;
-    session.totalCredit = totalCredit;
-    session.totalCashIn = totalCashIn;
-    session.totalCashOut= totalCashOut;
-    session.closingFloat= closingFloat;
-    session.expectedCash= expectedCash;
-    session.cashVariance= cashVariance;
-    session.status      = "closed";
-    session.closedBy    = userId;
-    session.closedAt    = new Date();
-    if (req.body.notes) session.notes = String(req.body.notes).trim();
-
-    await session.save();
-
-    if (session.till) {
-      await POSTillMovement.create({
-        business,
-        session:   session._id,
-        till:      session.till,
-        location:  session.location,
-        type:      "closing_float",
-        amount:    closingFloat,
-        reason:    cashVariance === 0 ? "Session closed — balanced" :
-                   cashVariance < 0  ? `Session closed — shortage of ${Math.abs(cashVariance).toFixed(2)}` :
-                                       `Session closed — overage of ${cashVariance.toFixed(2)}`,
-        createdBy: userId,
-      });
+    if (closed.till) {
+      await InvTill.updateOne({ _id: closed.till, business, openSession: closed._id }, { $set: { openSession: null } });
     }
+    await refreshInvBalances(business, touched);
 
-    const populated = await POSSession.findById(session._id)
+    const populated = await POSSession.findById(closed._id)
       .populate("till",     "name")
       .populate("location", "name type")
       .populate("openedBy", "name username")
       .populate("closedBy", "name username")
       .lean();
 
-    if (Math.abs(cashVariance) > 0.01) {
+    if (Math.abs(closed.cashVariance) > 0.01) {
       logAuditEvent({
         req, company: business, actor: { id: userId },
         action: "inventory.pos.session_variance",
         category: "inventory",
         severity: "critical",
         targetType: "POSSession",
-        targetId: session._id,
-        targetName: String(session._id),
-        message: `Till ${cashVariance < 0 ? "shortage" : "overage"} of KES ${Math.abs(cashVariance).toLocaleString()} on session close`,
-        metadata: { expectedCash, closingFloat, cashVariance },
+        targetId: closed._id,
+        targetName: closed.sessionNumber,
+        message: `Till ${closed.cashVariance < 0 ? "shortage" : "overage"} of KES ${Math.abs(closed.cashVariance).toLocaleString()} on session close`,
+        metadata: { expectedCash: closed.expectedCash, closingFloat, cashVariance: closed.cashVariance },
       });
     }
 

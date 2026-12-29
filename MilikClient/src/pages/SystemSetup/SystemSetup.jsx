@@ -17,7 +17,6 @@ import {
   FaPlus,
   FaRedoAlt,
   FaShieldAlt,
-  FaSpinner,
   FaTimes,
   FaTrash,
   FaUserPlus,
@@ -55,6 +54,7 @@ import { confirmLeave, dirtyPaths } from "../../utils/unsavedChanges";
 import { completeLogin } from "../../redux/apiCalls";
 import { persistor } from "../../redux/store";
 import { deleteCompanySuccess } from "../../redux/companiesRedux";
+import MilikLoader from "../../components/common/MilikLoader";
 
 // System Administration (Milik admins only). Sections are chosen from the navbar's System Admin
 // menu (/system-setup/<section>), so the page carries no banner or tab bar of its own — each
@@ -734,7 +734,7 @@ const SetupPanel = ({ companies, companyReadiness, companyUserCounts, isFetching
       <button type="button" onClick={() => onOpenCompanySetup(company)} className={ICON_BTN} title="Company Setup"><FaCog size={12} /></button>
       <button type="button" onClick={() => onOpenWorkspace(company)} className={ICON_BTN} title="Open workspace"><FaEye size={12} /></button>
       {savingId === normalizeId(company) ? (
-        <span className={ICON_BTN}><FaSpinner size={12} className="animate-spin" /></span>
+        <span className={ICON_BTN}><MilikLoader size="sm" /></span>
       ) : (
         <RowMenu items={SETUP_TOGGLES.map(([key, label]) => ({
           label: company?.setupNotNeeded?.[key] ? `${label}: needed` : `${label}: not needed`,

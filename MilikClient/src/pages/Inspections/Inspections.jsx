@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import useDebounce from "../../hooks/useDebounce";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { useDispatch, useSelector } from "react-redux";
 import {
   selectCurrentCompany,
@@ -375,26 +376,50 @@ const Inspections = () => {
     window.URL.revokeObjectURL(url);
   };
 
-  const handlePrint = () => {
-    if (filteredInspections.length === 0) { toast.info("There are no inspections to print."); return; }
+  // prints every inspection that matches the filters, not just the page on screen
+  const handlePrint = async () => {
+    let rows;
+    try {
+      const pages = await fetchAllPages((page, limit) => fetchListPage({ ...listParams, page, limit }), 200);
+      rows = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error("Could not load the inspections to print");
+      return;
+    }
+    if (rows.length === 0) { toast.info("There are no inspections to print."); return; }
+    const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, " ") : "");
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
+    const scored = rows.filter((r) => Number.isFinite(Number(r.score)) && r.score !== null && r.score !== "");
+    const avg = scored.length ? Math.round(scored.reduce((s, r) => s + Number(r.score), 0) / scored.length) : null;
     const printed = printTabularList({
       title: "Inspections",
-      subtitle: `${filteredInspections.length} inspection${filteredInspections.length !== 1 ? "s" : ""}`,
+      subtitle: "Grouped by property",
       company: currentCompany,
+      filters: [["Status", cap(statusFilter) || "All"], ["Type", typeFilter ? formatTypeLabel(typeFilter) : "All"], ["Search", debouncedSearch.trim()]],
+      printedBy,
+      summaryItems: [
+        ["Inspections", rows.length.toLocaleString()],
+        ["Completed", rows.filter((r) => r.status === "completed").length.toLocaleString()],
+        ["Average score", avg === null ? "—" : `${avg}/100`],
+        ["Issues found", rows.reduce((s, r) => s + Number(r.issuesFound || 0), 0).toLocaleString()],
+      ],
+      noun: ["inspection", "inspections"],
+      groupNoun: ["property", "properties"],
+      groupBy: (r) => getInspectionPropertyName(r) || "No property",
       columns: [
-        { label: "Inspection #", value: (r) => r.inspectionNumber || "—", bold: true },
+        { label: "#", value: (r, i) => i + 1 },
+        { label: "Inspection no.", value: (r) => r.inspectionNumber || "—", bold: true, narrow: true },
         { label: "Type", value: (r) => formatTypeLabel(r.type) },
-        { label: "Status", value: (r) => String(r.status || "scheduled").replace(/_/g, " ") },
-        { label: "Property", value: (r) => getInspectionPropertyName(r) || "—" },
-        { label: "Unit", value: (r) => r.unit?.unitNumber || "—" },
+        { label: "Unit", value: (r) => r.unit?.unitNumber || "—", narrow: true },
         { label: "Tenant", value: (r) => r.tenant?.name || "—" },
         { label: "Inspector", value: (r) => r.inspectorName || "—" },
-        { label: "Scheduled", value: (r) => (r.scheduledDate ? fmtDate(r.scheduledDate) : "—") },
-        { label: "Completed", value: (r) => (r.completedDate ? fmtDate(r.completedDate) : "—") },
-        { label: "Score", align: "right", value: (r) => (Number.isFinite(Number(r.score)) ? `${Number(r.score)}/100` : "—") },
-        { label: "Issues", align: "right", value: (r) => Number(r.issuesFound || 0) },
+        { label: "Status", value: (r) => cap(r.status || "scheduled"), narrow: true },
+        { label: "Scheduled", value: (r) => (r.scheduledDate ? fmtDate(r.scheduledDate) : "—"), narrow: true },
+        { label: "Completed", value: (r) => (r.completedDate ? fmtDate(r.completedDate) : "—"), narrow: true },
+        { label: "Score", align: "right", value: (r) => (Number.isFinite(Number(r.score)) && r.score !== null ? `${Number(r.score)}/100` : "—") },
+        { label: "Issues", align: "right", value: (r) => Number(r.issuesFound || 0), sum: (r) => Number(r.issuesFound || 0), format: (n) => n.toLocaleString() },
       ],
-      rows: filteredInspections,
+      rows,
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   };

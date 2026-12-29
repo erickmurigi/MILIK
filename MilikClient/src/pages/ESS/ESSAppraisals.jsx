@@ -5,6 +5,7 @@ import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 import { fmtDate } from '../../utils/dates';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const STATUS_BADGE = {
   Pending:    { cls: 'ess-badge ess-badge-yellow', label: 'Pending' },
@@ -131,7 +132,7 @@ export default function ESSAppraisals() {
 
       {stale && <TableProgressBar />}
       {showSpinner ? (
-        <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading…</div>
+        <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
       ) : displayRows.length === 0 ? (
         <div className="ess-card">
           <div className="ess-card-body">

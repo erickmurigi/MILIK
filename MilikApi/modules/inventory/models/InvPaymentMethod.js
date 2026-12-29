@@ -11,6 +11,9 @@ const invPaymentMethodSchema = new mongoose.Schema(
     sortOrder:  { type: Number, default: 0 },
     active:     { type: Boolean, default: true },
     builtIn:    { type: Boolean, default: false },
+    // Where this method's takings are booked (a cashbook / bank / M-Pesa account). Empty = the default
+    // for its code (cash 1100, M-Pesa 1130, card 1110, credit 1280 POS Trade Debtors), else 1310.
+    ledgerAccount: { type: mongoose.Schema.Types.ObjectId, ref: "ChartOfAccount", default: null },
     createdBy:  { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true }

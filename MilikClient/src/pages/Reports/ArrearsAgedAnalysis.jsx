@@ -10,6 +10,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import { getARAgingReport } from "../../redux/apiCalls";
 import printTabularList from "../../utils/printList";
+import { fmtDate } from "../../utils/dates";
 
 const fmt = (v) =>
   Number(v || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -161,22 +162,25 @@ const ArrearsAgedAnalysis = () => {
     const asOfText = new Date(asOf).toLocaleDateString("en-KE", { day: "2-digit", month: "long", year: "numeric" });
     const printed = printTabularList({
       title: "Arrears Aged Analysis",
-      subtitle: `As of ${asOfText} · ${filteredRows.length} record${filteredRows.length !== 1 ? "s" : ""}`,
+      subtitle: `As of ${asOfText} · grouped by ${termProperty.toLowerCase()}`,
       company: currentCompany,
+      noun: ["invoice", "invoices"],
+      groupNoun: [termProperty.toLowerCase(), `${termProperty.toLowerCase()}s`],
+      groupBy: (r) => r.propertyName || "No property",
       columns: [
-        { label: "Invoice #", value: (r) => r.invoiceNumber },
+        { label: "#", value: (r, i) => i + 1 },
+        { label: "Invoice no.", value: (r) => r.invoiceNumber, narrow: true },
         { label: termTenant, value: (r) => r.tenantName, bold: true },
-        { label: `${termProperty} / ${termUnit}`, value: (r) => `${r.propertyName || ""}${r.unitName && r.unitName !== "—" ? ` / ${r.unitName}` : ""}` },
-        { label: "Due Date", align: "right", value: (r) => new Date(r.dueDate).toLocaleDateString("en-KE") },
-        { label: "Days Over", align: "right", value: (r) => (r.daysOverdue <= 0 ? "Current" : `${r.daysOverdue}d`) },
-        ...BUCKETS.map((b) => ({ label: b.label, align: "right", value: (r) => (r.bucket === b.key ? fmt(r.outstanding) : "") })),
+        { label: termUnit, value: (r) => (r.unitName && r.unitName !== "—" ? r.unitName : "—"), narrow: true },
+        { label: "Due date", value: (r) => fmtDate(r.dueDate), narrow: true },
+        { label: "Days over", align: "right", value: (r) => (r.daysOverdue <= 0 ? "Current" : `${r.daysOverdue}d`) },
+        ...BUCKETS.map((b) => ({ label: b.label, align: "right", value: (r) => (r.bucket === b.key ? fmt(r.outstanding) : ""), sum: (r) => (r.bucket === b.key ? Number(r.outstanding || 0) : 0), format: fmt })),
       ],
       rows: filteredRows,
       summaryItems: [
-        ["Total Arrears", fmt(bucketTotals.all)],
+        ["Total arrears", fmt(bucketTotals.all), bucketTotals.all > 0 ? "neg" : ""],
         ...BUCKETS.map((b) => [b.label, fmt(bucketTotals[b.key])]),
       ],
-      totalsRow: ["Total Arrears", "", "", "", "", ...BUCKETS.map((b) => (bucketTotals[b.key] > 0 ? fmt(bucketTotals[b.key]) : "—"))],
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [filteredRows, bucketTotals, asOf, currentCompany, termTenant, termProperty, termUnit]);

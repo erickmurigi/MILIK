@@ -11,6 +11,7 @@ import { toast } from 'react-toastify';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const currentYear = new Date().getFullYear();
 
@@ -141,7 +142,7 @@ export default function HRReportLeave() {
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {showSpinner ? (
-            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}><MilikLoader size="md" /></div>
           ) : !data ? null : (
             <div className={`employee-print-area space-y-4${stale ? ` ${STALE_BODY_CLASS}` : ''}`}>
 

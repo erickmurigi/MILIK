@@ -318,7 +318,7 @@ const ContractForm = () => {
   };
 
   if (loading) {
-    return <ClientsShell><div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="sm" /><span className="text-xs font-semibold">Loading contract…</span></div></ClientsShell>;
+    return <ClientsShell><div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="md" /></div></ClientsShell>;
   }
 
   const clientLocked = Boolean(original && !['draft', 'pending_approval'].includes(original.status));

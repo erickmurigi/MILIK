@@ -1,6 +1,6 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
-import { listPaymentMethods, createPaymentMethod, updatePaymentMethod, deletePaymentMethod } from "../controllers/paymentMethodsController.js";
+import { listPaymentMethods, listTakingsAccounts, createPaymentMethod, updatePaymentMethod, deletePaymentMethod } from "../controllers/paymentMethodsController.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -9,6 +9,7 @@ router.use(verifyUser, requireCompanyModule("inventory"));
 const can = (action) => requireCompanyPermission("inv-tills", action, "inventory");
 
 router.get("/",       can("view"), listPaymentMethods);
+router.get("/accounts", can("view"), listTakingsAccounts);
 router.post("/",      can("manage"), createPaymentMethod);
 router.put("/:id",    can("manage"), updatePaymentMethod);
 router.delete("/:id", can("manage"), deletePaymentMethod);

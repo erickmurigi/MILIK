@@ -13,6 +13,7 @@ import {
   FaCamera, FaCheck, FaExchangeAlt, FaImages,
   FaRedo, FaTimes,
 } from "react-icons/fa";
+import MilikLoader from "./MilikLoader";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -264,7 +265,7 @@ const CarpetCameraModal = ({ onCapture, onClose }) => {
             {/* Loading spinner — shown until "live" */}
             {status === "starting" && (
               <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
-                <div className="h-10 w-10 animate-spin rounded-full border-4 border-white/20 border-t-white" />
+                <MilikLoader size="md" onDark />
                 <span className="text-xs text-white/50 tracking-wide">Starting camera…</span>
               </div>
             )}

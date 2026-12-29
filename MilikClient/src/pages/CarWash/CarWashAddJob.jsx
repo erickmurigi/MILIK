@@ -5,7 +5,7 @@ import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import {
   FaCar, FaCamera, FaCheck, FaChevronDown, FaCoins, FaExclamationTriangle, FaGift, FaMinus, FaPlus, FaSave,
-  FaSearch, FaSpinner, FaTimes, FaTimesCircle, FaUser, FaExpand, FaTag,
+  FaSearch, FaTimes, FaTimesCircle, FaUser, FaExpand, FaTag,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { carWashApi, formatMoney, normalizeListPayload, photoUrl, VEHICLE_TYPES } from "../../services/carWashApi";
@@ -15,6 +15,7 @@ import { selectCurrentCompany } from "../../redux/selectors";
 import CarWashShell from "./CarWashShell";
 import CarpetCameraModal from "../../components/common/CarpetCameraModal";
 import AppSelect from "../../components/common/AppSelect";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const EMPTY_ARRAY = [];
 
@@ -583,7 +584,7 @@ const CarpetPhotoPanel = ({ jobId, existingPhotos = [], onPhotosChange }) => {
                   </div>
                   {deleting === url && (
                     <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      <span className="text-white"><MilikLoader size="sm" /></span>
                     </div>
                   )}
                 </div>
@@ -619,7 +620,7 @@ const CarpetPhotoPanel = ({ jobId, existingPhotos = [], onPhotosChange }) => {
               className="mt-3 flex w-full items-center justify-center gap-2 bg-[#0B3B2E] py-2 text-xs font-extrabold uppercase tracking-wide text-white hover:bg-[#0A3127] disabled:opacity-60"
             >
               {uploading ? (
-                <><div className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> Uploading…</>
+                <><MilikLoader size="xs" /> Uploading…</>
               ) : (
                 <><FaCamera size={10} /> Save {pending.length} Photo{pending.length > 1 ? "s" : ""}</>
               )}
@@ -1991,7 +1992,7 @@ const CarWashAddJob = () => {
                 disabled={saving}
                 className="inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {saving ? <FaSpinner className="animate-spin" size={11} /> : <FaSave size={11} />}
+                {saving ? <MilikLoader size="xs" /> : <FaSave size={11} />}
                 {saving ? "Saving…"
                   : isEditMode ? "Save Changes"
                   : applyReward ? "Save Job + Apply Reward"

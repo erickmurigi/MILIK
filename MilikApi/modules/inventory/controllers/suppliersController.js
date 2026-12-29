@@ -21,7 +21,7 @@ export const listSuppliers = async (req, res, next) => {
       filter.$or = [{ name: rx }, { contactName: rx }, { email: rx }, ...(phone ? [{ phone }] : [])];
     }
 
-    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
+    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 

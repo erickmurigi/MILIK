@@ -2,6 +2,8 @@
 // Properties/Units/Tenants pages: h-[22px] controls, text-[10px] labels, no rounded
 // corners, a single horizontally-scrollable row. Pairs with MilikTable + PaginationBar.
 import React from "react";
+import AppSelect from "./AppSelect";
+import { DATE_PRESET_OPTIONS, datePresetRanges, matchDatePreset } from "../../utils/dates";
 
 const VARIANTS = {
   primary: "bg-[#0B3B2E] hover:bg-[#0A3127] text-white",
@@ -58,6 +60,7 @@ ListToolbar.Button = React.forwardRef(function ToolbarButton({
   disabled,
   className = "",
   iconSize = 9,
+  iconClassName = "",
   ...props
 }, ref) {
   const styleClass = disabled ? "border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed" : (VARIANTS[variant] || VARIANTS.primary);
@@ -69,7 +72,7 @@ ListToolbar.Button = React.forwardRef(function ToolbarButton({
       className={`h-[22px] shrink-0 flex items-center gap-1 px-2.5 text-[10px] font-semibold ${styleClass} ${className}`}
       {...props}
     >
-      {Icon && <Icon size={iconSize} />} {children}
+      {Icon && <Icon size={iconSize} className={iconClassName || undefined} />} {children}
     </button>
   );
 });
@@ -127,6 +130,28 @@ ListToolbar.MenuItem = function ToolbarMenuItem({ icon: Icon, children, disabled
     >
       {Icon && <Icon className="text-xs text-gray-700" />} {children}
     </button>
+  );
+};
+
+// Quick pick (Today / This week / …) + From — To date inputs, as one toolbar control.
+// from/to are local "YYYY-MM-DD"; onChange({ from, to }) fires with both.
+ListToolbar.DateRange = function DateRange({ from = "", to = "", onChange, clearable = true }) {
+  const ranges = React.useMemo(() => datePresetRanges(), []);
+  const preset = matchDatePreset(from, to, ranges);
+  return (
+    <>
+      <AppSelect
+        value={preset}
+        onChange={(v) => { const r = ranges[v]; onChange(r ? { from: r.from, to: r.to } : { from: "", to: "" }); }}
+        options={DATE_PRESET_OPTIONS}
+        placeholder="Any date"
+        clearable={clearable}
+        compact
+      />
+      <ListToolbar.Input type="date" title="From" width="w-[110px]" value={from} max={to || undefined} onChange={(e) => onChange({ from: e.target.value, to })} />
+      <span className="shrink-0 text-[10px] text-slate-400">—</span>
+      <ListToolbar.Input type="date" title="To" width="w-[110px]" value={to} min={from || undefined} onChange={(e) => onChange({ from, to: e.target.value })} />
+    </>
   );
 };
 

@@ -52,6 +52,7 @@ import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
 import SalePaymentCollectionFields from "./SalePaymentCollectionFields";
 import { collectionProblem, useCollectionRuleDefault } from "./saleCollectionRule";
+import MilikLoader from "../../components/common/MilikLoader";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -1771,7 +1772,7 @@ const SaleDeals = () => {
           {activePanelTab === "payments" && (<>
           <PanelSectionHeader icon={FaMoneyBillWave} label="Payments" />
             {loadingDealPmts ? (
-              <div className="py-6 text-center text-[10px] text-slate-400">Loading…</div>
+              <div className="py-6 text-center text-[10px] text-slate-400"><MilikLoader size="md" /></div>
             ) : dealPmts.length === 0 ? (
               <div className="py-6 text-center text-[10px] text-slate-400">No payments recorded yet.</div>
             ) : (
@@ -1819,7 +1820,7 @@ const SaleDeals = () => {
               </div>
             </PanelSectionHeader>
             {loadingDealInvoices ? (
-              <div className="py-3 text-center text-[10px] text-slate-400">Loading…</div>
+              <div className="py-3 text-center text-[10px] text-slate-400"><MilikLoader size="md" /></div>
             ) : dealInvoices.length === 0 ? (
               <div className="py-6 text-center text-[10px] text-slate-400">No invoices issued yet.</div>
             ) : (

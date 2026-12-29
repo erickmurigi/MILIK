@@ -17,6 +17,8 @@ export const listTills = async (req, res, next) => {
     const tills = await InvTill.find(filter)
       .populate("location", "name type")
       .populate("createdBy", "name username")
+      // the shift running on the till right now (who opened it, when) for the Tills list
+      .populate({ path: "openSession", select: "sessionNumber openedAt openedBy status", populate: { path: "openedBy", select: "name username surname otherNames" } })
       .sort({ "location.name": 1, name: 1 })
       .lean();
 

@@ -4,19 +4,19 @@ const unwrap = (response) => response?.data?.data ?? response?.data;
 
 export const inventoryApi = {
   // Locations
-  listLocations:    (p = {}) => adminRequests.get("/inventory/locations", { params: p }).then(unwrap),
+  listLocations:    (p = {}, o = {}) => adminRequests.get("/inventory/locations", { params: p, signal: o.signal }).then(unwrap),
   createLocation:   (b)      => adminRequests.post("/inventory/locations", b).then(unwrap),
   updateLocation:   (id, b)  => adminRequests.put(`/inventory/locations/${id}`, b).then(unwrap),
   deleteLocation:   (id)     => adminRequests.delete(`/inventory/locations/${id}`).then(unwrap),
 
   // Categories
-  listCategories:   (p = {}) => adminRequests.get("/inventory/categories", { params: p }).then(unwrap),
+  listCategories:   (p = {}, o = {}) => adminRequests.get("/inventory/categories", { params: p, signal: o.signal }).then(unwrap),
   createCategory:   (b)      => adminRequests.post("/inventory/categories", b).then(unwrap),
   updateCategory:   (id, b)  => adminRequests.put(`/inventory/categories/${id}`, b).then(unwrap),
   deleteCategory:   (id)     => adminRequests.delete(`/inventory/categories/${id}`).then(unwrap),
 
   // Products
-  listProducts:     (p = {}) => adminRequests.get("/inventory/products", { params: p }).then(unwrap),
+  listProducts:     (p = {}, o = {}) => adminRequests.get("/inventory/products", { params: p, signal: o.signal }).then(unwrap),
   getProduct:       (id, p = {}) => adminRequests.get(`/inventory/products/${id}`, { params: p }).then(unwrap),
   lookupProduct:    (q)      => adminRequests.get("/inventory/products/lookup", { params: { q } }).then(unwrap),
   createProduct:    (b)      => adminRequests.post("/inventory/products", b).then(unwrap),
@@ -25,21 +25,21 @@ export const inventoryApi = {
   bulkImportProducts: (rows) => adminRequests.post("/inventory/products/bulk-import", { rows }).then((r) => r?.data),
 
   // Suppliers
-  listSuppliers:    (p = {}) => adminRequests.get("/inventory/suppliers", { params: p }).then(unwrap),
+  listSuppliers:    (p = {}, o = {}) => adminRequests.get("/inventory/suppliers", { params: p, signal: o.signal }).then(unwrap),
   getSupplier:      (id)     => adminRequests.get(`/inventory/suppliers/${id}`).then(unwrap),
   createSupplier:   (b)      => adminRequests.post("/inventory/suppliers", b).then(unwrap),
   updateSupplier:   (id, b)  => adminRequests.put(`/inventory/suppliers/${id}`, b).then(unwrap),
   deleteSupplier:   (id)     => adminRequests.delete(`/inventory/suppliers/${id}`).then(unwrap),
 
   // Stock movements
-  listMovements:    (p = {}) => adminRequests.get("/inventory/stock-movements", { params: p }).then(unwrap),
+  listMovements:    (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements", { params: p, signal: o.signal }).then(unwrap),
   getBalance:       (p)      => adminRequests.get("/inventory/stock-movements/balance", { params: p }).then(unwrap),
-  getValuation:     (p = {}) => adminRequests.get("/inventory/stock-movements/valuation", { params: p }).then(unwrap),
-  getLowStock:      (p = {}) => adminRequests.get("/inventory/stock-movements/low-stock", { params: p }).then(unwrap),
+  getValuation:     (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/valuation", { params: p, signal: o.signal }).then(unwrap),
+  getLowStock:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/low-stock", { params: p, signal: o.signal }).then(unwrap),
   createManualEntry:(b)      => adminRequests.post("/inventory/stock-movements", b).then(unwrap),
 
   // Stock transfers
-  listTransfers:    (p = {}) => adminRequests.get("/inventory/transfers", { params: p }).then(unwrap),
+  listTransfers:    (p = {}, o = {}) => adminRequests.get("/inventory/transfers", { params: p, signal: o.signal }).then(unwrap),
   getTransfer:      (id)     => adminRequests.get(`/inventory/transfers/${id}`).then(unwrap),
   createTransfer:   (b)      => adminRequests.post("/inventory/transfers", b).then(unwrap),
   updateTransfer:   (id, b)  => adminRequests.put(`/inventory/transfers/${id}`, b).then(unwrap),
@@ -48,7 +48,7 @@ export const inventoryApi = {
   cancelTransfer:   (id)     => adminRequests.post(`/inventory/transfers/${id}/cancel`).then(unwrap),
 
   // Purchase orders
-  listPurchaseOrders:  (p = {}) => adminRequests.get("/inventory/purchase-orders", { params: p }).then(unwrap),
+  listPurchaseOrders:  (p = {}, o = {}) => adminRequests.get("/inventory/purchase-orders", { params: p, signal: o.signal }).then(unwrap),
   getPurchaseOrder:    (id)     => adminRequests.get(`/inventory/purchase-orders/${id}`).then(unwrap),
   createPurchaseOrder: (b)      => adminRequests.post("/inventory/purchase-orders", b).then(unwrap),
   updatePurchaseOrder: (id, b)  => adminRequests.put(`/inventory/purchase-orders/${id}`, b).then(unwrap),
@@ -61,7 +61,7 @@ export const inventoryApi = {
   backfillSupplierApAccounts: () => adminRequests.post("/inventory/suppliers/backfill-ap-accounts").then(unwrap),
 
   // Supplier payments
-  listSupplierPayments:  (p = {}) => adminRequests.get("/inventory/supplier-payments", { params: p }).then(unwrap),
+  listSupplierPayments:  (p = {}, o = {}) => adminRequests.get("/inventory/supplier-payments", { params: p, signal: o.signal }).then(unwrap),
   createSupplierPayment: (b)      => adminRequests.post("/inventory/supplier-payments", b).then(unwrap),
   voidSupplierPayment:   (id)     => adminRequests.post(`/inventory/supplier-payments/${id}/void`).then(unwrap),
 
@@ -69,14 +69,14 @@ export const inventoryApi = {
   listCashbookAccounts: () => adminRequests.get("/inventory/supplier-payments/cashbook-accounts").then((r) => r?.data ?? []),
 
   // Tills
-  listTills:        (p = {}) => adminRequests.get("/inventory/tills", { params: p }).then(unwrap),
+  listTills:        (p = {}, o = {}) => adminRequests.get("/inventory/tills", { params: p, signal: o.signal }).then(unwrap),
   getTill:          (id)     => adminRequests.get(`/inventory/tills/${id}`).then(unwrap),
   createTill:       (b)      => adminRequests.post("/inventory/tills", b).then(unwrap),
   updateTill:       (id, b)  => adminRequests.put(`/inventory/tills/${id}`, b).then(unwrap),
   deleteTill:       (id)     => adminRequests.delete(`/inventory/tills/${id}`).then(unwrap),
 
   // POS Sessions
-  listSessions:     (p = {}) => adminRequests.get("/pos/sessions", { params: p }).then(unwrap),
+  listSessions:     (p = {}, o = {}) => adminRequests.get("/pos/sessions", { params: p, signal: o.signal }).then(unwrap),
   getSession:       (id)     => adminRequests.get(`/pos/sessions/${id}`).then(unwrap),
   getActiveSession: (p)      => adminRequests.get("/pos/sessions/active", { params: p }).then(unwrap),
   openSession:      (b)      => adminRequests.post("/pos/sessions", b).then(unwrap),
@@ -87,34 +87,60 @@ export const inventoryApi = {
   listTillMovements:(p = {}) => adminRequests.get("/pos/till-movements", { params: p }).then(unwrap),
 
   // POS Sales
-  listSales:        (p = {}) => adminRequests.get("/pos/sales", { params: p }).then(unwrap),
+  listSales:        (p = {}, o = {}) => adminRequests.get("/pos/sales", { params: p, signal: o.signal }).then(unwrap),
   getSale:          (id)     => adminRequests.get(`/pos/sales/${id}`).then(unwrap),
   createSale:       (b)      => adminRequests.post("/pos/sales", b).then(unwrap),
   voidSale:         (id, b)  => adminRequests.post(`/pos/sales/${id}/void`, b).then(unwrap),
   getSalesSummary:  (p = {}) => adminRequests.get("/pos/sales/summary", { params: p }).then(unwrap),
 
   // Tax Groups
-  listTaxGroups:    (p = {}) => adminRequests.get("/inventory/tax-groups", { params: p }).then(unwrap),
+  listTaxGroups:    (p = {}, o = {}) => adminRequests.get("/inventory/tax-groups", { params: p, signal: o.signal }).then(unwrap),
   createTaxGroup:   (b)      => adminRequests.post("/inventory/tax-groups", b).then(unwrap),
   updateTaxGroup:   (id, b)  => adminRequests.put(`/inventory/tax-groups/${id}`, b).then(unwrap),
   deleteTaxGroup:   (id)     => adminRequests.delete(`/inventory/tax-groups/${id}`).then(unwrap),
 
   // Units of Measure
-  listUnits:        (p = {}) => adminRequests.get("/inventory/units", { params: p }).then(unwrap),
+  listUnits:        (p = {}, o = {}) => adminRequests.get("/inventory/units", { params: p, signal: o.signal }).then(unwrap),
   createUnit:       (b)      => adminRequests.post("/inventory/units", b).then(unwrap),
   updateUnit:       (id, b)  => adminRequests.put(`/inventory/units/${id}`, b).then(unwrap),
   deleteUnit:       (id)     => adminRequests.delete(`/inventory/units/${id}`).then(unwrap),
 
   // Payment Methods
-  listPaymentMethods:    (p = {}) => adminRequests.get("/inventory/payment-methods", { params: p }).then(unwrap),
+  listPaymentMethods:    (p = {}, o = {}) => adminRequests.get("/inventory/payment-methods", { params: p, signal: o.signal }).then(unwrap),
+  listTakingsAccounts:   ()       => adminRequests.get("/inventory/payment-methods/accounts").then(unwrap),
   createPaymentMethod:   (b)      => adminRequests.post("/inventory/payment-methods", b).then(unwrap),
   updatePaymentMethod:   (id, b)  => adminRequests.put(`/inventory/payment-methods/${id}`, b).then(unwrap),
   deletePaymentMethod:   (id)     => adminRequests.delete(`/inventory/payment-methods/${id}`).then(unwrap),
+
+  // Dashboard (one request: day takings, profit, trend, counts)
+  getDashboard: (p = {}, o = {}) => adminRequests.get("/inventory/dashboard", { params: p, signal: o.signal }).then(unwrap),
 
   // POS / Receipt Settings
   getPOSSettings:    ()  => adminRequests.get("/inventory/pos-settings").then(unwrap),
   updatePOSSettings: (b) => adminRequests.put("/inventory/pos-settings", b).then(unwrap),
 };
+
+// Paged list replies for the list pages: the whole body { data, total, pages, summary } — the
+// helpers above unwrap to the bare array, which loses the totals the pager needs.
+const pageOf = (path) => (p = {}, o = {}) =>
+  adminRequests.get(path, { params: p, signal: o.signal }).then((r) => r?.data ?? {});
+export const inventoryPages = {
+  products:        pageOf("/inventory/products"),
+  suppliers:       pageOf("/inventory/suppliers"),
+  movements:       pageOf("/inventory/stock-movements"),
+  transfers:       pageOf("/inventory/transfers"),
+  purchaseOrders:  pageOf("/inventory/purchase-orders"),
+  supplierPayments: pageOf("/inventory/supplier-payments"),
+  sales:           pageOf("/pos/sales"),
+  sessions:        pageOf("/pos/sessions"),
+};
+/** usePagedList fetchPage result from a paged body. */
+export const toPage = (body) => ({
+  data: Array.isArray(body?.data) ? body.data : [],
+  total: body?.total,
+  pages: body?.pages,
+  meta: body?.summary ?? null,
+});
 
 export { formatMoney } from "../utils/money.js";
 export { todayISO } from "../utils/dates.js";

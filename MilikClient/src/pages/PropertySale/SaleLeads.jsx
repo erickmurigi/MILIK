@@ -31,6 +31,7 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch, shortDate } from "./salePrint";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
+import MilikLoader from "../../components/common/MilikLoader";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -1036,7 +1037,7 @@ export default function SaleLeads() {
                 <PanelButton icon={FaPlus} label="Log" onClick={() => openLogAct(panelLead)} />
               </PanelSectionHeader>
               <div className="px-4 py-3 space-y-4">
-              {loadingActs && <div className="text-xs text-slate-400 text-center py-4">Loading…</div>}
+              {loadingActs && <div className="text-xs text-slate-400 text-center py-4"><MilikLoader size="md" /></div>}
               {!loadingActs && leadActs.length === 0 && (
                 <div className="text-xs text-slate-400 text-center py-6">
                   No activities yet.<br />Track calls, meetings, site visits…

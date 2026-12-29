@@ -5,7 +5,7 @@ import { Navigate, useParams } from "react-router-dom";
 import { AppIcon, Mark } from "../Brand";
 import { CtaBand, Crumbs, Faq, JsonLd, Quote } from "../Blocks";
 import DemoForm from "../DemoForm";
-import { PropertySnapshots } from "../Snapshots";
+import { CarWashSnapshots, PropertySnapshots } from "../Snapshots";
 import { quoteByLogo } from "../proof";
 import { faqLd } from "../ld";
 import { withCommonFaqs } from "../commonFaqs";
@@ -13,7 +13,11 @@ import { SOLUTION_PAGES, appBySlug } from "../config";
 import { SITE_URL, WHATSAPP_URL, PHONE_DISPLAY } from "../config";
 
 // Sample product views per landing page (src/site/Snapshots.jsx)
-const SNAPSHOTS = { "property-managers": PropertySnapshots };
+const SNAPSHOTS = {
+  "property-managers": () => <PropertySnapshots />,
+  landlords: () => <PropertySnapshots owner />,
+  "car-wash-businesses": CarWashSnapshots,
+};
 
 export default function SolutionPage() {
   const { slug } = useParams();
@@ -124,7 +128,7 @@ function LandingBody({ land, slug, crumbs, kicker }) {
           <div id="demo" className="landForm">
             <h2>Book a free demo</h2>
             <p>We call you, then show you Milik on a setup like yours. No commitment.</p>
-            <DemoForm app={land.app} />
+            <DemoForm app={land.app} hint={land.formHint} />
           </div>
         </div>
       </section>
@@ -161,7 +165,7 @@ function LandingBody({ land, slug, crumbs, kicker }) {
       {quote ? (
         <section className="band paper">
           <div className="wrap landQuote">
-            <div className="sectionHead"><h2>From a property manager using Milik</h2></div>
+            <div className="sectionHead"><h2>{land.proofTitle || "From a property manager using Milik"}</h2></div>
             <Quote quote={quote} />
           </div>
         </section>

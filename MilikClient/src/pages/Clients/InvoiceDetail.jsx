@@ -86,7 +86,7 @@ const InvoiceDetail = () => {
     return (
       <ClientsShell>
         <div className="flex flex-1 items-center justify-center gap-2 text-slate-400">
-          {loadError ? <span className="text-xs font-semibold text-red-600">{loadError}</span> : <><Spinner size="sm" /><span className="text-xs font-semibold">Loading invoice…</span></>}
+          {loadError ? <span className="text-xs font-semibold text-red-600">{loadError}</span> : <><Spinner size="md" /></>}
         </div>
       </ClientsShell>
     );

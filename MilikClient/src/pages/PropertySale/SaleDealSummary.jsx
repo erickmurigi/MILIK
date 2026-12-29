@@ -6,6 +6,7 @@ import { useTerms } from "../../hooks/useTerm";
 import { fmtDate } from "../../utils/dates";
 import { POPUP_BLOCKED } from "./salePrint";
 import { fmtKES, fmtLabel, printDealSummary } from "./saleDealSummaryPrint";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const PRINT_STYLES = `
   @page { size: A4; margin: 20mm 18mm; }
@@ -60,7 +61,7 @@ const SaleDealSummary = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading) return <div className="flex h-screen items-center justify-center text-sm text-slate-500">Loading…</div>;
+  if (loading) return <div className="flex h-screen items-center justify-center text-sm text-slate-500"><MilikLoader size="md" /></div>;
   if (error)   return <div className="flex h-screen items-center justify-center text-sm text-rose-600">{error}</div>;
   if (!deal)   return null;
 

@@ -1,146 +1,288 @@
 import mongoose from "mongoose";
 import InvStockEntry from "../models/InvStockEntry.js";
+import InvStockLevel from "../models/InvStockLevel.js";
+import InvProduct from "../models/InvProduct.js";
 import { createError } from "../../../utils/error.js";
+
+// ─── The stock engine ────────────────────────────────────────────────────────────────────────
+// Every stock movement in the module goes through postStockEntries. In ONE transaction it:
+//   1. checks and moves the running stock figure (InvStockLevel), refusing to take more than is on
+//      hand, so two tills can never both sell the last unit;
+//   2. keeps each product's cost as a weighted average (costPrice), the way QuickBooks/Xero value
+//      stock: a delivery blends its cost into what's on hand, everything going out leaves at that
+//      average;
+//   3. writes the history rows (InvStockEntry).
+// Callers that also post accounting entries or save a document pass their own `session`, so the
+// stock, the cost, the books and the document all commit together or not at all.
 
 const VALID_TYPES = new Set([
   "purchase", "sale", "return", "transfer_out", "transfer_in",
   "adjustment", "writeoff", "opening",
 ]);
 
+// How an entry treats the weighted-average cost:
+//   in         stock arriving at its own unitCost — blended into the average
+//   out        stock leaving — always at the current average (the caller's unitCost is ignored)
+//   reverse_in undoing an earlier arrival (a cancelled delivery) at that arrival's unitCost
+//   carry      moving between locations — the average doesn't change
+const COST_MODES = new Set(["in", "out", "reverse_in", "carry"]);
+const defaultCostMode = (type, qty) => {
+  if (type === "transfer_in" || type === "transfer_out") return "carry";
+  return qty > 0 ? "in" : "out";
+};
+
+const oid = (v) => new mongoose.Types.ObjectId(String(v));
+const roundQty = (n) => Math.round(Number(n) * 1000) / 1000;
+const roundCost = (n) => Math.round(Number(n) * 10000) / 10000;
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+const pairKey = (location, product) => `${location}:${product}`;
+
+const isStockLevelDupKey = (err) =>
+  (err?.code === 11000 || /E11000/.test(String(err?.message || ""))) && /invstocklevel/i.test(String(err?.message || ""));
+
 /**
- * Post a single stock movement and return the saved entry.
- * qty > 0 = stock in, qty < 0 = stock out.
+ * Runs fn(session) in one MongoDB transaction. withTransaction already retries write conflicts;
+ * this also retries the rare duplicate-key race when two requests create the same stock row at once
+ * (the loser re-runs and finds the winner's row).
  */
-export const postStockEntry = async ({
-  business,
-  location,
-  product,
-  type,
-  qty,
-  unitCost = 0,
-  reference = "",
-  purchaseOrder = null,
-  stockTransfer = null,
-  posSale = null,
-  batch = "",
-  expiryDate = null,
-  notes = "",
-  createdBy = null,
-}) => {
-  if (!VALID_TYPES.has(type)) throw createError(400, `Invalid stock entry type: ${type}`);
-  if (qty === 0) throw createError(400, "Stock entry qty cannot be zero");
+export const runInvTransaction = async (fn, { retries = 3 } = {}) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const session = await mongoose.startSession();
+    try {
+      let out;
+      await session.withTransaction(async () => { out = await fn(session); });
+      return out;
+    } catch (err) {
+      if (attempt < retries && isStockLevelDupKey(err)) continue;
+      throw err;
+    } finally {
+      await session.endSession();
+    }
+  }
+};
 
-  const totalCost = Math.round(Math.abs(Number(qty)) * Number(unitCost) * 100) / 100;
+// Sums a pair's history into a new running row, inside the caller's transaction.
+const seedLevel = async (business, location, product, session) => {
+  const [row] = await InvStockEntry.aggregate([
+    { $match: { business: oid(business), location: oid(location), product: oid(product) } },
+    { $group: { _id: null, qty: { $sum: "$qty" } } },
+  ]).session(session);
+  await InvStockLevel.create([{ business, location, product, qty: roundQty(row?.qty ?? 0) }], { session });
+};
 
-  return InvStockEntry.create({
-    business,
-    location,
-    product,
-    type,
-    qty,
-    unitCost: Number(unitCost) || 0,
-    totalCost,
-    reference: String(reference || "").trim(),
-    purchaseOrder: purchaseOrder || null,
-    stockTransfer: stockTransfer || null,
-    posSale: posSale || null,
-    batch: String(batch || "").trim(),
-    expiryDate: expiryDate || null,
-    notes: String(notes || "").trim(),
-    createdBy: createdBy || null,
+/**
+ * Posts stock movements and returns the saved entries, in input order.
+ * qty > 0 = stock in, qty < 0 = stock out. Each entry may set `costMode` (see COST_MODES).
+ * Pass `session` to join the caller's transaction; without one the call runs its own.
+ * `allowNegative` lets a movement take stock below zero (never used for sales).
+ */
+export const postStockEntries = async (entries = [], { session = null, allowNegative = false } = {}) => {
+  if (!entries.length) return [];
+  if (!session) return runInvTransaction((s) => postStockEntries(entries, { session: s, allowNegative }));
+
+  const business = entries[0].business;
+  const rows = entries.map((e) => {
+    if (!VALID_TYPES.has(e.type)) throw createError(400, `Invalid stock entry type: ${e.type}`);
+    const qty = roundQty(e.qty);
+    if (!Number.isFinite(qty) || qty === 0) throw createError(400, "Stock entry qty cannot be zero");
+    if (String(e.business) !== String(business)) throw createError(400, "Stock entries must belong to one business");
+    const costMode = e.costMode || defaultCostMode(e.type, qty);
+    if (!COST_MODES.has(costMode)) throw createError(400, `Invalid cost mode: ${costMode}`);
+    if (costMode === "in" && qty < 0) throw createError(400, "Stock arriving must have a positive qty");
+    if ((costMode === "out" || costMode === "reverse_in") && qty > 0) throw createError(400, "Stock leaving must have a negative qty");
+    return { ...e, qty, costMode, location: String(e.location), product: String(e.product) };
   });
+
+  // Products, with the current average cost, read inside the transaction.
+  const productIds = [...new Set(rows.map((r) => r.product))];
+  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice").session(session);
+  const productMap = new Map(products.map((p) => [String(p._id), p]));
+  for (const id of productIds) if (!productMap.has(id)) throw createError(404, `Product ${id} not found`);
+
+  // Make sure every touched (location, product) has its running row.
+  const pairs = [...new Map(rows.map((r) => [pairKey(r.location, r.product), r])).values()];
+  const existing = await InvStockLevel.find({
+    business,
+    $or: pairs.map((p) => ({ location: p.location, product: p.product })),
+  }).select("location product").session(session).lean();
+  const have = new Set(existing.map((l) => pairKey(l.location, l.product)));
+  for (const p of pairs) {
+    if (!have.has(pairKey(p.location, p.product))) await seedLevel(business, p.location, p.product, session);
+  }
+
+  // Company-wide on-hand, needed only to blend an arriving cost into the average.
+  const costProducts = [...new Set(rows.filter((r) => r.costMode === "in" || r.costMode === "reverse_in").map((r) => r.product))];
+  const onHand = new Map();
+  if (costProducts.length) {
+    const totals = await InvStockEntry.aggregate([
+      { $match: { business: oid(business), product: { $in: costProducts.map(oid) } } },
+      { $group: { _id: "$product", qty: { $sum: "$qty" } } },
+    ]).session(session);
+    for (const t of totals) onHand.set(String(t._id), Number(t.qty) || 0);
+  }
+
+  // Walk the entries in order, costing each and moving the average.
+  const avg = new Map(products.map((p) => [String(p._id), Number(p.costPrice) || 0]));
+  for (const r of rows) {
+    const current = avg.get(r.product);
+    const held = onHand.get(r.product) ?? 0;
+    const q = Math.abs(r.qty);
+    if (r.costMode === "in") {
+      const cost = Math.max(0, Number(r.unitCost) || 0);
+      r.unitCost = cost;
+      avg.set(r.product, held > 0 ? roundCost((held * current + q * cost) / (held + q)) : roundCost(cost));
+      onHand.set(r.product, held + q);
+    } else if (r.costMode === "reverse_in") {
+      const cost = Math.max(0, Number(r.unitCost) || 0);
+      r.unitCost = cost;
+      const left = held - q;
+      if (left > 0) avg.set(r.product, Math.max(0, roundCost((held * current - q * cost) / left)));
+      onHand.set(r.product, left);
+    } else if (r.costMode === "out") {
+      r.unitCost = current;
+      onHand.set(r.product, held - q);
+    } else {
+      r.unitCost = r.unitCost !== undefined && r.unitCost !== null ? Math.max(0, Number(r.unitCost) || 0) : current;
+    }
+  }
+
+  // Move the running figures — a net take is conditional on enough being on hand.
+  const net = new Map();
+  for (const r of rows) {
+    const k = pairKey(r.location, r.product);
+    net.set(k, { location: r.location, product: r.product, qty: roundQty((net.get(k)?.qty ?? 0) + r.qty) });
+  }
+  for (const { location, product, qty } of net.values()) {
+    if (qty === 0) continue;
+    const filter = { business, location, product };
+    if (qty < 0 && !allowNegative) filter.qty = { $gte: -qty };
+    const res = await InvStockLevel.updateOne(filter, { $inc: { qty } }, { session });
+    if (res.matchedCount === 0) {
+      const level = await InvStockLevel.findOne({ business, location, product }).select("qty").session(session).lean();
+      const name = productMap.get(product)?.name || "this product";
+      throw createError(409, `Not enough stock of ${name}. Available: ${roundQty(level?.qty ?? 0)}, needed: ${-qty}`);
+    }
+  }
+
+  const saved = await InvStockEntry.insertMany(
+    rows.map((r) => ({
+      business,
+      location: r.location,
+      product: r.product,
+      type: r.type,
+      qty: r.qty,
+      unitCost: r.unitCost,
+      totalCost: round2(Math.abs(r.qty) * r.unitCost),
+      reference: String(r.reference || "").trim(),
+      purchaseOrder: r.purchaseOrder || null,
+      stockTransfer: r.stockTransfer || null,
+      posSale: r.posSale || null,
+      batch: String(r.batch || "").trim(),
+      expiryDate: r.expiryDate || null,
+      notes: String(r.notes || "").trim(),
+      createdBy: r.createdBy || null,
+    })),
+    { session, ordered: true }
+  );
+
+  for (const p of products) {
+    const next = avg.get(String(p._id));
+    if (next !== (Number(p.costPrice) || 0)) {
+      await InvProduct.updateOne({ _id: p._id }, { $set: { costPrice: next } }, { session });
+    }
+  }
+
+  return saved;
 };
 
-/**
- * Returns the current stock balance for a single (business, location, product) tuple.
- */
+/** Single-entry convenience wrapper — same rules as postStockEntries. */
+export const postStockEntry = async ({ session = null, allowNegative = false, ...entry }) => {
+  const [saved] = await postStockEntries([entry], { session, allowNegative });
+  return saved;
+};
+
+// ─── Reading stock ───────────────────────────────────────────────────────────────────────────
+// The first read for a business sums its full history into running rows once (per process);
+// after that every read is a plain indexed lookup and a missing row means zero.
+const seededBusinesses = new Set();
+
+export const ensureBusinessSeeded = async (business) => {
+  const key = String(business);
+  if (seededBusinesses.has(key)) return;
+  const rows = await InvStockEntry.aggregate([
+    { $match: { business: oid(business) } },
+    { $group: { _id: { location: "$location", product: "$product" }, qty: { $sum: "$qty" } } },
+  ]);
+  if (rows.length) {
+    try {
+      await InvStockLevel.bulkWrite(
+        rows.map((r) => ({
+          updateOne: {
+            filter: { business: oid(business), location: r._id.location, product: r._id.product },
+            update: { $setOnInsert: { qty: roundQty(r.qty) } },
+            upsert: true,
+          },
+        })),
+        { ordered: false }
+      );
+    } catch (err) {
+      // A transaction created the same row a moment earlier — its row already holds the right figure.
+      if (!(err?.code === 11000 || /E11000/.test(String(err?.message || "")))) throw err;
+    }
+  }
+  seededBusinesses.add(key);
+};
+
+/** Test hook: forget which businesses were seeded (the test database is wiped between files). */
+export const resetStockSeedCache = () => seededBusinesses.clear();
+
 export const getStockBalance = async (business, location, product) => {
-  const result = await InvStockEntry.aggregate([
-    {
-      $match: {
-        business: new mongoose.Types.ObjectId(String(business)),
-        location: new mongoose.Types.ObjectId(String(location)),
-        product: new mongoose.Types.ObjectId(String(product)),
-      },
-    },
-    { $group: { _id: null, balance: { $sum: "$qty" } } },
-  ]);
-  return result[0]?.balance ?? 0;
+  await ensureBusinessSeeded(business);
+  const level = await InvStockLevel.findOne({ business, location, product }).select("qty").lean();
+  return roundQty(level?.qty ?? 0);
 };
 
-/**
- * Returns a map of productId -> balance for a list of products in one location.
- * Efficient: single aggregation.
- */
+/** productId -> balance for several products in one location. */
 export const getMultiProductBalances = async (business, location, productIds = []) => {
-  if (!productIds.length) return {};
-
-  const objectIds = productIds
-    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
-    .map((id) => new mongoose.Types.ObjectId(String(id)));
-
-  const rows = await InvStockEntry.aggregate([
-    {
-      $match: {
-        business: new mongoose.Types.ObjectId(String(business)),
-        location: new mongoose.Types.ObjectId(String(location)),
-        product: { $in: objectIds },
-      },
-    },
-    { $group: { _id: "$product", balance: { $sum: "$qty" } } },
-  ]);
-
-  const map = {};
-  for (const row of rows) map[String(row._id)] = row.balance;
-  return map;
+  const ids = productIds.filter((id) => mongoose.Types.ObjectId.isValid(String(id)));
+  if (!ids.length) return {};
+  await ensureBusinessSeeded(business);
+  const rows = await InvStockLevel.find({ business, location, product: { $in: ids } }).select("product qty").lean();
+  return Object.fromEntries(rows.map((r) => [String(r.product), roundQty(r.qty)]));
 };
 
-/**
- * Returns a map of locationId -> productId -> balance for cross-location queries.
- * Used by the stock overview / transfers.
- */
+/** locationId -> productId -> balance, across every location. */
 export const getMultiLocationBalances = async (business, productIds = []) => {
-  if (!productIds.length) return {};
-
-  const objectIds = productIds
-    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
-    .map((id) => new mongoose.Types.ObjectId(String(id)));
-
-  const rows = await InvStockEntry.aggregate([
-    {
-      $match: {
-        business: new mongoose.Types.ObjectId(String(business)),
-        product: { $in: objectIds },
-      },
-    },
-    {
-      $group: {
-        _id: { location: "$location", product: "$product" },
-        balance: { $sum: "$qty" },
-      },
-    },
-  ]);
-
+  const ids = productIds.filter((id) => mongoose.Types.ObjectId.isValid(String(id)));
+  if (!ids.length) return {};
+  await ensureBusinessSeeded(business);
+  const rows = await InvStockLevel.find({ business, product: { $in: ids } }).select("location product qty").lean();
   const map = {};
-  for (const row of rows) {
-    const loc = String(row._id.location);
-    const prod = String(row._id.product);
-    if (!map[loc]) map[loc] = {};
-    map[loc][prod] = row.balance;
+  for (const r of rows) {
+    const loc = String(r.location);
+    (map[loc] ||= {})[String(r.product)] = roundQty(r.qty);
   }
   return map;
 };
 
-/**
- * Throws 409 if the current balance is insufficient for the requested qty.
- */
+/** productId -> total on hand across every location (optionally one location). */
+export const getProductTotals = async (business, { location = null, productIds = null } = {}) => {
+  await ensureBusinessSeeded(business);
+  const match = { business: oid(business) };
+  if (location) match.location = oid(location);
+  if (productIds) match.product = { $in: productIds.map(oid) };
+  const rows = await InvStockLevel.aggregate([
+    { $match: match },
+    { $group: { _id: "$product", qty: { $sum: "$qty" } } },
+  ]);
+  return new Map(rows.map((r) => [String(r._id), roundQty(r.qty)]));
+};
+
+/** Throws 409 if the current balance can't cover requiredQty (a read-only pre-check; the real guard is postStockEntries). */
 export const assertSufficientStock = async (business, location, product, requiredQty) => {
   const balance = await getStockBalance(business, location, product);
   if (balance < requiredQty) {
-    throw createError(
-      409,
-      `Insufficient stock. Available: ${balance}, Required: ${requiredQty}`
-    );
+    throw createError(409, `Not enough stock. Available: ${balance}, needed: ${requiredQty}`);
   }
   return balance;
 };

@@ -14,8 +14,9 @@ import {
   FaPrint,
 } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { openPrintWindow, letterheadHtml, footerHtml, wrapPage, pageBoxCss, escapeHtml, formatMoney as formatPrintMoney, formatDate as formatPrintDate, BRAND } from "../../utils/printKit";
+import { openPrintWindow, writeAndPrint, letterheadHtml, footerHtml, wrapPage, pageBoxCss, escapeHtml, formatMoney as formatPrintMoney, formatDate as formatPrintDate, BRAND } from "../../utils/printKit";
 import StatementPrintView from "./StatementPrintView";
+import MilikLoader from "../common/MilikLoader";
 
 const MILIK_GREEN = "#0B3B2E";
 const MILIK_ORANGE = "#F85A00";
@@ -260,7 +261,7 @@ const StatementDetailView = ({
     return (
       <div className="flex justify-center items-center h-96">
         <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-green-800" />
+          <MilikLoader size="lg" />
           <p className="mt-2 text-gray-600">Loading statement...</p>
         </div>
       </div>
@@ -297,40 +298,40 @@ const StatementDetailView = ({
     const th = (v, cls = "") => `<th${cls ? ` class="${cls}"` : ""}>${escapeHtml(v)}</th>`;
     const partyBox = (label, name, extra) => `<div class="box"><div class="box-label">${escapeHtml(label)}</div><strong>${escapeHtml(name)}</strong>${extra ? `<br>${escapeHtml(extra)}` : ""}</div>`;
     const collectionTable = tenantRows.length > 0 ? `<h3>${escapeHtml(termTenant)} Collection Summary</h3>
-      <table><thead><tr>${th(termTenant)}${th(termUnit)}${th(`${termRent} Invoiced`, "r")}${th(`${termRent} Collected`, "r")}${th(`${termUtility} Invoiced`, "r")}${th(`${termUtility} Collected`, "r")}</tr></thead>
+      <table class="t"><thead><tr>${th(termTenant)}${th(termUnit)}${th(`${termRent} Invoiced`, "r")}${th(`${termRent} Collected`, "r")}${th(`${termUtility} Invoiced`, "r")}${th(`${termUtility} Collected`, "r")}</tr></thead>
       <tbody>${tenantRows.map((row) => `<tr>${cell(row.tenantName || "—")}${cell(row.unit || "—")}${cell(fmt(row.invoicedRent || row.rent), "r")}${cell(fmt(row.paidRent || row.collected), "r")}${cell(fmt(row.invoicedUtility || row.utilityCharges), "r")}${cell(fmt(row.paidUtility || row.utilitiesCollected), "r")}</tr>`).join("")}</tbody>
-      <tfoot><tr><td colspan="2">TOTAL</td>${cell(fmt(totalRentInvoiced), "r")}${cell(fmt(totalRentReceived), "r")}<td></td><td></td></tr></tfoot></table>` : "";
+      <tfoot><tr><td colspan="2">Total</td>${cell(fmt(totalRentInvoiced), "r")}${cell(fmt(totalRentReceived), "r")}<td></td><td></td></tr></tfoot></table>` : "";
     const expenseTable = expenseLines.length > 0 ? `<h3>Deductions / Expenses</h3>
-      <table><thead><tr>${th("Description")}${th("Category")}${th("Amount", "r")}</tr></thead>
+      <table class="t"><thead><tr>${th("Description")}${th("Category")}${th("Amount", "r")}</tr></thead>
       <tbody>${expenseLines.map((line) => `<tr>${cell(line.description || "—")}${cell(line.category || "—")}${cell(fmt(line.amount), "r neg")}</tr>`).join("")}</tbody></table>` : "";
     const css = `
-      .info { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
-      .box { border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 12px; font-size: 10.5px; line-height: 1.6; }
-      .box-label { font-size: 8.5px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.gold}; margin-bottom: 3px; }
-      h3 { font-size: 9px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: ${BRAND.green}; margin: 14px 0 6px; }
-      table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 10px; }
-      thead th { background: ${BRAND.green}; color: #fff; padding: 6px 8px; text-align: left; font-size: 8.5px; text-transform: uppercase; letter-spacing: .07em; }
-      th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
-      tbody td { border-bottom: 1px solid #e2e8f0; padding: 5px 8px; }
-      tbody tr:nth-child(even) td { background: #f8fafc; }
-      td.neg { color: #b91c1c; }
-      tfoot td { border-top: 2px solid ${BRAND.green}; padding: 6px 8px; font-weight: 800; background: #eef7f2; color: ${BRAND.green}; }
-      tr { page-break-inside: avoid; }
-      .settle { margin-top: 14px; border: 2px solid ${BRAND.green}; border-radius: 6px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; page-break-inside: avoid; }
-      .settle-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; color: ${BRAND.green}; }
-      .settle-amount { font-size: 18px; font-weight: 800; color: ${settlement.isNegative ? "#b91c1c" : BRAND.green}; }`;
+      .info { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 16px; }
+      .box { font-size: 10px; line-height: 1.55; color: #374151; }
+      .box strong { display: block; font-size: 11.5px; color: ${BRAND.ink}; }
+      .box-label { font-size: 8px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: ${BRAND.muted}; margin-bottom: 3px; }
+      h3 { font-size: 8px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: ${BRAND.green}; margin: 16px 0 6px; }
+      table.t { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 8px; }
+      table.t thead th { color: ${BRAND.green}; padding: 0 8px 6px; text-align: left; font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; border-bottom: 1.5px solid ${BRAND.green}; }
+      table.t th:first-child, table.t td:first-child { padding-left: 0; }
+      table.t th:last-child, table.t td:last-child { padding-right: 0; }
+      table.t th.r, table.t td.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      table.t tbody td { border-bottom: 1px solid ${BRAND.line}; padding: 6px 8px; }
+      table.t td.neg { color: #b91c1c; }
+      table.t tfoot td { border-top: 1.5px solid ${BRAND.ink}; border-bottom: 3px double ${BRAND.ink}; padding: 7px 8px; font-weight: 700; }
+      table.t tr { page-break-inside: avoid; }
+      .settle { margin: 18px 0 0 auto; width: 300px; background: ${BRAND.green}; color: #fff; padding: 9px 12px; display: flex; justify-content: space-between; align-items: baseline; page-break-inside: avoid; }
+      .settle-label { font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; }
+      .settle-amount { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .settle.neg { background: #b91c1c; }`;
     const body = `
-      ${letterheadHtml(company, { kicker: `${termLandlord} Statement`, title: `Stmt #${stmtNum}`, subtitle: `${period} · ${statementTypeLabel}` })}
+      ${letterheadHtml(company, { title: "Statement Advice", meta: [["Statement no.", stmtNum], ["Period", period], ["Type", statementTypeLabel]], status: { label: statementTypeLabel, tone: statementTypeLabel === "Final" ? "success" : "warning" }, printed: false })}
       <div class="info">${partyBox(termLandlord, landlordName, landlordEmail)}${partyBox(termProperty, propertyName, propertyAddress)}</div>
       ${collectionTable}
       ${expenseTable}
-      <div class="settle"><div class="settle-label">${escapeHtml(settlement.label)}</div><div class="settle-amount">${escapeHtml(fmt(settlement.amount))}</div></div>
-      ${footerHtml(company, { left: `${coName} · Stmt ${stmtNum}` })}`;
+      <div class="settle${settlement.isNegative ? " neg" : ""}"><div class="settle-label">${escapeHtml(settlement.label)}</div><div class="settle-amount">${escapeHtml(fmt(settlement.amount))}</div></div>
+      ${footerHtml(company, { left: `${coName} · Statement ${stmtNum}` })}`;
     const html = wrapPage({ title: `${termLandlord} Statement ${stmtNum}`, css, body, pageCss: pageBoxCss({ size: "A4", left: `${coName} · ${stmtNum}` }) });
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => { win.focus(); win.print(); }, 450);
+    writeAndPrint(win, html);
   };
 
   return (

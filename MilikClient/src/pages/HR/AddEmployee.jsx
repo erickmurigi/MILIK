@@ -8,6 +8,7 @@ import AppSelect from "../../components/common/AppSelect";
 import DashboardLayout from '../../components/Layout/DashboardLayout';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const TABS = [
   { key: 'personal',      label: 'Personal',        icon: FaUser },
@@ -195,7 +196,7 @@ export default function AddEmployee() {
         </div>
 
         {loading ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Loading...</div>
+          <div className="flex flex-1 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
         ) : (
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
 

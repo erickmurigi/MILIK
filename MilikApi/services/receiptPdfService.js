@@ -97,61 +97,77 @@ export const generateReceiptPdf = async (receiptId, businessId, { receipt: prelo
   const amount = Number(receipt.amount || 0);
   const confirmed = Boolean(receipt.isConfirmed);
 
-  // Build allocation rows from allocationSummary
+  // One line per invoice the payment cleared: what was due before, what this receipt paid, what is left.
+  const CATEGORY = { RENT_CHARGE: 'Rent', UTILITY_CHARGE: 'Utility', DEPOSIT_CHARGE: 'Deposit', LATE_PENALTY_CHARGE: 'Late penalty', OTHER_CHARGE: 'Other charge', DEBIT_NOTE: 'Debit note' };
+  const forLabel = (a) => {
+    if (a.isPrepayment) return 'Advance';
+    if (a.utilityType) return humanizeSnake(a.utilityType);
+    return CATEGORY[a.category] || humanizeSnake(a.priorityGroup || a.category || '') || '—';
+  };
+  const allocations = (Array.isArray(receipt.allocations) ? receipt.allocations : []).filter((a) => Number(a?.appliedAmount || 0) !== 0);
   const alloc = receipt.allocationSummary || {};
-  const allocRows = [
-    { label: 'Rent', amount: Number(alloc.rent || 0) },
-    { label: 'Utilities', amount: Number(alloc.utility || 0) },
-    { label: 'Security Deposit', amount: Number(alloc.deposit || 0) },
-    { label: 'Late Penalty', amount: Number(alloc.latePenalty || 0) },
-    { label: 'Debit Note', amount: Number(alloc.debitNote || 0) },
-    { label: 'Other Charges', amount: Number(alloc.other || 0) },
-    { label: 'Unapplied / Advance', amount: Number(alloc.unapplied || 0) },
-  ].filter((r) => r.amount > 0);
-  const rows = allocRows.length > 0
-    ? allocRows.map((r) => ({ label: r.label, sub: '', amount: formatMoney(r.amount) }))
-    : [{ label: humanizeSnake(receipt.paymentType || 'Payment'), sub: receipt.description || '', amount: formatMoney(amount) }];
+  const unapplied = Number(alloc.unapplied || 0);
+  const rows = allocations.length
+    ? allocations.map((a) => ({
+        ref: a.isPrepayment ? 'Advance payment' : (a.invoiceNumber || 'Invoice'),
+        sub: a.isPrepayment ? (a.prepaymentLabel || '') : (a.description || ''),
+        kind: forLabel(a),
+        before: a.isPrepayment ? '—' : formatMoney(a.beforeOutstanding),
+        paid: formatMoney(Math.abs(Number(a.appliedAmount || 0))),
+        after: a.isPrepayment ? '—' : formatMoney(a.afterOutstanding),
+      }))
+    : [
+        ['Rent', alloc.rent], ['Utilities', alloc.utility], ['Deposit', alloc.deposit], ['Late penalty', alloc.latePenalty],
+        ['Debit note', alloc.debitNote], ['Other charges', alloc.other],
+      ].filter(([, v]) => Number(v) > 0).map(([label, v]) => ({ ref: label, sub: '', kind: '', before: '—', paid: formatMoney(v), after: '—' }));
+  if (!rows.length) rows.push({ ref: humanizeSnake(receipt.paymentType || 'Payment'), sub: receipt.description || '', kind: '', before: '—', paid: formatMoney(amount), after: '—' });
 
   const preparedBy = receipt.confirmedBy?.name || '';
   const companyName = company.companyName || company.name || 'the company';
+  const METHOD = { mpesa: 'M-Pesa', m_pesa: 'M-Pesa', bank_transfer: 'Bank transfer', bank: 'Bank', cheque: 'Cheque', cash: 'Cash', card: 'Card' };
+  const method = METHOD[String(receipt.paymentMethod || '').toLowerCase()] || humanizeSnake(receipt.paymentMethod || 'Payment');
 
   const html = documentPageHtml({
     company: supplier,
     docType: 'Receipt',
     docNumber: receipt.receiptNumber || receipt.referenceNumber || '',
-    status: confirmed ? { label: 'Confirmed', tone: 'success' } : { label: 'Pending confirmation', tone: 'warning' },
+    status: confirmed ? { label: 'Paid', tone: 'success' } : { label: 'Pending confirmation', tone: 'warning' },
     watermark: confirmed ? 'PAID' : '',
     meta: [
       ['Date', formatDate(receipt.receiptDate || receipt.paymentDate || receipt.createdAt)],
-      ['Method', humanizeSnake(receipt.paymentMethod || 'Payment')],
-      ...(receipt.referenceNumber ? [['Reference', receipt.referenceNumber]] : []),
+      ['Paid by', method],
+      ...(receipt.referenceNumber && receipt.referenceNumber !== receipt.receiptNumber ? [['Transaction ref.', receipt.referenceNumber]] : []),
     ],
     parties: [
-      {
-        heading: 'Received from',
-        name: tenant.name || '',
-        lines: [tenant.tenantCode ? `Tenant code: ${tenant.tenantCode}` : '', tenant.phone || ''],
-      },
+      { heading: 'Received from', name: tenant.name || '', lines: [tenant.phone || '', tenant.email || ''] },
       {
         heading: 'Property',
         name: property.propertyName || '',
-        lines: [landlord?.landlordName ? `Landlord: ${landlord.landlordName}` : '', unitNumber ? `Unit: ${unitNumber}` : ''],
+        lines: [unitNumber ? `Unit ${unitNumber}` : '', landlord?.landlordName ? `Landlord: ${landlord.landlordName}` : ''],
       },
     ],
-    details: { heading: 'Payment', rows: [['Cashbook', receipt.cashbook || ''], ['Status', confirmed ? 'Confirmed' : 'Pending confirmation']] },
+    details: { heading: 'Account', rows: [['Tenant code', tenant.tenantCode || '—']] },
     table: {
       columns: [
-        { label: 'Applied to', value: (r) => r.label, sub: (r) => r.sub },
-        { label: `Amount (${currency})`, align: 'right', value: (r) => r.amount },
+        { label: '#', value: (r, i) => i + 1 },
+        { label: 'Applied to', value: (r) => r.ref, sub: (r) => r.sub },
+        { label: 'For', value: (r) => r.kind, narrow: true },
+        { label: 'Was due', align: 'right', value: (r) => r.before },
+        { label: `Paid (${currency})`, align: 'right', value: (r) => r.paid },
+        { label: 'Balance left', align: 'right', value: (r) => r.after },
       ],
       rows,
     },
-    totals: [{ label: 'Total received', value: money(amount), hero: true }],
+    totals: [
+      ...(unapplied > 0 ? [{ label: 'Held as credit / advance', value: money(unapplied) }] : []),
+      { label: `Amount received (${currency})`, value: formatMoney(amount), hero: true },
+    ],
     amountWords: { amount, currency },
     notes: [
       confirmed
-        ? { heading: 'Payment confirmed', text: `This receipt confirms that the payment of ${money(amount)} was received by ${companyName}. Please keep it as proof of payment.` }
-        : { heading: 'Pending confirmation', text: `This payment is awaiting confirmation by ${companyName}. Please keep this document until you receive the confirmed receipt.` },
+        ? { heading: 'Payment confirmed', text: `Received with thanks by ${companyName}. Please keep this receipt as proof of payment.` }
+        : { heading: 'Pending confirmation', text: `This payment is awaiting confirmation by ${companyName}. Keep this document until you receive the confirmed receipt.` },
+      ...(receipt.description && allocations.length ? [{ heading: 'Notes', text: receipt.description }] : []),
     ],
     signatures: [{ label: 'Received by', name: preparedBy }],
     stamp: true,

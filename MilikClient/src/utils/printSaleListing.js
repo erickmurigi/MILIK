@@ -1,6 +1,6 @@
 import { toast } from "react-toastify";
 import { fmtKES } from "../services/propertySaleApi";
-import { escapeHtml, footerHtml, formatDate, getCompanyDetails, letterheadHtml, openPrintWindow, pageBoxCss, wrapPage } from "./printKit";
+import { escapeHtml, footerHtml, formatDate, getCompanyDetails, letterheadHtml, openPrintWindow, pageBoxCss, wrapPage, writeAndPrint } from "./printKit";
 import { listingAgentText } from "./saleAgent";
 import { customFieldRows } from "./saleListingForm";
 
@@ -17,17 +17,17 @@ export function printSaleListing(row, { company, T, typeDef }) {
   const win = openPrintWindow(null, "width=900,height=720");
   if (!win) { toast.error("Pop-up blocked — allow pop-ups for this site to print"); return; }
   const css = `
-.price-box{border:2px solid #0B3B2E;padding:12px 16px;margin-bottom:16px;background:#f0faf5;display:flex;align-items:center;justify-content:space-between}
-.price-label{font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:#64748b}
-.price-val{font-size:28px;font-weight:900;color:#0B3B2E;font-family:monospace}.price-note{font-size:9px;font-weight:700;color:#64748b;margin-top:3px}
+.price-box{background:#0B3B2E;color:#fff;padding:12px 16px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between}
+.price-label{font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.14em;color:rgba(255,255,255,.78)}
+.price-val{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.price-note{font-size:9px;color:rgba(255,255,255,.78);margin-top:3px}
 .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:#e2e8f0;border:1px solid #e2e8f0;overflow:hidden;margin-bottom:14px}
-.field{background:#fff;padding:9px 12px}.fl{font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:#94a3b8;margin-bottom:2px}
-.fv{font-size:11px;font-weight:600;color:#1e293b}.section-title{font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:.12em;color:#0B3B2E;margin:14px 0 6px}
+.field{background:#fff;padding:9px 12px}.fl{font-size:8px;font-weight:600;text-transform:uppercase;letter-spacing:.12em;color:#6b7280;margin-bottom:2px}
+.fv{font-size:11px;font-weight:600;color:#1e293b}.section-title{font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.14em;color:#0B3B2E;margin:16px 0 6px;padding-bottom:4px;border-bottom:1.5px solid #0B3B2E}
 .desc-box{border:1px solid #e2e8f0;padding:10px 14px;margin-bottom:14px;font-size:11px;color:#334155;line-height:1.6}
 .notice{font-size:9px;color:#94a3b8;text-align:center;margin-top:20px;line-height:1.6}`;
-  const body = `${letterheadHtml(company, { kicker: T.saleListing, title: row.listingNumber || T.saleListing, status: { label: statusLabel, tone: statusTone }, printed: false })}
+  const body = `${letterheadHtml(company, { title: T.saleListing, meta: [["Listing no.", row.listingNumber || "—"]], status: { label: statusLabel, tone: statusTone }, printed: false })}
 <div class="price-box"><div><div class="price-label">Asking Price</div><div class="price-val">${esc(fmtKES(row.askingPrice))}</div><div class="price-note">${row.negotiable ? "Price is negotiable" : "Fixed price – not negotiable"}</div></div>
-<div style="text-align:right"><div class="price-label">Property Type</div><div style="font-size:15px;font-weight:900;color:#0f172a;text-transform:capitalize;margin-top:4px">${esc(row.propertyType)}</div></div></div>
+<div style="text-align:right"><div class="price-label">Property Type</div><div style="font-size:15px;font-weight:700;color:#fff;text-transform:capitalize;margin-top:4px">${esc(row.propertyType)}</div></div></div>
 <div class="section-title">Property Details</div><div class="grid">
 <div class="field"><div class="fl">${esc(T.saleListing)} No.</div><div class="fv">${esc(row.listingNumber)}</div></div>
 <div class="field"><div class="fl">Title</div><div class="fv">${esc(row.title)}</div></div>
@@ -44,8 +44,5 @@ ${row.description ? `<div class="section-title">Description</div><div class="des
 ${!hides("amenities") && row.amenities?.length ? `<div class="section-title">Amenities</div><div class="desc-box">${row.amenities.map(esc).join(" &bull; ")}</div>` : ""}
 <div class="notice">Official property sale listing issued by ${esc(coName)} &bull; Printed: ${esc(formatDate(new Date()))} &bull; All prices in KES</div>
 ${footerHtml(company, { left: `${coName} · ${row.listingNumber || ""}` })}`;
-  win.document.open();
-  win.document.write(wrapPage({ title: `${T.saleListing} – ${row.listingNumber || ""}`, css, body, pageCss: pageBoxCss({ size: "A4", margin: "11mm 12mm 14mm", left: coName }) }));
-  win.document.close();
-  setTimeout(() => { win.focus(); win.print(); }, 450);
+  writeAndPrint(win, wrapPage({ title: `${T.saleListing} – ${row.listingNumber || ""}`, css, body, pageCss: pageBoxCss({ size: "A4", margin: "11mm 12mm 14mm", left: coName }) }));
 }

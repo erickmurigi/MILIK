@@ -12,14 +12,14 @@ import {
   FaTrash,
   FaTrashAlt,
   FaChevronDown,
-  FaSpinner,
-} from "react-icons/fa";
+  } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { createLandlord, updateLandlord, sendLandlordPortalInvite } from "../../redux/apiCalls";
 import { selectAllLandlords, selectCurrentCompany, selectCurrentUser, selectLandlordIsFetching } from "../../redux/selectors";
 import { useTerms } from "../../hooks/useTerm";
 import BankDetailsFields from "../common/BankDetailsFields";
 import { INITIAL_LANDLORD_FORM, formatMobile, resolveLandlordPhone, toKenyanMobile, validateLandlordForm } from "../../utils/landlordForm";
+import MilikLoader from "../common/MilikLoader";
 
 const LANDLORD_TYPES = ["Individual", "Company", "Partnership", "Trust"];
 
@@ -556,7 +556,7 @@ const AddLandlord = () => {
               disabled={isFetching}
               className="inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {isFetching ? <FaSpinner className="animate-spin" size={11} /> : <FaSave size={11} />}
+              {isFetching ? <MilikLoader size="xs" /> : <FaSave size={11} />}
               {isFetching ? "Saving…" : isEditMode ? `Update ${termLandlord}` : `Save ${termLandlord}`}
             </button>
           </div>

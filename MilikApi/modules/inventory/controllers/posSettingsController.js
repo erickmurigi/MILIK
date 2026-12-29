@@ -6,6 +6,7 @@ const ALLOWED_FIELDS = [
   "receiptHeader", "receiptFooter", "showVATBreakdown", "showCashierName",
   "showReceiptNumber", "autoReceiptPrint", "currency", "currencySymbol",
   "vatPIN", "kraETIMSEnabled", "decimalPlaces", "defaultMarkupPercent",
+  "pricesIncludeVat", "maxDiscountPercent",
 ];
 
 export const getPOSSettings = async (req, res, next) => {

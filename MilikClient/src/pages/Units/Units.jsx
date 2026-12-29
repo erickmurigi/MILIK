@@ -42,6 +42,7 @@ import {
 import { adminRequests } from "../../utils/requestMethods";
 import { getCompanyUnitTypes } from "../../redux/apiCalls";
 import { printTabularList } from "../../utils/printList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { useTerms } from "../../hooks/useTerm";
 import { normalizeUppercaseInput, toListingCaps } from "../../utils/listingPageUtils";
 import { fmtDate } from "../../utils/dates";
@@ -121,7 +122,7 @@ const formatRentAmount = (amount) => {
 const Units = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { unit: termUnit, units: termUnits, property: termProperty, tenant: termTenant, rent: termRent } = useTerms("unit", "units", "property", "tenant", "rent");
+  const { unit: termUnit, units: termUnits, property: termProperty, properties: termProperties, tenant: termTenant, rent: termRent } = useTerms("unit", "units", "property", "properties", "tenant", "rent");
   
   const currentCompany = useSelector(selectCurrentCompany);
   const currentUser = useSelector(selectCurrentUser);
@@ -631,33 +632,74 @@ const Units = () => {
     }
   };
 
-  const handlePrintList = () => {
-    if (!currentUnits.length) {
+  // Prints EVERY unit matching the current filters (all pages), grouped by property like the list on screen.
+  const handlePrintList = async () => {
+    let raw;
+    try {
+      const bodies = await fetchAllPages((page, limit) => fetchUnitPage({ ...buildUnitParams(page), limit }), 500);
+      raw = bodies.flatMap((body) => (Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : []));
+    } catch {
+      toast.error(`Could not load the ${termUnits.toLowerCase()} to print`);
+      return;
+    }
+    if (!raw.length) {
       toast.warning(`No ${termUnits.toLowerCase()} to print`);
       return;
     }
 
+    const rows = raw.map((unit) => {
+      const prop = typeof unit.property === "string" ? propertyById.get(unit.property) : unit.property;
+      const rawStatus = String(unit.status || "vacant").toLowerCase();
+      const tenantName = unit.currentTenant?.name || "";
+      const status = tenantName && rawStatus !== "archived" ? "occupied" : rawStatus;
+      return {
+        property: prop?.propertyName || "Not assigned",
+        unitNo: unit.unitNumber || "-",
+        type: formatUnitTypeLabel(unit.unitType) || "-",
+        rent: Number(unit.rent) || 0,
+        status,
+        tenant: status === "occupied" ? tenantName || "-" : "-",
+        vacantSince: status === "vacant" && unit.vacantSince ? fmtDate(unit.vacantSince) : "-",
+      };
+    }).sort((x, y) => x.property.localeCompare(y.property) || String(x.unitNo).localeCompare(String(y.unitNo), undefined, { numeric: true }));
+
+    const money = (n) => Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const occupied = rows.filter((r) => r.status === "occupied").length;
+    const vacant = rows.filter((r) => r.status === "vacant").length;
+    const propertyFilter = appliedFilters.property && appliedFilters.property !== "any" ? propertyById.get(appliedFilters.property)?.propertyName || "" : "";
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
+
     printTabularList({
       title: `${termUnits} List`,
-      subtitle: `Current filtered ${termUnits.toLowerCase()} register`,
+      subtitle: `Grouped by ${termProperty.toLowerCase()}`,
       company: currentCompany || {},
-      summary: `Records: ${unitPagination.total} • Printed on ${new Date().toLocaleString()}`,
+      filters: [
+        [termProperty, propertyFilter || "All"],
+        ["Status", appliedFilters.status && appliedFilters.status !== "any" ? appliedFilters.status.charAt(0).toUpperCase() + appliedFilters.status.slice(1) : "All"],
+        ["Type", appliedFilters.unitType && appliedFilters.unitType !== "any" ? formatUnitTypeLabel(appliedFilters.unitType) : ""],
+        ["Search", appliedFilters.unitNo || appliedFilters.tenant || ""],
+      ],
+      printedBy,
+      summaryItems: [
+        [termUnits, rows.length.toLocaleString()],
+        ["Occupied", occupied.toLocaleString()],
+        ["Vacant", vacant.toLocaleString(), vacant ? "neg" : ""],
+        ["Occupancy", rows.length ? `${Math.round((occupied / rows.length) * 100)}%` : "-"],
+        [`${termRent} roll`, money(rows.reduce((sum, r) => sum + r.rent, 0))],
+      ],
+      noun: [termUnit.toLowerCase(), termUnits.toLowerCase()],
+      groupNoun: [termProperty.toLowerCase(), termProperties.toLowerCase()],
+      groupBy: (r) => r.property,
       columns: [
-        { label: `${termUnit} No`,      value: (u) => u.unitNo || "-" },
-        { label: "Code",         value: (u) => u.unitCode || "-" },
-        { label: termProperty,     value: (u) => u.propertyName || "-" },
-        { label: `${termUnit} Type`,    value: (u) => formatUnitTypeLabel(u.unitType) || "-" },
-        { label: termRent,       value: (u) => u.currentRent || "Ksh 0", align: "right" },
-        { label: "Status",       value: (u) => u.status ? u.status.charAt(0).toUpperCase() + u.status.slice(1) : "-" },
-        { label: termTenant,       value: (u) => u.status === "occupied" && u.tenant !== "-" ? u.tenant : "-" },
-        { label: "Vacant Since", value: (u) => u.status === "vacant" ? u.vacantFrom : "-" },
+        { label: "#", value: (r, i) => i + 1 },
+        { label: `${termUnit} no.`, value: (r) => r.unitNo, narrow: true },
+        { label: "Type", value: (r) => r.type, narrow: true },
+        { label: termTenant, value: (r) => r.tenant },
+        { label: "Status", value: (r) => r.status.charAt(0).toUpperCase() + r.status.slice(1), narrow: true, tone: (r) => (r.status === "vacant" ? "neg" : "") },
+        { label: "Vacant since", value: (r) => r.vacantSince, narrow: true },
+        { label: termRent, value: (r) => money(r.rent), sum: (r) => r.rent, align: "right" },
       ],
-      rows: currentUnits,
-      totalsRow: [
-        `Total (${currentUnits.length.toLocaleString()} records)`, "", "", "",
-        formatRentAmount(currentUnits.reduce((s, u) => s + Number(u.rentAmount || 0), 0)),
-        "", "", "",
-      ],
+      rows,
     });
   };
 

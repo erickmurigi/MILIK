@@ -18,6 +18,7 @@ import useCarWashPermission from "../../hooks/useCarWashPermission";
 import AppSelect from "../../components/common/AppSelect";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmt = formatMoney;
 
@@ -692,7 +693,7 @@ export default function CarWashCreditBalances() {
               {stale && <TableProgressBar />}
               <div className={`p-3 ${stale ? STALE_BODY_CLASS : ""}`}>
               {showSpinner ? (
-                <div className={`py-12 text-center text-slate-400 text-sm ${spinnerVisible ? "" : "invisible"}`}>Loading…</div>
+                <div className={`py-12 text-center text-slate-400 text-sm ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></div>
               ) : displayRows.length === 0 ? (
                 <div className="py-12 text-center">
                   <FaPiggyBank className="mx-auto mb-2 text-slate-200" size={28} />
@@ -753,7 +754,7 @@ export default function CarWashCreditBalances() {
               </thead>
               <tbody className={`divide-y divide-slate-100 ${stale ? STALE_BODY_CLASS : ""}`}>
                 {showSpinner ? (
-                  <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                  <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></td></tr>
                 ) : displayRows.length === 0 ? (
                   <tr><td colSpan={9} className="py-14 text-center">
                     <FaPiggyBank className="mx-auto mb-2 text-slate-200" size={28} />

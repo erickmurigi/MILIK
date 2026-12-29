@@ -11,6 +11,7 @@ import {
   FaFileInvoice, FaChartLine, FaMoneyBillWave
 } from 'react-icons/fa';
 import { getPropertyById } from '../../redux/propertyRedux';
+import MilikLoader from "../common/MilikLoader";
 
 const PropertyDetail = () => {
   const { id } = useParams();
@@ -28,7 +29,7 @@ const PropertyDetail = () => {
     return (
       <DashboardLayout>
         <div className="flex justify-center items-center h-full">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-600"></div>
+          <MilikLoader size="lg" />
         </div>
       </DashboardLayout>
     );

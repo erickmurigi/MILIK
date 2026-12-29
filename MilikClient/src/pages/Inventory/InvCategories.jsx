@@ -1,254 +1,148 @@
 ﻿import React, { useCallback, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaEdit, FaPlus, FaRedoAlt, FaSearch, FaTags, FaTimes, FaToggleOff, FaToggleOn } from "react-icons/fa";
+import { FaEdit, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
-import { inventoryApi } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useConfirm } from "../../context/ConfirmContext";
+import { inventoryApi } from "../../services/inventoryApi";
+import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
+import {
+  Field, ActivePill, inputClass, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
 
-const emptyForm = () => ({ name: "", description: "" });
+const NS = "/inventory/categories";
+const fetchCategories = () => inventoryApi.listCategories({ withCounts: "1" });
+const matchCategory = (c, q) => c.name.toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q);
+const ALSO = ["inv-categories-ref"];
+
+const COLUMNS = [
+  { label: "Category" },
+  { label: "Products", align: "right", width: "12%" },
+  { label: "Status", width: "10%" },
+];
+
+const CategoryModal = ({ editing, onClose, onSave }) => {
+  const [form, setForm] = useState(() => ({ name: editing?.name || "", description: editing?.description || "" }));
+  const [saving, setSaving] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) { toast.error("Enter the category name"); return; }
+    setSaving(true);
+    const ok = await onSave({ name: form.name.trim(), description: form.description.trim() });
+    if (!ok) setSaving(false);
+  };
+  return (
+    <Modal
+      title={editing ? `Edit category · ${editing.name}` : "New category"}
+      onClose={onClose}
+      size="sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          <button type="submit" form="inv-category-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save category"}</button>
+        </>
+      }
+    >
+      <form id="inv-category-form" onSubmit={submit} className="space-y-2">
+        <Field label="Category name" required>
+          <input autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Beverages" />
+        </Field>
+        <Field label="Description">
+          <textarea rows={2} className={textareaClass} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="Optional" />
+        </Field>
+      </form>
+    </Modal>
+  );
+};
 
 const InvCategories = () => {
-  const queryClient = useQueryClient();
-  const [search, setSearch] = useTabState("/inventory/categories:search", "");
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm());
-  const [saving, setSaving] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
+  const confirm = useConfirm();
+  const list = useInvSetupList({ ns: NS, queryKey: "inv-categories", fetchList: fetchCategories, matches: matchCategory, alsoInvalidate: ALSO });
+  const { write } = list;
+  const [modal, setModal] = useState(null); // null | { editing }
 
-  const { data: categories = [], isLoading: loading, refetch } = useQuery({
-    queryKey: ['inv-categories'],
-    queryFn: async () => {
-      const data = await inventoryApi.listCategories();
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
-  });
+  const save = (body) => write(
+    () => (modal.editing ? inventoryApi.updateCategory(modal.editing._id, body) : inventoryApi.createCategory(body)),
+    modal.editing ? "Category updated" : "Category created",
+  ).then((ok) => { if (ok) setModal(null); return ok; });
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? categories.filter((c) => c.name.toLowerCase().includes(q) || (c.description || "").toLowerCase().includes(q)) : categories;
-  }, [search, categories]);
+  const toggle = useCallback((c) => write(
+    () => inventoryApi.updateCategory(c._id, { active: c.active === false }),
+    c.active === false ? "Category activated" : "Category deactivated",
+  ), [write]);
 
-  const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
-  const openEdit = (cat) => {
-    setEditing(cat);
-    setForm({ name: cat.name, description: cat.description || "" });
-    setShowModal(true);
-  };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
+  const remove = useCallback(async (c) => {
+    if (!(await confirm(`Delete the category ${c.name}?`))) return;
+    write(() => inventoryApi.deleteCategory(c._id), "Category deleted", "Could not delete the category");
+  }, [confirm, write]);
 
-  const handleSave = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      if (editing) await inventoryApi.updateCategory(editing._id, form);
-      else await inventoryApi.createCategory(form);
-      closeModal();
-      queryClient.invalidateQueries({ queryKey: ['inv-categories'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-categories-ref'] });
-      toast.success(`Category ${editing ? "updated" : "created"} successfully`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Save failed");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const renderRow = useCallback((c) => (
+    <>
+      <td className={`${cell} truncate normal-case`} title={[c.name, c.description].filter(Boolean).join(" · ")}>
+        <span className="font-semibold text-slate-900">{c.name}</span>
+        {c.description && <span className="ml-1.5 text-slate-500">· {c.description}</span>}
+      </td>
+      <td className={`${cell} text-right tabular-nums text-slate-900`}>{c.productCount ?? "-"}</td>
+      <td className={cellLast}><ActivePill active={c.active !== false} /></td>
+    </>
+  ), []);
 
-  const handleToggleActive = async (cat) => {
-    try {
-      await inventoryApi.updateCategory(cat._id, { active: !cat.active });
-      queryClient.invalidateQueries({ queryKey: ['inv-categories'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-categories-ref'] });
-      toast.success(`Category ${cat.active ? "deactivated" : "activated"}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Update failed");
-    }
-  };
+  const renderActions = useCallback((c) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Edit" onClick={() => setModal({ editing: c })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={c.active === false ? "Activate" : "Deactivate"} onClick={() => toggle(c)} className={actionBtn}>
+        {c.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
+      </button>
+      <button type="button" title={c.productCount ? "Has products: deactivate it instead" : "Delete"} disabled={c.productCount > 0} onClick={() => remove(c)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [toggle, remove]);
 
-  // Selection
-  const allPageIds   = useMemo(() => filtered.map((c) => c._id), [filtered]);
-  const allSelected  = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount     = selectedIds.size;
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleBulkActivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateCategory(id, { active: true })));
-      toast.success(`${selCount} category(ies) activated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-categories'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-categories-ref'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDeactivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateCategory(id, { active: false })));
-      toast.success(`${selCount} category(ies) deactivated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-categories'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-categories-ref'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
+  const hasFilters = !!(list.search || list.status);
+  const emptyText = useMemo(() => (hasFilters ? "No categories match these filters." : "No categories yet. Add one to group your products."), [hasFilters]);
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkActivate}
-              className="inline-flex items-center gap-1 border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              <FaToggleOn /> Activate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDeactivate}
-              className="inline-flex items-center gap-1 border border-orange-300 bg-white px-2.5 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50">
-              <FaToggleOff /> Deactivate
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <div className="flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2 text-xs focus-within:border-[#0B3B2E]">
-              <FaSearch className="shrink-0 text-[10px] text-slate-400" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search categories…"
-                className="w-40 bg-transparent text-slate-700 placeholder-slate-400 outline-none" />
-              {search && <button type="button" onClick={() => setSearch("")} className="text-slate-400 hover:text-slate-600"><FaTimes className="text-[9px]" /></button>}
-            </div>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Category
-              </button>
-            </div>
-          </div>
-        )}
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Categories" value={list.all.length} />
+        <ListToolbar.Stat label="Active" value={list.activeCount} />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[180px]" placeholder="Search categories…" value={list.search} onChange={(e) => list.setSearch(e.target.value)} />
+        <AppSelect value={list.status} onChange={(v) => list.setStatus(v ?? "")} options={STATUS_FILTER_OPTIONS} placeholder="All statuses" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={() => { list.setSearch(""); list.setStatus(""); }} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={list.refresh} icon={FaRedoAlt} variant="outline" iconClassName={list.loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Category</ListToolbar.Button>
+      </ListToolbar>
 
-        <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full min-w-[540px] text-xs">
-          <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-            <tr>
-              <th className="w-8 px-2 py-2">
-                <input type="checkbox" checked={allSelected}
-                  ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                  onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-              </th>
-              <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Category Name</th>
-              <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Description</th>
-              <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-              <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={5} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-            ) : !filtered.length ? (
-              <tr>
-                <td colSpan={5} className="px-3 py-14 text-center">
-                  <FaTags className="mx-auto mb-2 text-3xl text-slate-300" />
-                  <p className="text-sm font-semibold text-slate-500">
-                    {search ? "No categories match your search" : "No categories yet"}
-                  </p>
-                  {!search && (
-                    <p className="mt-0.5 text-xs text-slate-400">Add product categories to organise your inventory catalogue.</p>
-                  )}
-                </td>
-              </tr>
-            ) : filtered.map((cat) => {
-              const isSelected = selectedIds.has(cat._id);
-              return (
-                <tr key={cat._id}
-                  onClick={() => toggleOne(cat._id)}
-                  className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                  <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={isSelected} onChange={() => toggleOne(cat._id)}
-                      className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                  </td>
-                  <td className="px-3 py-2">
-                    <span className="flex items-center gap-1.5 font-extrabold text-slate-900">
-                      <FaTags className="shrink-0 text-[#0B3B2E]" /> {cat.name}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 max-w-[280px] truncate text-slate-500">{cat.description || "—"}</td>
-                  <td className="px-3 py-2"><StatusBadge status={cat.active !== false ? "active" : "inactive"} /></td>
-                  <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-end gap-1">
-                      <button type="button" onClick={() => openEdit(cat)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                        <FaEdit /> Edit
-                      </button>
-                      <button type="button" onClick={() => handleToggleActive(cat)} className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold ${cat.active !== false ? "border-orange-200 bg-white text-orange-600 hover:bg-orange-50" : "border-emerald-200 bg-white text-emerald-600 hover:bg-emerald-50"}`}>
-                        {cat.active !== false ? "Deactivate" : "Activate"}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={list.rows}
+          loading={list.blank}
+          tableFixed
+          minWidth="600px"
+          actionsWidth="108px"
+          empty={emptyText}
+          renderRow={renderRow}
+          renderActions={renderActions}
+        />
+        <PaginationBar
+          page={list.page}
+          pages={list.pages}
+          total={list.filteredCount}
+          label="categories"
+          pageSize={list.pageSize}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
       </div>
 
-      {showModal && (
-        <Modal
-          title={editing ? "Edit Category" : "Add Category"}
-          onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="category-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : "Save Category"}
-              </button>
-            </>
-          }
-        >
-          <form id="category-form" onSubmit={handleSave} className="space-y-3">
-            <div>
-              <label className={labelClass}>Category Name *</label>
-              <input required autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Electronics, Beverages" />
-            </div>
-            <div>
-              <label className={labelClass}>Description</label>
-              <textarea value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} rows={3} className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 resize-none" placeholder="Optional description…" />
-            </div>
-          </form>
-        </Modal>
-      )}
+      {modal && <CategoryModal editing={modal.editing} onClose={() => setModal(null)} onSave={save} />}
     </InventoryShell>
   );
 };

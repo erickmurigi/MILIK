@@ -10,6 +10,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmt = formatMoney;
 
@@ -41,7 +42,7 @@ const SavedBalancesList = React.memo(function SavedBalancesList({ saved, loading
       {stale && <TableProgressBar />}
       <div className={`flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 ${stale ? STALE_BODY_CLASS : ""}`}>
         {showSpinner ? (
-          <p className={`py-8 text-center text-xs text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</p>
+          <p className={`py-8 text-center text-xs text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></p>
         ) : displayRows.length === 0 ? (
           <div className="py-10 text-center px-4">
             <FaUser className="mx-auto mb-2 text-slate-200" size={22} />

@@ -18,6 +18,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
 import { printDocument } from "../../utils/printKit";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmt = formatMoney;
 const fmtMonth = (v) => v ? new Date(v).toLocaleString("en-KE", { month: "long", year: "numeric" }) : "—";
@@ -886,7 +887,7 @@ const CarWashAccounts = () => {
             </thead>
             <tbody className={stale ? STALE_BODY_CLASS : undefined}>
               {showSpinner ? (
-                <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
+                <tr><td colSpan={9} className={`py-10 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></td></tr>
               ) : displayRows.length === 0 ? (
                 <tr><td colSpan={9} className="py-14 text-center">
                   <FaUser className="mx-auto mb-2 text-2xl text-slate-200" />

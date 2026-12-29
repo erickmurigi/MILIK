@@ -57,6 +57,7 @@ import {
 } from "react-icons/fa";
 import Spinner from "../../components/common/Spinner";
 import { isSelectablePayable } from "../../utils/payableAccounts";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const MILIK_GREEN = "#0B3B2E";
 const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
@@ -783,7 +784,7 @@ const INV_POS_DEFAULTS = {
   receiptHeader: "", receiptFooter: "Thank you for your business!",
   showVATBreakdown: true, showCashierName: true, showReceiptNumber: true,
   autoReceiptPrint: false, currency: "KES", currencySymbol: "Ksh",
-  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0,
+  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, pricesIncludeVat: false, maxDiscountPercent: 100,
 };
 
 const COLLECTION_COLUMNS = {
@@ -1821,6 +1822,8 @@ const CompanySettings = () => {
           kraETIMSEnabled:   d.kraETIMSEnabled   ?? false,
           decimalPlaces:     d.decimalPlaces     ?? 2,
           defaultMarkupPercent: d.defaultMarkupPercent ?? 0,
+          pricesIncludeVat:  d.pricesIncludeVat  ?? false,
+          maxDiscountPercent: d.maxDiscountPercent ?? 100,
         });
         setDirtyInvPOS(false);
       }
@@ -1895,6 +1898,7 @@ const CompanySettings = () => {
         ...invPOSForm,
         decimalPlaces: Number(invPOSForm.decimalPlaces),
         defaultMarkupPercent: Number(invPOSForm.defaultMarkupPercent) || 0,
+        maxDiscountPercent: Math.min(100, Math.max(0, Number(invPOSForm.maxDiscountPercent) || 0)),
       });
       toast.success("POS settings saved.");
       setDirtyInvPOS(false);
@@ -4522,7 +4526,7 @@ const CompanySettings = () => {
       )}
 
       {loadingInvPOS ? (
-        <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
+        <div className="flex h-32 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
       ) : (
         <>
           <Card title="Currency & Formatting"
@@ -4553,14 +4557,26 @@ const CompanySettings = () => {
             </div>
           </Card>
 
-          <Card title="Pricing Defaults" subtitle="Used only to suggest a selling price when adding or editing a product — never auto-applied to existing prices.">
+          <Card title="Pricing" subtitle="How the till prices a sale, and the selling price suggested for new products.">
             <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Most a cashier can discount (%)</label>
+                <Input type="number" min="0" max="100" step="1"
+                  value={invPOSForm.maxDiscountPercent} onChange={setInvPOSVal("maxDiscountPercent")} placeholder="e.g. 10" />
+                <p className="mt-0.5 text-[10px] text-slate-400">More than this, or changing a price, needs the "Change prices / discount above the limit" permission.</p>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Default markup (%)</label>
                 <Input type="number" min="0" max="1000" step="1"
                   value={invPOSForm.defaultMarkupPercent} onChange={setInvPOSVal("defaultMarkupPercent")} placeholder="e.g. 30" />
                 <p className="mt-0.5 text-[10px] text-slate-400">Selling price suggestion = cost price × (1 + markup / 100).</p>
               </div>
+            </div>
+            <div className="mt-3">
+              <ToggleRow checked={invPOSForm.pricesIncludeVat}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, pricesIncludeVat: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Selling prices include VAT"
+                description="On: a KES 116 shelf price is what the customer pays, with KES 16 VAT inside it. Off: VAT is added on top at the till." />
             </div>
           </Card>
 
@@ -4630,7 +4646,7 @@ const CompanySettings = () => {
       )}
 
       {loadingCW ? (
-        <div className="flex h-32 items-center justify-center text-sm text-slate-400">Loading…</div>
+        <div className="flex h-32 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
       ) : (
         <>
           <Card title="Queue Display" subtitle="Name shown on the customer-facing TV screen."
@@ -4681,7 +4697,7 @@ const CompanySettings = () => {
                         catch (err) { toast.error(err?.response?.data?.message || "Upload failed"); }
                         finally { setCwBgUploading(false); e.target.value = ""; }
                       }} />
-                    {cwBgUploading ? <><div className="h-4 w-4 animate-spin border-2 border-blue-400 border-t-transparent rounded-full" /><span className="text-[11px] text-blue-600">Uploading…</span></> : <><FaImage size={18} className="text-slate-300" /><span className="text-[11px] text-slate-500">Click to upload (JPG · PNG · WebP)</span></>}
+                    {cwBgUploading ? <><MilikLoader size="md" /><span className="text-[11px] text-blue-600">Uploading…</span></> : <><FaImage size={18} className="text-slate-300" /><span className="text-[11px] text-slate-500">Click to upload (JPG · PNG · WebP)</span></>}
                   </label>
                 )}
               </div>
@@ -4790,7 +4806,7 @@ const CompanySettings = () => {
       action={<HeaderButton variant="outline" onClick={() => navigate(to)}>{manageLabel} <FaArrowRight size={8} /></HeaderButton>}
     >
       {loadingHr && rows.length === 0 ? (
-        <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+        <div className="px-3 py-4 text-center text-[11px] text-slate-400"><MilikLoader size="md" /></div>
       ) : (
         <SettingsTable columns={columns} empty={rows.length === 0 ? emptyText : null}>
           {rows.slice(0, 8).map((r, i) => <tr key={r._id || i} className={settingsRowClass(i)}>{cells(r)}</tr>)}
@@ -4840,7 +4856,7 @@ const CompanySettings = () => {
         }
       >
         {loadingHr && !s ? (
-          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400"><MilikLoader size="md" /></div>
         ) : !s ? (
           <div className="px-3 py-4 text-center text-[11px] text-slate-400">No statutory configuration saved yet.</div>
         ) : (
@@ -4974,7 +4990,7 @@ const CompanySettings = () => {
         action={<HeaderButton onClick={openAddHoliday}><FaPlus size={8} /> Add Holiday</HeaderButton>}
       >
         {loadingHolidays && holidays.length === 0 ? (
-          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400"><MilikLoader size="md" /></div>
         ) : (
           <SettingsTable
             columns={["Name", "Date", "Recurring", { label: "Status", width: "100px" }, { label: "Actions", width: "96px" }]}
@@ -5037,7 +5053,7 @@ const CompanySettings = () => {
         action={<HeaderButton onClick={openAddRole}><FaPlus size={8} /> Add Role</HeaderButton>}
       >
         {loadingRoles && rolesList.length === 0 ? (
-          <div className="px-3 py-4 text-center text-[11px] text-slate-400">Loading…</div>
+          <div className="px-3 py-4 text-center text-[11px] text-slate-400"><MilikLoader size="md" /></div>
         ) : (
           <SettingsTable
             columns={[{ label: "Name", width: "25%" }, "Description", { label: "Status", width: "100px" }, { label: "Actions", width: "96px" }]}

@@ -81,7 +81,7 @@ export function printReceipt(sale, company = {}, ctx = {}) {
     </tr>` : ""}
     ${hasVat ? `
     <tr>
-      <td colspan="2" class="text-muted">VAT</td>
+      <td colspan="2" class="text-muted">${sale.pricesIncludeVat ? "VAT (included)" : "VAT"}</td>
       <td class="r text-muted">${fmt(sale.totalVat)}</td>
     </tr>` : ""}
     <tr class="total-row">
@@ -89,13 +89,15 @@ export function printReceipt(sale, company = {}, ctx = {}) {
       <td class="r"><strong>KES ${fmt(sale.grandTotal)}</strong></td>
     </tr>`;
 
+  // Cash is saved net of change; the receipt shows what was handed over (Cash 500 · Change 300).
+  const lastCashIdx = payments.map((p) => String(p.method || "")).lastIndexOf("cash");
   const paymentsHtml = payments
-    .map((p) => {
+    .map((p, i) => {
       const method = String(p.method || "");
       const label = esc(method === "mpesa" ? "M-Pesa" : method.charAt(0).toUpperCase() + method.slice(1));
       return `<tr>
         <td colspan="2">${label}</td>
-        <td class="r">${fmt(p.amount)}</td>
+        <td class="r">${fmt(Number(p.amount || 0) + (i === lastCashIdx ? Number(sale.change || 0) : 0))}</td>
       </tr>`;
     })
     .join("");

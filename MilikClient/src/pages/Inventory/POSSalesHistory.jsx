@@ -1,331 +1,329 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import useDebounce from "../../hooks/useDebounce";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaReceipt, FaRedoAlt, FaTimes, FaTrash } from "react-icons/fa";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
+import { FaBan, FaChevronDown, FaPrint, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi, formatMoney, todayISO } from "../../services/inventoryApi";
-import AppSelect from "../../components/common/AppSelect";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
+import { todayISO } from "../../utils/dates";
+import { printReceipt } from "../../utils/posReceipt";
+import { inventoryApi, inventoryPages, toPage, normalizeList } from "../../services/inventoryApi";
+import {
+  NS_PAGE_SIZE, Field, Pill, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerDanger,
+} from "./invUi";
+import { apiError, activeBusinessId, fmtAmt, fmtQty, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { printInvList, fetchAllForPrint } from "./invPrint";
 
-const EMPTY_ROWS = [];
+const NS = "/pos/sales";
+const STATUS_OPTIONS = [{ value: "completed", label: "Completed" }, { value: "voided", label: "Voided" }];
+const METHOD_OPTIONS = ["cash", "mpesa", "card", "credit"].map((m) => ({ value: m, label: `Paid by ${payLabel(m)}` }));
+const defaultFilters = () => ({ search: "", location: "", status: "", method: "", from: todayISO(), to: todayISO() });
 
-const STATUS_BADGE = {
-  completed: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  voided:    "border-red-200    bg-red-50    text-red-700",
+const COLUMNS = [
+  { label: "Date", width: "11%" },
+  { label: "Receipt", width: "11%" },
+  { label: "Customer" },
+  { label: "Location", width: "12%" },
+  { label: "Paid by", width: "13%" },
+  { label: "Cashier", width: "12%" },
+  { label: "Status", width: "8%" },
+  { label: "Total", align: "right", width: "10%" },
+];
+
+const SaleDetails = ({ sale }) => (
+  <div className="grid gap-3 text-[11px] normal-case text-slate-700 lg:grid-cols-[1fr_260px]">
+    <table className="w-full border border-slate-200 bg-white">
+      <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600">
+        <tr>
+          <th className="px-2 py-1 text-left">Item</th>
+          <th className="px-2 py-1 text-right">Qty</th>
+          <th className="px-2 py-1 text-right">Price</th>
+          <th className="px-2 py-1 text-right">Discount</th>
+          <th className="px-2 py-1 text-right">VAT</th>
+          <th className="px-2 py-1 text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {(sale.lines || []).map((l, i) => (
+          <tr key={l._id || i} className="border-t border-slate-100">
+            <td className="px-2 py-1 font-semibold text-slate-900">
+              {l.productName}{l.sku && <span className="ml-1.5 font-normal text-slate-500">· {l.sku}</span>}
+              {l.priceOverridden && <span className="ml-1.5"><Pill tone="amber" title="Price or discount changed with a manager's rights">Override</Pill></span>}
+            </td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtQty(l.qty)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtAmt(l.unitPrice)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{l.discount ? fmtAmt(l.discount * l.qty) : ""}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtAmt(l.vatAmount)}<span className="ml-1 text-slate-500">{l.vatRate}%</span></td>
+            <td className="px-2 py-1 text-right font-bold tabular-nums text-slate-900">{fmtAmt(l.lineTotal)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <div className="space-y-1 border border-slate-200 bg-white p-2">
+      {[
+        ["Subtotal", sale.subtotal], ["Discount", sale.totalDiscount], [sale.pricesIncludeVat ? "VAT (included)" : "VAT", sale.totalVat],
+      ].map(([k, v]) => <div key={k} className="flex justify-between"><span>{k}</span><span className="tabular-nums">{fmtAmt(v)}</span></div>)}
+      <div className="flex justify-between border-t border-slate-200 pt-1 font-black text-slate-900"><span>Total</span><span className="tabular-nums">{fmtAmt(sale.grandTotal)}</span></div>
+      {(sale.payments || []).map((p, i) => (
+        <div key={i} className="flex justify-between text-slate-600">
+          <span>{payLabel(p.method)}{p.ref && <span className="ml-1 text-slate-500">· {p.ref}</span>}</span>
+          <span className="tabular-nums">{fmtAmt(p.amount)}</span>
+        </div>
+      ))}
+      {sale.change > 0 && <div className="flex justify-between text-slate-600"><span>Change given</span><span className="tabular-nums">{fmtAmt(sale.change)}</span></div>}
+      {sale.status === "voided" && (
+        <p className="border-t border-slate-200 pt-1 text-red-700">
+          Voided {fmtDateShort(sale.voidedAt)} by {personName(sale.voidedBy)}{sale.voidReason ? `: ${sale.voidReason}` : ""}
+        </p>
+      )}
+      {sale.notes && <p className="border-t border-slate-200 pt-1 text-slate-600">{sale.notes}</p>}
+    </div>
+  </div>
+);
+
+const VoidModal = ({ sales, onClose, onDone }) => {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const single = sales.length === 1 ? sales[0] : null;
+  const submit = async () => {
+    if (!reason.trim()) { toast.error("Enter the reason"); return; }
+    setBusy(true);
+    const results = await Promise.allSettled(sales.map((s) => inventoryApi.voidSale(s._id, { voidReason: reason.trim() })));
+    const failed = results.filter((r) => r.status === "rejected");
+    const done = sales.length - failed.length;
+    if (done) toast.success(single ? `Sale ${single.receiptNumber} voided` : `${done} sale(s) voided`);
+    if (failed.length) toast.error(single ? apiError(failed[0].reason, "Could not void the sale") : `${failed.length} sale(s) could not be voided`);
+    onDone();
+  };
+  return (
+    <Modal
+      title={single ? `Void sale ${single.receiptNumber}` : `Void ${sales.length} sales`}
+      onClose={onClose}
+      size="sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          <button type="button" onClick={submit} disabled={busy || !reason.trim()} className={footerDanger}>{busy ? "Voiding…" : "Void"}</button>
+        </>
+      }
+    >
+      <p className="mb-2 text-xs text-slate-700">
+        The items go back into stock and the takings are reversed in the books
+        {single ? ` (KES ${fmtAmt(single.grandTotal)})` : ""}. This cannot be undone.
+      </p>
+      <Field label="Reason" required>
+        <textarea autoFocus rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer returned the items" />
+      </Field>
+    </Modal>
+  );
 };
 
 const POSSalesHistory = () => {
-  const queryClient = useQueryClient();
-  const [locationFilter, setLocationFilter] = useTabState("/pos/sales:locationFilter", "");
-  const [statusFilter, setStatusFilter] = useTabState("/pos/sales:statusFilter", "");
-  const [dateFrom, setDateFrom] = useTabState("/pos/sales:dateFrom", () => todayISO());
-  const [dateTo, setDateTo] = useTabState("/pos/sales:dateTo", () => todayISO());
-  const [search, setSearch] = useTabState("/pos/sales:search", "");
-  const debSearch = useDebounce(search, 400);
-  const [page, setPage] = useTabState("/pos/sales:page", 1);
-  const [pageSize, setPageSize] = useTabState("/pos/sales:pageSize", 30);
-  const [selected, setSelected] = useTabState("/pos/sales:selected", null);
-  const [showVoid, setShowVoid] = useState(false);
-  const [voidReason, setVoidReason] = useState("");
-  const [voiding, setVoiding] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
+  const company = useSelector(selectCurrentCompany);
+  const business = activeBusinessId(company);
+  const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
+  const [selected, setSelected] = useState(() => new Set());
+  const [voiding, setVoiding] = useState(null); // array of sales
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const bulkRef = useRef(null);
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ['inv-locations-ref'],
-    queryFn: async () => { const d = await inventoryApi.listLocations({ active: true }); return Array.isArray(d) ? d : (d?.data ?? []); },
-    staleTime: 5 * 60_000,
-  });
+  const search = useDebounce(filters.search, 350);
+  const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
+  useChangeEffect(() => { setPage(1); setSelected(new Set()); }, [search, filters.location, filters.status, filters.method, filters.from, filters.to, pageSize]);
 
-  const { data: salesData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['inv-pos-sales', locationFilter, statusFilter, dateFrom, dateTo, debSearch, page, pageSize],
-    queryFn: async () => {
-      const res = await inventoryApi.listSales({
-        location: locationFilter || undefined,
-        status: statusFilter || undefined,
-        from: dateFrom || undefined,
-        to: dateTo || undefined,
-        receiptNumber: debSearch || undefined,
-        page,
-        limit: pageSize,
-      });
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
-      return { sales: list, total: res?.total ?? list.length };
-    },
+  const params = useMemo(() => (business ? {
+    business,
+    search: search || undefined,
+    location: filters.location || undefined,
+    status: filters.status || undefined,
+    method: filters.method || undefined,
+    from: filters.from || undefined,
+    to: filters.to || undefined,
+    page,
+    limit: pageSize,
+  } : null), [business, search, filters.location, filters.status, filters.method, filters.from, filters.to, page, pageSize]);
+  const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.sales(p, opts).then(toPage), []);
+  const onError = useCallback(() => toast.error("Could not load sales"), []);
+  const { rows, total, pages, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+
+  // takings for the same location + dates (completed sales only)
+  const { data: summary, refetch: refetchSummary } = useQuery({
+    queryKey: ["inv-pos-sales-summary", business, filters.location, filters.from, filters.to],
+    queryFn: () => inventoryApi.getSalesSummary({ location: filters.location || undefined, from: filters.from || undefined, to: filters.to || undefined }),
+    enabled: !!business,
+    staleTime: 30_000,
     placeholderData: (prev) => prev,
   });
-
-  const { data: summary = null } = useQuery({
-    queryKey: ['inv-pos-sales-summary', locationFilter, dateFrom, dateTo],
-    queryFn: () => inventoryApi.getSalesSummary({
-      location: locationFilter || undefined,
-      from: dateFrom || undefined,
-      to: dateTo || undefined,
-    }).then((r) => r?.data ?? r),
+  const { data: locations = [] } = useQuery({
+    queryKey: ["inv-locations-ref", business],
+    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
+    enabled: !!business,
+    staleTime: 5 * 60_000,
   });
+  const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
-  useEffect(() => { if (error) toast.error("Failed to load sales"); }, [error]);
+  const refresh = useCallback(() => { refetchSummary(); return reload(); }, [refetchSummary, reload]);
 
-  const sales = salesData?.sales ?? EMPTY_ROWS;
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(sales, loading, isPlaceholderData);
-  const total = salesData?.total ?? 0;
-  const pages = Math.ceil(total / pageSize) || 1;
+  // ── selection (only completed sales can be voided) ──
+  const voidable = (s) => s.status === "completed";
+  const selectable = rows.filter(voidable);
+  const allChecked = selectable.length > 0 && selectable.every((r) => selected.has(r._id));
+  const someChecked = selectable.some((r) => selected.has(r._id));
+  const toggleRow = useCallback((row) => {
+    if (!voidable(row)) return;
+    setSelected((prev) => { const n = new Set(prev); if (n.has(row._id)) n.delete(row._id); else n.add(row._id); return n; });
+  }, []);
+  const toggleAll = useCallback(() => setSelected((prev) => {
+    const n = new Set(prev);
+    const ids = rows.filter(voidable).map((r) => r._id);
+    if (ids.every((id) => n.has(id))) ids.forEach((id) => n.delete(id)); else ids.forEach((id) => n.add(id));
+    return n;
+  }), [rows]);
 
-  // Selection
-  const allPageIds    = useMemo(() => sales.map((s) => s._id), [sales]);
-  const voidableIds   = useMemo(() => sales.filter((s) => s.status === "completed").map((s) => s._id), [sales]);
-  const allSelected   = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected  = allPageIds.some((id) => selectedIds.has(id));
-  const selCount      = selectedIds.size;
-  const selVoidable   = useMemo(() => [...selectedIds].filter((id) => voidableIds.includes(id)).length, [selectedIds, voidableIds]);
+  const reprint = useCallback((s) => printReceipt(s, company, { locationName: s.location?.name }), [company]);
 
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
+  const renderRow = useCallback((s) => {
+    const methods = [...new Set((s.payments || []).map((p) => payLabel(p.method)))].join(" + ");
+    const customer = [s.customerName, s.customerPhone].filter(Boolean).join(" · ");
+    return (
+      <>
+        <td className={`${cell} truncate text-slate-600`}>{fmtDateShort(s.createdAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.createdAt)}</span></td>
+        <td className={`${cell} truncate font-bold text-slate-900`}>{s.receiptNumber}</td>
+        <td className={`${cell} truncate normal-case`} title={[customer, s.notes].filter(Boolean).join(" · ")}>
+          {customer ? <span className="font-semibold text-slate-900">{customer}</span> : <span className="text-slate-500">Walk-in</span>}
+          <span className="ml-1.5 text-slate-500">· {s.lines?.length || 0} item{s.lines?.length === 1 ? "" : "s"}</span>
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{s.location?.name || "-"}</td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{methods || "-"}</td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{personName(s.cashier)}</td>
+        <td className={cell}><Pill tone={s.status === "voided" ? "red" : "green"}>{s.status === "voided" ? "Voided" : "Completed"}</Pill></td>
+        <td className={`${cellLast} text-right font-bold tabular-nums ${s.status === "voided" ? "text-slate-400 line-through" : "text-slate-900"}`}>{fmtAmt(s.grandTotal)}</td>
+      </>
+    );
   }, []);
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const renderActions = useCallback((s) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Print receipt" onClick={() => reprint(s)} className={actionBtn}><FaPrint size={12} /></button>
+      {voidable(s) && <button type="button" title="Void sale" onClick={() => setVoiding([s])} className={actionBtnDanger}><FaBan size={11} /></button>}
+    </div>
+  ), [reprint]);
 
-  const handleBulkVoid = async () => {
-    const ids = [...selectedIds].filter((id) => voidableIds.includes(id));
-    if (!ids.length) { toast.warn("No completed sales selected to void"); return; }
-    const reason = window.prompt(`Void ${ids.length} sale(s). Enter void reason:`);
-    if (!reason?.trim()) return;
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all(ids.map((id) => inventoryApi.voidSale(id, { voidReason: reason }).catch(() => { failed++; })));
-    if (failed) toast.error(`${failed} sale(s) could not be voided`);
-    else toast.success(`${ids.length} sale(s) voided`);
-    clearSelection();
-    queryClient.invalidateQueries({ queryKey: ['inv-pos-sales'] });
-    queryClient.invalidateQueries({ queryKey: ['inv-pos-sales-summary'] });
-    setBulkWorking(false);
+  const renderExpanded = useCallback((s) => <SaleDetails sale={s} />, []);
+
+  const byMethod = summary?.byPaymentMethod || {};
+  const selCount = selected.size;
+  const hasFilters = !!(filters.search || filters.location || filters.status || filters.method);
+  const [printing, setPrinting] = useState(false);
+  const print = async () => {
+    setPrinting(true);
+    const pg = await fetchAllForPrint(inventoryPages.sales, params);
+    setPrinting(false);
+    if (!pg) return;
+    const done = (s) => s.status === "completed";
+    const dates = filters.from === filters.to ? fmtDateShort(filters.from) : `${filters.from ? fmtDateShort(filters.from) : "Start"} to ${filters.to ? fmtDateShort(filters.to) : "today"}`;
+    printInvList({
+      title: "Sales Report",
+      subtitle: dates,
+      kicker: "Point of Sale",
+      company,
+      filters: [["Location", locationOptions.find((o) => o.value === filters.location)?.label || "All locations"], ["Payment", filters.method ? payLabel(filters.method) : ""], ["Status", filters.status], ["Search", search]],
+      summaryItems: [["Sales", String(summary?.count ?? 0)], ["Takings", `KES ${fmtAmt(summary?.grandTotal)}`], ["VAT", `KES ${fmtAmt(summary?.totalVat)}`], ...Object.entries(byMethod).filter(([, v]) => v).map(([m, v]) => [payLabel(m), fmtAmt(v)])],
+      columns: [
+        { label: "Date", value: (s) => `${fmtDateShort(s.createdAt)} ${fmtTime(s.createdAt)}` },
+        { label: "Receipt", bold: true, value: (s) => s.receiptNumber },
+        { label: "Customer", value: (s) => [s.customerName || "Walk-in", s.customerPhone].filter(Boolean).join(" · ") },
+        { label: "Items", align: "right", value: (s) => String(s.lines?.length || 0) },
+        { label: "Paid by", value: (s) => [...new Set((s.payments || []).map((p) => payLabel(p.method)))].join(" + ") },
+        { label: "Cashier", value: (s) => personName(s.cashier) },
+        { label: "Status", value: (s) => (done(s) ? "Completed" : "Voided"), tone: (s) => (done(s) ? "" : "neg") },
+        { label: "Total (KES)", align: "right", bold: true, value: (s) => fmtAmt(s.grandTotal), sum: (s) => (done(s) ? Number(s.grandTotal || 0) : 0), format: fmtAmt },
+      ],
+      rows: pg.data,
+      noun: ["sale", "sales"],
+      notes: ["Totals count completed sales only; voided sales are listed for the record."],
+    });
   };
-
-  const openVoid = (sale) => { setSelected(sale); setVoidReason(""); setShowVoid(true); };
-
-  const handleVoid = async () => {
-    if (!voidReason.trim()) { toast.error("Void reason is required"); return; }
-    setVoiding(true);
-    try {
-      await inventoryApi.voidSale(selected._id, { voidReason });
-      setShowVoid(false);
-      toast.success(`Sale ${selected.receiptNumber} voided`);
-      queryClient.invalidateQueries({ queryKey: ['inv-pos-sales'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-pos-sales-summary'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Void failed");
-    } finally {
-      setVoiding(false);
-    }
-  };
-
-  const SUMMARY_COLS = [
-    ["Sales",       summary?.count        ?? 0,                  false],
-    ["Subtotal",    formatMoney(summary?.subtotal),               false],
-    ["Discount",    formatMoney(summary?.totalDiscount),          false],
-    ["VAT",         formatMoney(summary?.totalVat),               false],
-    ["Grand Total", formatMoney(summary?.grandTotal),             true ],
-  ];
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar: bulk bar (when selected) OR summary+filter rows */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            {selVoidable > 0 && (
-              <>
-                <span className="h-3.5 w-px bg-amber-300" />
-                <button type="button" disabled={bulkWorking} onClick={handleBulkVoid}
-                  className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-                  <FaTrash className="text-[9px]" /> Void {selVoidable}
-                </button>
-              </>
-            )}
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-        <div className="shrink-0 border-b border-slate-200 bg-[#EDF5F1]">
-          {/* Summary row */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[#d4e8dc] px-3 py-1.5">
-            {SUMMARY_COLS.map(([label, val, bold]) => (
-              <div key={label} className="flex items-baseline gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}:</span>
-                <span className={bold ? "font-extrabold text-[#0B3B2E]" : "font-bold text-slate-800"}>{val}</span>
-              </div>
-            ))}
-            {summary?.byPaymentMethod && Object.entries(summary.byPaymentMethod).map(([method, amt]) => (
-              <div key={method} className="flex items-baseline gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{method}:</span>
-                <span className="font-semibold text-slate-600">{formatMoney(amt)}</span>
-              </div>
-            ))}
-          </div>
-          {/* Filter row */}
-          <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-            <div className="flex items-center gap-1">
-              <input
-                type="date" value={dateFrom}
-                onChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
-                className="border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-[#0B3B2E]"
-              />
-              <span className="text-[10px] font-bold text-slate-400">TO</span>
-              <input
-                type="date" value={dateTo}
-                min={dateFrom}
-                onChange={(e) => { setDateTo(e.target.value); setPage(1); }}
-                className="border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-[#0B3B2E]"
-              />
-            </div>
-            <AppSelect value={locationFilter} onChange={(v) => { setLocationFilter(v ?? ""); setPage(1); }} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="All Locations" clearable size="sm" />
-            <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={[{ value: "completed", label: "Completed" }, { value: "voided", label: "Voided" }]} placeholder="All Statuses" clearable size="sm" />
-            <input
-              value={search}
-              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-              placeholder="Receipt #"
-              className="w-28 border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-[#0B3B2E]"
-            />
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-            </div>
-          </div>
-        </div>
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Sales" value={summary?.count ?? 0} title="Completed sales for these dates and location" />
+        <ListToolbar.Stat label="Takings" value={`KES ${fmtAmt(summary?.grandTotal)}`} />
+        <ListToolbar.Stat label="VAT" value={`KES ${fmtAmt(summary?.totalVat)}`} />
+        {Object.entries(byMethod).filter(([, v]) => v).map(([m, v]) => (
+          <ListToolbar.Stat key={m} label={payLabel(m)} value={fmtAmt(v)} />
+        ))}
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[170px]" placeholder="Receipt, customer, phone…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
+        <AppSelect value={filters.location} onChange={(v) => setF("location", v ?? "")} options={locationOptions} placeholder="All locations" clearable compact />
+        <AppSelect value={filters.method} onChange={(v) => setF("method", v ?? "")} options={METHOD_OPTIONS} placeholder="Any payment" clearable compact />
+        <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
+        <ListToolbar.DateRange from={filters.from} to={filters.to} onChange={({ from, to }) => setFilters((p) => ({ ...p, from, to }))} />
+        {(hasFilters || filters.from !== todayISO() || filters.to !== todayISO()) && (
+          <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>
         )}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={refresh} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={print} icon={FaPrint} variant="outline" disabled={printing || !total}>{printing ? "Preparing…" : "Print"}</ListToolbar.Button>
+        <ListToolbar.Button ref={bulkRef} onClick={() => setBulkOpen((o) => !o)} icon={FaChevronDown} variant="outline" disabled={!selCount}>Actions</ListToolbar.Button>
+        <ListToolbar.Menu open={bulkOpen} onClose={() => setBulkOpen(false)} anchorRef={bulkRef}>
+          <ListToolbar.MenuItem icon={FaBan} className="text-red-700" onClick={() => { setBulkOpen(false); setVoiding(rows.filter((r) => selected.has(r._id))); }}>Void selected</ListToolbar.MenuItem>
+        </ListToolbar.Menu>
+      </ListToolbar>
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[860px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                {["Receipt #", "Time", "Location", "Customer", "Grand Total", "Payment", "Status", "Cashier", ""].map((h) => (
-                  <th key={h} className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">{h}</th>
-                ))}
-              </tr>
-              {stale && <TableProgressBar colSpan={10} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={10} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={10} className="px-3 py-14 text-center">
-                    <FaReceipt className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">No sales found</p>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      {dateFrom || dateTo
-                        ? `No sales recorded for ${dateFrom === dateTo ? new Date(dateFrom + "T00:00:00").toLocaleDateString("en-KE") : `${dateFrom || "—"} to ${dateTo || "—"}`}`
-                        : "Try adjusting your filters"}
-                    </p>
-                  </td>
-                </tr>
-              ) : displayRows.map((s) => {
-                const isSelected = selectedIds.has(s._id);
-                return (
-                  <tr key={s._id}
-                    onClick={() => toggleOne(s._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(s._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="inline-flex items-center gap-1.5 font-mono font-bold text-[#0B3B2E]">
-                        <FaReceipt className="shrink-0 text-[10px]" />{s.receiptNumber}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap">
-                      {s.createdAt ? new Date(s.createdAt).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" }) : "—"}
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">{s.location?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-600">{s.customerName || s.customerPhone || "—"}</td>
-                    <td className="px-3 py-2 font-bold text-slate-900">{formatMoney(s.grandTotal)}</td>
-                    <td className="px-3 py-2 text-slate-600 capitalize">
-                      {s.payments?.map((p) => p.method).join(", ") || "—"}
-                    </td>
-                    <td className="px-3 py-2"><StatusBadge status={s.status} map={STATUS_BADGE} /></td>
-                    <td className="px-3 py-2 text-slate-500">{[s.cashier?.otherNames, s.cashier?.surname].filter(Boolean).join(" ") || s.cashier?.name || "—"}</td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      {s.status === "completed" && (
-                        <button
-                          type="button"
-                          onClick={() => openVoid(s)}
-                          className="border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-100"
-                        >
-                          Void
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={loading && rows.length === 0}
+          refreshing={loading && rows.length > 0}
+          tableFixed
+          minWidth="1040px"
+          actionsWidth="80px"
+          empty={hasFilters ? "No sales match these filters." : "No sales for these dates."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          renderExpanded={renderExpanded}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={someChecked && !allChecked}
+          onCheckAll={toggleAll}
+          isChecked={(r) => selected.has(r._id)}
+          onCheckRow={toggleRow}
+          isCheckDisabled={(r) => !voidable(r)}
+        />
         <PaginationBar
-          page={page} pages={pages} total={total} pageSize={pageSize}
+          page={page}
+          pages={pages}
+          total={total}
+          label="sales"
+          pageSize={pageSize}
           onPageChange={setPage}
-          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
+          onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
+          leftExtra={selCount ? <ListToolbar.Stat label="Selected" value={selCount} /> : null}
         />
       </div>
 
-      {showVoid && selected && (
-        <Modal
-          title={`Void Sale — ${selected.receiptNumber}`}
-          onClose={() => setShowVoid(false)}
-
-          footer={
-            <>
-              <button type="button" onClick={() => setShowVoid(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
-              <button type="button" onClick={handleVoid} disabled={voiding || !voidReason.trim()} className="bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50">
-                {voiding ? "Voiding…" : "Confirm Void"}
-              </button>
-            </>
-          }
-        >
-          <p className="mb-3 text-xs text-slate-600">This will reverse all stock movements for this sale. Provide a reason to continue.</p>
-          <div>
-            <label className={labelClass}>Void Reason *</label>
-            <textarea
-              rows={3}
-              className={`${inputClass} h-20 resize-none py-2`}
-              value={voidReason}
-              onChange={(e) => setVoidReason(e.target.value)}
-              placeholder="e.g. Customer returned items, wrong product scanned…"
-            />
-          </div>
-        </Modal>
+      {voiding && (
+        <VoidModal
+          sales={voiding}
+          onClose={() => setVoiding(null)}
+          onDone={() => { setVoiding(null); setSelected(new Set()); refresh(); }}
+        />
       )}
     </InventoryShell>
   );

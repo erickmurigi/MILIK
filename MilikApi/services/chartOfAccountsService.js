@@ -104,7 +104,7 @@ const CARWASH_ACCOUNT_CODES = new Set(["2160", "2161", "4400", "5310", "5311", "
 const SHARED_CASHBOOK_CODES = new Set(["1100", "1110", "1130"]);
 const HR_ACCOUNT_CODES = new Set(["2170", "2171", "2172", "2173", "2174", "2175", "5400", "5401", "5402", "5403"]);
 const SALE_ACCOUNT_CODES = new Set(["1240", "1250", "2180", "2181", "4500", "4510", "5500", "5501", "5502"]);
-const INVENTORY_ACCOUNT_CODES = new Set(["1300", "1310", "2000", "2190", "4000", "5000", "5010"]);
+const INVENTORY_ACCOUNT_CODES = new Set(["1280", "1300", "1310", "2000", "2190", "3050", "4000", "5000", "5010", "5020"]);
 const CLIENTS_ACCOUNT_CODES = new Set(["1260", "4520", "2165", "2136", "1265", "1266"]);
 // 2190 (Output VAT Payable) started as POS-only but is a genuinely shared,
 // module-agnostic liability — Client Management invoices need it too, and any
@@ -135,7 +135,7 @@ export const moduleScopesForAccount = (account = {}) => {
 
   if (SHARED_PAYABLE_CODES.has(code)) return ["general"];
 
-  if (SHARED_CASHBOOK_CODES.has(code)) return ["propertyManagement", "carwash", "propertySale", "hr", "clients"];
+  if (SHARED_CASHBOOK_CODES.has(code)) return ["propertyManagement", "carwash", "propertySale", "hr", "clients", "inventory"];
   if (SHARED_OUTPUT_VAT_CODES.has(code)) return ["inventory", "clients"];
   if (CARWASH_ACCOUNT_CODES.has(code) || name.includes("car wash") || subGroup.includes("car wash")) return ["carwash"];
   if (HR_ACCOUNT_CODES.has(code) || subGroup.includes("hr & payroll") || name.includes("payroll") || name.includes("paye") || name.includes("nhif") || name.includes("nssf") || name.includes("ahl levy")) return ["hr"];

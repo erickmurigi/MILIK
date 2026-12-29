@@ -1,287 +1,206 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaEdit, FaPlus, FaRedoAlt, FaRulerCombined, FaSearch, FaTimes, FaToggleOff, FaToggleOn, FaTrash } from "react-icons/fa";
+import React, { useCallback, useState } from "react";
+import { FaEdit, FaListUl, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
 import InventoryShell from "./InventoryShell";
-import { inventoryApi } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useConfirm } from "../../context/ConfirmContext";
+import { inventoryApi } from "../../services/inventoryApi";
+import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
+import { useInvSelection, runBulk } from "./useInvSelection";
+import { BulkActions } from "./invBulk";
+import {
+  Field, ActivePill, inputClass, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
+
+const NS = "/inventory/setup/units";
+const fetchUnits = () => inventoryApi.listUnits();
+const matchUnit = (u, q) => [u.name, u.abbreviation, u.description].some((v) => (v || "").toLowerCase().includes(q));
+
+const SEED_UNITS = [
+  { name: "Pieces", abbreviation: "pcs" },
+  { name: "Kilograms", abbreviation: "kg" },
+  { name: "Grams", abbreviation: "g" },
+  { name: "Litres", abbreviation: "ltr" },
+  { name: "Millilitres", abbreviation: "ml" },
+  { name: "Metres", abbreviation: "m" },
+  { name: "Boxes", abbreviation: "box" },
+  { name: "Dozens", abbreviation: "doz" },
+  { name: "Cartons", abbreviation: "ctn" },
+  { name: "Packets", abbreviation: "pkt" },
+  { name: "Bags", abbreviation: "bag" },
+  { name: "Pairs", abbreviation: "pr" },
+];
+
+const COLUMNS = [
+  { label: "Unit" },
+  { label: "Short form", width: "14%" },
+  { label: "Status", width: "10%" },
+];
 
 const emptyForm = () => ({ name: "", abbreviation: "", description: "" });
 
-const SEED_UNITS = [
-  { name: "Pieces",    abbreviation: "pcs" },
-  { name: "Kilograms", abbreviation: "kg" },
-  { name: "Grams",     abbreviation: "g" },
-  { name: "Litres",    abbreviation: "ltr" },
-  { name: "Millilitres", abbreviation: "ml" },
-  { name: "Metres",    abbreviation: "m" },
-  { name: "Boxes",     abbreviation: "box" },
-  { name: "Dozens",    abbreviation: "doz" },
-  { name: "Cartons",   abbreviation: "ctn" },
-  { name: "Packets",   abbreviation: "pkt" },
-  { name: "Bags",      abbreviation: "bag" },
-  { name: "Pairs",     abbreviation: "pr" },
-];
-
-const InvUnitsOfMeasure = () => {
-  const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [search, setSearch] = useTabState("/inventory/setup/units:search", "");
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm());
+const UnitModal = ({ editing, onClose, onSave }) => {
+  const [form, setForm] = useState(() => (editing
+    ? { name: editing.name, abbreviation: editing.abbreviation, description: editing.description || "" }
+    : emptyForm()));
   const [saving, setSaving] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const { data: units = [], isLoading: loading, refetch } = useQuery({
-    queryKey: ["inv-units"],
-    queryFn: async () => {
-      const data = await inventoryApi.listUnits();
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
-  });
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? units.filter((u) => u.name.toLowerCase().includes(q) || u.abbreviation.toLowerCase().includes(q)) : units;
-  }, [search, units]);
-
-  const openAdd  = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
-  const openEdit = (u) => { setEditing(u); setForm({ name: u.name, abbreviation: u.abbreviation, description: u.description || "" }); setShowModal(true); };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
-
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["inv-units"] });
-
-  const handleSave = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (!form.name.trim()) { toast.error("Enter the unit name"); return; }
+    if (!form.abbreviation.trim()) { toast.error("Enter the short form"); return; }
     setSaving(true);
-    try {
-      if (editing) await inventoryApi.updateUnit(editing._id, form);
-      else await inventoryApi.createUnit(form);
-      closeModal(); invalidate();
-      toast.success(`Unit ${editing ? "updated" : "created"}`);
-    } catch (err) { toast.error(err?.response?.data?.message || "Save failed"); }
-    finally { setSaving(false); }
-  };
-
-  const handleToggleActive = async (u) => {
-    try {
-      await inventoryApi.updateUnit(u._id, { active: !u.active });
-      invalidate();
-      toast.success(`Unit ${u.active ? "deactivated" : "activated"}`);
-    } catch { toast.error("Update failed"); }
-  };
-
-  const handleDelete = async (u) => {
-    const ok = await confirm({ title: "Delete Unit", message: `Delete "${u.name} (${u.abbreviation})"?`, confirmText: "Delete", isDangerous: true });
-    if (!ok) return;
-    try {
-      await inventoryApi.deleteUnit(u._id);
-      invalidate(); toast.success("Unit deleted");
-    } catch (err) { toast.error(err?.response?.data?.message || "Delete failed"); }
-  };
-
-  const handleSeedDefaults = async () => {
-    const ok = await confirm({ title: "Seed Default Units", message: `Add ${SEED_UNITS.length} standard units? Existing units with the same abbreviation will be skipped.`, confirmText: "Add Units", isDangerous: false });
-    if (!ok) return;
-    setSeeding(true);
-    let added = 0;
-    for (const u of SEED_UNITS) {
-      try { await inventoryApi.createUnit(u); added++; } catch { /* skip duplicates */ }
-    }
-    invalidate();
-    toast.success(`${added} unit(s) added`);
-    setSeeding(false);
-  };
-
-  // Selection
-  const allPageIds   = useMemo(() => filtered.map((u) => u._id), [filtered]);
-  const allSelected  = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount     = selectedIds.size;
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleBulkActivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateUnit(id, { active: true })));
-      toast.success(`${selCount} unit(s) activated`);
-      clearSelection(); invalidate();
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDeactivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateUnit(id, { active: false })));
-      toast.success(`${selCount} unit(s) deactivated`);
-      clearSelection(); invalidate();
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
+    const ok = await onSave({ name: form.name.trim(), abbreviation: form.abbreviation.trim(), description: form.description.trim() });
+    if (!ok) setSaving(false);
   };
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkActivate}
-              className="inline-flex items-center gap-1 border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              <FaToggleOn /> Activate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDeactivate}
-              className="inline-flex items-center gap-1 border border-orange-300 bg-white px-2.5 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50">
-              <FaToggleOff /> Deactivate
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <div className="flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2 text-xs focus-within:border-[#0B3B2E]">
-              <FaSearch className="shrink-0 text-[10px] text-slate-400" />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search units…"
-                className="w-36 bg-transparent text-slate-700 placeholder-slate-400 outline-none" />
-              {search && <button type="button" onClick={() => setSearch("")} className="text-slate-400 hover:text-slate-600"><FaTimes className="text-[9px]" /></button>}
-            </div>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              {!units.length && (
-                <button type="button" disabled={seeding} onClick={handleSeedDefaults}
-                  className="inline-flex h-7 items-center gap-1 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  {seeding ? "Adding…" : "Add Standard Units"}
-                </button>
-              )}
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Unit
-              </button>
-            </div>
-          </div>
-        )}
+    <Modal
+      title={editing ? `Edit unit · ${editing.name}` : "New unit"}
+      onClose={onClose}
+      size="sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => setForm(emptyForm())} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-unit-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save unit"}</button>
+        </>
+      }
+    >
+      <form id="inv-unit-form" onSubmit={submit} className="grid grid-cols-3 gap-x-3 gap-y-2">
+        <Field label="Unit name" required className="col-span-2">
+          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Kilograms" />
+        </Field>
+        <Field label="Short form" required hint={editing ? "Products use this. Changing it does not update them." : undefined}>
+          <input className={inputClass} value={form.abbreviation} onChange={set("abbreviation")} placeholder="e.g. kg" />
+        </Field>
+        <Field label="Description" className="col-span-3">
+          <textarea rows={2} className={textareaClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+        </Field>
+      </form>
+    </Modal>
+  );
+};
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[560px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                {["Unit Name", "Abbreviation", "Description", "Status", ""].map((h) => (
-                  <th key={h} className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={6} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !filtered.length ? (
-                <tr>
-                  <td colSpan={6} className="px-3 py-14 text-center">
-                    <FaRulerCombined className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">{search ? "No units match your search" : "No units yet"}</p>
-                    {!search && <p className="mt-0.5 text-xs text-slate-400">Add units of measure used on your products (e.g. kg, pcs, ltr).</p>}
-                  </td>
-                </tr>
-              ) : filtered.map((u) => {
-                const isSelected = selectedIds.has(u._id);
-                return (
-                  <tr key={u._id} onClick={() => toggleOne(u._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(u._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="flex items-center gap-1.5 font-extrabold text-slate-900">
-                        <FaRulerCombined className="shrink-0 text-[#0B3B2E] text-[10px]" /> {u.name}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="inline-flex border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">{u.abbreviation}</span>
-                    </td>
-                    <td className="max-w-[260px] truncate px-3 py-2 text-slate-500">{u.description || "—"}</td>
-                    <td className="px-3 py-2"><StatusBadge status={u.active !== false ? "active" : "inactive"} /></td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        <button type="button" onClick={() => openEdit(u)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                          <FaEdit /> Edit
-                        </button>
-                        <button type="button" onClick={() => handleToggleActive(u)} className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold ${u.active !== false ? "border-orange-200 bg-white text-orange-600 hover:bg-orange-50" : "border-emerald-200 bg-white text-emerald-600 hover:bg-emerald-50"}`}>
-                          {u.active !== false ? "Deactivate" : "Activate"}
-                        </button>
-                        <button type="button" onClick={() => handleDelete(u)} className="inline-flex items-center border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-                          <FaTrash className="text-[9px]" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+const InvUnitsOfMeasure = () => {
+  const confirm = useConfirm();
+  const list = useInvSetupList({ ns: NS, queryKey: "inv-units", fetchList: fetchUnits, matches: matchUnit });
+  const { write, refresh } = list;
+  const [modal, setModal] = useState(null); // null | { editing }
+  const [seeding, setSeeding] = useState(false);
+  const sel = useInvSelection(list.rows, `${list.search}|${list.status}|${list.page}|${list.pageSize}`);
+
+  const save = (body) => write(
+    () => (modal.editing ? inventoryApi.updateUnit(modal.editing._id, body) : inventoryApi.createUnit(body)),
+    modal.editing ? "Unit updated" : "Unit created",
+  ).then((ok) => { if (ok) setModal(null); return ok; });
+
+  const toggle = useCallback((u) => write(
+    () => inventoryApi.updateUnit(u._id, { active: u.active === false }),
+    u.active === false ? "Unit activated" : "Unit deactivated",
+  ), [write]);
+
+  const remove = useCallback(async (u) => {
+    if (!(await confirm({ title: "Delete unit", message: `Delete ${u.name} (${u.abbreviation})? A unit used by products can only be deactivated.`, confirmText: "Delete", isDangerous: true }))) return;
+    write(() => inventoryApi.deleteUnit(u._id), "Unit deleted", "Could not delete the unit");
+  }, [confirm, write]);
+
+  const bulkActive = async (active) => {
+    await runBulk([...sel.selected], (id) => inventoryApi.updateUnit(id, { active }), { noun: "unit", verb: active ? "activated" : "deactivated" });
+    sel.clear();
+    refresh();
+  };
+
+  const seedDefaults = async () => {
+    const have = new Set(list.all.map((u) => u.abbreviation.toLowerCase()));
+    const missing = SEED_UNITS.filter((u) => !have.has(u.abbreviation));
+    if (!missing.length) { toast.info("All the standard units are already here"); return; }
+    if (!(await confirm({ title: "Add standard units", message: `Add ${missing.length} standard units (${missing.map((u) => u.abbreviation).join(", ")})?`, confirmText: "Add units" }))) return;
+    setSeeding(true);
+    await runBulk(missing, (u) => inventoryApi.createUnit(u), { noun: "unit", verb: "added" });
+    setSeeding(false);
+    refresh();
+  };
+
+  const renderRow = useCallback((u) => (
+    <>
+      <td className={`${cell} truncate normal-case`} title={[u.name, u.description].filter(Boolean).join(" · ")}>
+        <span className="font-semibold text-slate-900">{u.name}</span>
+        {u.description && <span className="ml-1.5 text-slate-500">· {u.description}</span>}
+      </td>
+      <td className={`${cell} truncate normal-case font-bold text-slate-900`}>{u.abbreviation}</td>
+      <td className={cellLast}><ActivePill active={u.active !== false} /></td>
+    </>
+  ), []);
+
+  const renderActions = useCallback((u) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Edit" onClick={() => setModal({ editing: u })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={u.active === false ? "Activate" : "Deactivate"} onClick={() => toggle(u)} className={actionBtn}>
+        {u.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
+      </button>
+      <button type="button" title="Delete" onClick={() => remove(u)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [toggle, remove]);
+
+  const hasFilters = !!(list.search || list.status);
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Units" value={list.all.length} />
+        <ListToolbar.Stat label="Active" value={list.activeCount} />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[180px]" placeholder="Search units…" value={list.search} onChange={(e) => list.setSearch(e.target.value)} />
+        <AppSelect value={list.status} onChange={(v) => list.setStatus(v ?? "")} options={STATUS_FILTER_OPTIONS} placeholder="All statuses" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={() => { list.setSearch(""); list.setStatus(""); }} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={refresh} icon={FaRedoAlt} variant="outline" iconClassName={list.loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={seedDefaults} icon={FaListUl} variant="outline" disabled={seeding || list.blank} title="Add the common units (pcs, kg, ltr…) you don't have yet">
+          {seeding ? "Adding…" : "Add standard units"}
+        </ListToolbar.Button>
+        <BulkActions
+          disabled={!sel.count}
+          items={[
+            { label: "Activate", icon: FaToggleOn, onClick: () => bulkActive(true) },
+            { label: "Deactivate", icon: FaToggleOff, onClick: () => bulkActive(false) },
+          ]}
+        />
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Unit</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={list.rows}
+          loading={list.blank}
+          tableFixed
+          minWidth="600px"
+          actionsWidth="108px"
+          empty={hasFilters ? "No units match these filters." : "No units yet. Click Add standard units, or add your own (kg, pcs, ltr…)."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          {...sel.tableProps}
+        />
+        <PaginationBar
+          page={list.page}
+          pages={list.pages}
+          total={list.filteredCount}
+          label="units"
+          pageSize={list.pageSize}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+          leftExtra={sel.leftExtra}
+        />
       </div>
 
-      {showModal && (
-        <Modal title={editing ? "Edit Unit" : "Add Unit"} onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="unit-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : "Save"}
-              </button>
-            </>
-          }>
-          <form id="unit-form" onSubmit={handleSave} className="space-y-3">
-            <div>
-              <label className={labelClass}>Unit Name *</label>
-              <input required autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Kilograms" />
-            </div>
-            <div>
-              <label className={labelClass}>Abbreviation *</label>
-              <input required className={inputClass} value={form.abbreviation} onChange={(e) => setForm((f) => ({ ...f, abbreviation: e.target.value }))} placeholder="e.g. kg" />
-            </div>
-            <div>
-              <label className={labelClass}>Description</label>
-              <textarea value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} rows={2}
-                className="w-full resize-none rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" placeholder="Optional…" />
-            </div>
-          </form>
-        </Modal>
-      )}
+      {modal && <UnitModal editing={modal.editing} onClose={() => setModal(null)} onSave={save} />}
     </InventoryShell>
   );
 };

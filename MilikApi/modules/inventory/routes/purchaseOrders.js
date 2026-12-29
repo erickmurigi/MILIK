@@ -5,6 +5,7 @@ import {
   receiveGoods, cancelPurchaseOrder, cancelReceipt, cancelAllReceiving,
   repairReceiptGL,
 } from "../controllers/purchaseOrdersController.js";
+import { downloadPurchaseOrderPdf } from "../controllers/pdfController.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -14,6 +15,7 @@ const can = (action) => requireCompanyPermission("inv-purchase-orders", action, 
 // "cancel" (the closest existing undo/correction right) rather than left unguarded.
 
 router.get("/",                                        can("view"), listPurchaseOrders);
+router.get("/:id/pdf",                                 can("view"), downloadPurchaseOrderPdf);
 router.get("/:id",                                     can("view"), getPurchaseOrder);
 router.post("/",                                       can("create"), createPurchaseOrder);
 router.put("/:id",                                     can("create"), updatePurchaseOrder);

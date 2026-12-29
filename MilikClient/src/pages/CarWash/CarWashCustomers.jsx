@@ -28,6 +28,7 @@ import TableProgressBar from "../../components/common/TableProgressBar";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const GRN = "#0B3B2E";
 const fmt = formatMoney;
@@ -979,7 +980,7 @@ export default function CarWashCustomers() {
             {mobileStale && <TableProgressBar />}
             <div className={`divide-y divide-slate-100 ${mobileStale ? STALE_BODY_CLASS : ""}`}>
             {mobileSpinner ? (
-              <p className={`py-16 text-center text-sm text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+              <p className={`py-16 text-center text-sm text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></p>
             ) : !mobileRows.length ? (
               <div className="py-16 text-center px-6">
                 <FaUser className="mx-auto mb-2 text-slate-300" size={28} />

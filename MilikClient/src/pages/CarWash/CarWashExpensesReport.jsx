@@ -82,7 +82,7 @@ const CarWashExpensesReport = () => {
       : [];
     const printed = printTabularList({
       title: "Car Wash Expenses Report",
-      subtitle: `Period: ${applied.from} to ${applied.to}`,
+      subtitle: `Period: ${fmtDate(applied.from)} to ${fmtDate(applied.to)}`,
       company: currentCompany,
       orientation: "portrait",
       summaryItems: [["Total paid", fmtV(data?.total)], ["Expense count", String(data?.count || 0)], ["Pending obligations", fmtV(data?.pending?.total)]],

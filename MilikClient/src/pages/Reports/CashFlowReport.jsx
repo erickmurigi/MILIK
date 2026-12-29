@@ -10,6 +10,7 @@ import { getCashFlowReport } from "../../redux/apiCalls";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import { selectAllProperties } from "../../redux/selectors";
+import { fmtDate } from "../../utils/dates";
 
 const GRN = "#0B3B2E";
 const RED = "#DC2626";
@@ -233,7 +234,7 @@ const CashFlowReport = () => {
     ];
     const printed = printTabularList({
       title: "Cash Flow Statement",
-      subtitle: `${filters.startDate} to ${filters.endDate}`,
+      subtitle: `${fmtDate(filters.startDate)} to ${fmtDate(filters.endDate)}`,
       company: currentCompany,
       orientation: "portrait",
       summaryItems: [

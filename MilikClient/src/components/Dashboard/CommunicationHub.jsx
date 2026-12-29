@@ -6,11 +6,11 @@ import {
   FaSms,
   FaCheckCircle,
   FaExclamationCircle,
-  FaSpinner,
   FaClock,
 } from "react-icons/fa";
 import { adminRequests } from "../../utils/requestMethods";
 import { useTerms } from "../../hooks/useTerm";
+import MilikLoader from "../common/MilikLoader";
 
 const TABS = [
   { id: "sms", label: "SMS Sent", icon: <FaSms size={11} />, channel: "sms" },
@@ -137,8 +137,8 @@ const CommunicationHub = ({ darkMode }) => {
       {/* Log list */}
       <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
         {loading ? (
-          <div className="flex items-center justify-center py-8 gap-2 text-slate-400 text-xs">
-            <FaSpinner className="animate-spin" size={12} /> Loading…
+          <div className="flex items-center justify-center py-8">
+            <MilikLoader size="md" />
           </div>
         ) : currentLogs.length === 0 ? (
           <div className="py-8 text-center text-[11px] text-slate-400">

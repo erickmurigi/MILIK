@@ -24,6 +24,7 @@ import RowSelect from "../../components/common/RowSelect";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDateTime, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
 import { usePagedList } from "../../hooks/usePagedList";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const Lightbox = ({ src, onClose }) => (
   <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/90 p-4" onClick={onClose}>
@@ -1221,7 +1222,7 @@ const CarWashJobs = () => {
           {jobsStale && <TableProgressBar />}
           <div className={`divide-y divide-slate-200 ${jobsStale ? STALE_BODY_CLASS : ""}`}>
           {jobsSpinner ? (
-            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}>Loading…</div>
+            <div className={`py-10 text-center text-xs font-semibold text-slate-400 ${jobsSpinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></div>
           ) : jobsShown.length ? jobsShown.map((job) => (
             <MobileJobCard
               key={job._id}

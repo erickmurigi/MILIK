@@ -4,6 +4,7 @@ import Company from '../models/Company.js';
 import { documentPageHtml, formatMoney } from '../utils/printKitCore.js';
 import { COMPANY_PRINT_FIELDS } from '../utils/printCompanyFields.js';
 import { renderHtmlToPdf } from '../utils/pdfRender.js';
+import { tenantPaymentLines, PAYBILL_PRINT_FIELDS } from '../utils/printPayment.js';
 
 // Rendered PDFs are cached by the shared renderer (utils/pdfRender.js) on the finished document's
 // content, so a reprint is instant while any change to what is printed (tenant name, status,
@@ -38,7 +39,7 @@ const withInvoicePrintRefs = (query) => query
   .populate('tenant', 'name email tenantCode phone')
   .populate('property', 'propertyName propertyCode address invoicePaymentTerms mpesaPaybill')
   .populate('unit', 'unitNumber name')
-  .populate('business', `${COMPANY_PRINT_FIELDS} slogan invoicePaymentTerms`)
+  .populate('business', `${COMPANY_PRINT_FIELDS} slogan invoicePaymentTerms ${PAYBILL_PRINT_FIELDS}`)
   .populate('landlord', 'landlordName taxPin postalAddress location phoneNumber email')
   .lean();
 
@@ -86,6 +87,15 @@ export const generateInvoicePdf = async (invoiceId, businessId, { invoice: prelo
   const watermark = invoice.status === 'paid' ? 'PAID' : ['cancelled', 'reversed'].includes(invoice.status) ? 'VOID' : '';
   const money = (v) => `${currency} ${formatMoney(v)}`;
 
+  // outstanding is kept up to date by allocations; null on old invoices = not tracked, so only the total is shown
+  const hasOutstanding = invoice.outstanding !== null && invoice.outstanding !== undefined;
+  const outstanding = hasOutstanding ? Math.max(0, Number(invoice.outstanding) || 0) : null;
+  const paidSoFar = hasOutstanding ? Math.max(0, displayAmount - outstanding) : 0;
+  const isVoid = ['cancelled', 'reversed'].includes(invoice.status);
+  // open invoices show total / paid / balance; a paid or void one just shows its total
+  const showBalance = hasOutstanding && !isVoid && invoice.status !== 'paid';
+  const paymentLines = isVoid || invoice.status === 'paid' ? [] : tenantPaymentLines(company, tenant);
+
   const html = documentPageHtml({
     company: supplier,
     docType: 'Invoice',
@@ -100,19 +110,15 @@ export const generateInvoicePdf = async (invoiceId, businessId, { invoice: prelo
       {
         heading: 'Billed to',
         name: tenant.name || '',
-        lines: [
-          tenant.tenantCode ? `Tenant code: ${tenant.tenantCode}` : '',
-          tenant.phone || '',
-          tenant.email || '',
-        ],
+        lines: [tenant.phone || '', tenant.email || ''],
       },
       {
         heading: 'Property',
         name: property.propertyName ? `${property.propertyName}${property.propertyCode ? ` (${property.propertyCode})` : ''}` : '',
-        lines: [invoice.landlord?.landlordName ? `Landlord: ${invoice.landlord.landlordName}` : '', unitNumber ? `Unit: ${unitNumber}` : ''],
+        lines: [unitNumber ? `Unit ${unitNumber}` : '', invoice.landlord?.landlordName ? `Landlord: ${invoice.landlord.landlordName}` : ''],
       },
     ],
-    details: { heading: 'Invoice details', rows: [['Category', categoryLabel(invoice.category)], ['Currency', currency]] },
+    details: { heading: 'Account', rows: [['Tenant code', tenant.tenantCode || '—'], ['Charge type', categoryLabel(invoice.category)]] },
     table: {
       columns: [
         { label: 'Description', value: (r) => r.label, sub: (r) => r.sub },
@@ -125,10 +131,20 @@ export const generateInvoicePdf = async (invoiceId, businessId, { invoice: prelo
     },
     totals: [
       ...(isTaxable ? [{ label: 'Subtotal', value: money(netAmount) }, { label: `VAT / Tax (${taxRate}%)`, value: money(taxAmount) }] : []),
-      { label: invoice.status === 'paid' ? 'Total (paid)' : 'Total due', value: money(displayAmount), hero: true },
+      ...(showBalance
+        ? [
+            { label: 'Invoice total', value: money(displayAmount), strong: true },
+            { label: 'Paid to date', value: money(paidSoFar) },
+            { label: `Balance due (${currency})`, value: formatMoney(outstanding), hero: true },
+          ]
+        : [{ label: invoice.status === 'paid' ? 'Total (paid)' : `Total due (${currency})`, value: isVoid ? money(displayAmount) : formatMoney(displayAmount), hero: true }]),
     ],
-    amountWords: { amount: displayAmount, currency },
-    notes: [{ heading: 'Payment terms', text: paymentTerms }],
+    // the words always spell out the big figure in the totals box
+    amountWords: { amount: showBalance ? outstanding : displayAmount, currency },
+    notes: [
+      ...(paymentLines.length ? [{ heading: 'How to pay', items: paymentLines }] : []),
+      { heading: 'Payment terms', text: paymentTerms },
+    ],
     footerNote: 'Thank you for your business.',
   });
 

@@ -14,6 +14,7 @@ import useApprovalGuard from '../../hooks/useApprovalGuard';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import { printTabularList } from '../../utils/printKit';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const STATUS_STYLE = {
   Draft:      'border-slate-200 bg-slate-50 text-slate-600',
@@ -348,7 +349,7 @@ export default function PayrollPeriodDetail() {
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {loading ? (
-            <div className="flex h-40 items-center justify-center text-sm text-slate-400">Loading…</div>
+            <div className="flex h-40 items-center justify-center text-sm text-slate-400"><MilikLoader size="md" /></div>
           ) : !period ? (
             <div className="flex h-40 items-center justify-center text-sm text-slate-400">Period not found.</div>
           ) : (

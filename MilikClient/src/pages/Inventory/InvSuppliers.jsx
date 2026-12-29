@@ -1,292 +1,276 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import useDebounce from "../../hooks/useDebounce";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaEdit, FaPlus, FaRedoAlt, FaSearch, FaTimes, FaTrash, FaTruck, FaSyncAlt } from "react-icons/fa";
+import React, { useCallback, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
+import { useQueryClient } from "@tanstack/react-query";
+import { FaEdit, FaPlus, FaRedoAlt, FaSyncAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi } from "../../services/inventoryApi";
-import AppSelect from "../../components/common/AppSelect";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useConfirm } from "../../context/ConfirmContext";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
+import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
+import { useInvSelection, runBulk } from "./useInvSelection";
+import { BulkActions } from "./invBulk";
+import {
+  NS_PAGE_SIZE, Field, Pill, ActivePill, inputClass, textareaClass, cell, cellLast,
+  actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
+import { apiError, activeBusinessId } from "./invHelpers";
 
-const EMPTY_ROWS = [];
-
+const NS = "/inventory/suppliers";
+const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
+const defaultFilters = () => ({ search: "", status: "" });
 const emptyForm = () => ({ name: "", contactName: "", phone: "", email: "", kraPin: "", address: "", notes: "" });
 
-const InvSuppliers = () => {
-  const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [search, setSearch] = useTabState("/inventory/suppliers:search", "");
-  const debSearch = useDebounce(search, 400);
-  const [page, setPage] = useTabState("/inventory/suppliers:page", 1);
-  const [pageSize, setPageSize] = useTabState("/inventory/suppliers:pageSize", 30);
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm());
+const COLUMNS = [
+  { label: "Supplier" },
+  { label: "Phone", width: "13%" },
+  { label: "Email", width: "20%" },
+  { label: "KRA PIN", width: "12%" },
+  { label: "Status", width: "9%" },
+];
+
+// ── Supplier form ─────────────────────────────────────────────────────────────
+const SupplierModal = ({ editing, onClose, onSaved }) => {
+  const [form, setForm] = useState(() => (editing ? {
+    name: editing.name, contactName: editing.contactName || "", phone: editing.phone || "", email: editing.email || "",
+    kraPin: editing.kraPin || "", address: editing.address || "", notes: editing.notes || "",
+  } : emptyForm()));
   const [saving, setSaving] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
-  const [backfilling, setBackfilling] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const { data: suppData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['inv-suppliers', debSearch, page, pageSize],
-    queryFn: async () => {
-      const res = await inventoryApi.listSuppliers({ search: debSearch, page, limit: pageSize });
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
-      return { suppliers: list, total: res?.total ?? list.length };
-    },
-    placeholderData: (prev) => prev,
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load suppliers"); }, [error]);
-
-  const suppliers = suppData?.suppliers ?? EMPTY_ROWS;
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(suppliers, loading, isPlaceholderData);
-  const total = suppData?.total ?? 0;
-
-  // Selection
-  const allPageIds   = useMemo(() => suppliers.map((s) => s._id), [suppliers]);
-  const allSelected  = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount     = selectedIds.size;
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleBulkDelete = async () => {
-    const ok = await confirm({ title: "Delete Suppliers", message: `Delete ${selCount} supplier(s)? This cannot be undone.`, confirmText: "Delete", isDangerous: true });
-    if (!ok) return;
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all([...selectedIds].map((id) => inventoryApi.deleteSupplier(id).catch(() => { failed++; })));
-    if (failed) toast.error(`${failed} supplier(s) could not be deleted`);
-    else toast.success(`${selCount} supplier(s) deleted`);
-    clearSelection();
-    queryClient.invalidateQueries({ queryKey: ['inv-suppliers'] });
-    queryClient.invalidateQueries({ queryKey: ['inv-suppliers-ref'] });
-    setBulkWorking(false);
-  };
-  const pages = Math.ceil(total / pageSize) || 1;
-
-  const handleBackfill = async () => {
-    setBackfilling(true);
-    try {
-      const result = await inventoryApi.backfillSupplierApAccounts();
-      toast.success(result?.message || "AP accounts created for all suppliers");
-      queryClient.invalidateQueries({ queryKey: ['inv-suppliers'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Backfill failed");
-    } finally {
-      setBackfilling(false);
-    }
-  };
-
-  const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
-  const openEdit = (s) => {
-    setEditing(s);
-    setForm({ name: s.name, contactName: s.contactName || "", phone: s.phone || "", email: s.email || "", kraPin: s.kraPin || "", address: s.address || "", notes: s.notes || "" });
-    setShowModal(true);
-  };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
-
-  const handleSave = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    if (!form.name.trim()) { toast.error("Enter the supplier name"); return; }
     setSaving(true);
+    const payload = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()]));
     try {
-      if (editing) await inventoryApi.updateSupplier(editing._id, form);
-      else await inventoryApi.createSupplier(form);
-      closeModal();
-      queryClient.invalidateQueries({ queryKey: ['inv-suppliers'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-suppliers-ref'] });
-      toast.success(`Supplier ${editing ? "updated" : "created"} successfully`);
+      if (editing) await inventoryApi.updateSupplier(editing._id, payload);
+      else await inventoryApi.createSupplier(payload);
+      toast.success(editing ? "Supplier updated" : "Supplier created");
+      onSaved();
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Save failed");
-    } finally {
+      toast.error(apiError(err, "Could not save the supplier"));
       setSaving(false);
     }
   };
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDelete}
-              className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-              <FaTrash className="text-[9px]" /> Delete
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <div className="flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2 text-xs focus-within:border-[#0B3B2E]">
-              <FaSearch className="shrink-0 text-[10px] text-slate-400" />
-              <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search suppliers…"
-                className="w-40 bg-transparent text-slate-700 placeholder-slate-400 outline-none" />
-              {search && <button type="button" onClick={() => { setSearch(""); setPage(1); }} className="text-slate-400 hover:text-slate-600"><FaTimes className="text-[9px]" /></button>}
-            </div>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={handleBackfill} disabled={backfilling}
-                title="Create missing AP ledger accounts for all suppliers"
-                className="inline-flex h-7 items-center gap-1 border border-slate-300 bg-white px-2.5 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
-                <FaSyncAlt className={backfilling ? "animate-spin" : ""} /> Sync AP Accounts
-              </button>
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Supplier
-              </button>
-            </div>
-          </div>
+    <Modal
+      title={editing ? `Edit supplier · ${editing.name}` : "New supplier"}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => setForm(emptyForm())} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-supplier-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save supplier"}</button>
+        </>
+      }
+    >
+      <form id="inv-supplier-form" onSubmit={save} className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <Field label="Supplier name" required>
+          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Bidco Distributors" />
+        </Field>
+        <Field label="Contact person">
+          <input className={inputClass} value={form.contactName} onChange={set("contactName")} placeholder="Optional" />
+        </Field>
+        <Field label="Phone">
+          <input type="tel" className={inputClass} value={form.phone} onChange={set("phone")} placeholder="Optional" />
+        </Field>
+        <Field label="Email">
+          <input type="email" className={inputClass} value={form.email} onChange={set("email")} placeholder="Optional" />
+        </Field>
+        <Field label="KRA PIN">
+          <input className={`${inputClass} uppercase placeholder:normal-case`} value={form.kraPin} onChange={set("kraPin")} placeholder="e.g. P051234567B" />
+        </Field>
+        <Field label="Address">
+          <input className={inputClass} value={form.address} onChange={set("address")} placeholder="Optional" />
+        </Field>
+        <Field label="Notes" className="col-span-2">
+          <textarea rows={2} className={textareaClass} value={form.notes} onChange={set("notes")} placeholder="Optional" />
+        </Field>
+        {!editing && (
+          <p className="col-span-2 text-[11px] text-slate-600">A supplier account (under Accounts Payable) is created for this supplier automatically.</p>
         )}
+      </form>
+    </Modal>
+  );
+};
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[700px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Name</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Contact</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Phone</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Email</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">KRA PIN</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
-              </tr>
-              {stale && <TableProgressBar colSpan={8} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={8} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={8} className="px-3 py-14 text-center">
-                    <FaTruck className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">
-                      {search ? "No suppliers match your search" : "No suppliers yet"}
-                    </p>
-                    {!search && (
-                      <p className="mt-0.5 text-xs text-slate-400">Add suppliers to manage your procurement and purchase orders.</p>
-                    )}
-                  </td>
-                </tr>
-              ) : displayRows.map((s) => {
-                const isSelected = selectedIds.has(s._id);
-                return (
-                  <tr key={s._id}
-                    onClick={() => toggleOne(s._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(s._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="flex items-center gap-1.5 font-extrabold text-slate-900">
-                        <FaTruck className="shrink-0 text-[#0B3B2E]" /> {s.name}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">{s.contactName || "—"}</td>
-                    <td className="px-3 py-2 text-slate-600">{s.phone || "—"}</td>
-                    <td className="px-3 py-2 text-slate-600">{s.email || "—"}</td>
-                    <td className="px-3 py-2 font-mono text-slate-600">{s.kraPin || "—"}</td>
-                    <td className="px-3 py-2"><StatusBadge status={s.active !== false ? "active" : "inactive"} /></td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <button type="button" onClick={() => openEdit(s)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                        <FaEdit /> Edit
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+// ── Page ──────────────────────────────────────────────────────────────────────
+const InvSuppliers = () => {
+  const currentCompany = useSelector(selectCurrentCompany);
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const business = activeBusinessId(currentCompany);
 
+  const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
+  const [modal, setModal] = useState(null); // null | { editing }
+  const [working, setWorking] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const search = useDebounce(filters.search, 350);
+  const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
+  useChangeEffect(() => setPage(1), [search, filters.status, pageSize]);
+
+  const params = useMemo(() => (business ? {
+    business,
+    search: search || undefined,
+    active: filters.status === "active" ? true : filters.status === "inactive" ? false : undefined,
+    page,
+    limit: pageSize,
+  } : null), [business, search, filters.status, page, pageSize]);
+  const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.suppliers(p, opts).then(toPage), []);
+  const onError = useCallback(() => toast.error("Could not load suppliers"), []);
+  const { rows, total, pages, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+  const sel = useInvSelection(rows, JSON.stringify(params));
+
+  const afterWrite = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["inv-suppliers-ref"] });
+    return reload();
+  }, [queryClient, reload]);
+
+  // ── actions ──
+  const setActive = useCallback(async (s) => {
+    try {
+      await inventoryApi.updateSupplier(s._id, { active: s.active === false });
+      toast.success(s.active === false ? "Supplier activated" : "Supplier deactivated");
+      afterWrite();
+    } catch (err) { toast.error(apiError(err, "Could not update the supplier")); }
+  }, [afterWrite]);
+
+  const deleteOne = useCallback(async (s) => {
+    if (!(await confirm({ title: "Delete supplier", message: `Delete ${s.name}? A supplier with purchase orders can only be deactivated.`, confirmText: "Delete", isDangerous: true }))) return;
+    try {
+      await inventoryApi.deleteSupplier(s._id);
+      toast.success("Supplier deleted");
+      afterWrite();
+    } catch (err) { toast.error(apiError(err, "Could not delete the supplier")); }
+  }, [confirm, afterWrite]);
+
+  const bulk = async (kind) => {
+    const ids = [...sel.selected];
+    if (kind === "delete" && !(await confirm({ title: "Delete suppliers", message: `Delete ${ids.length} supplier(s)? Any with purchase orders are skipped.`, confirmText: "Delete", isDangerous: true }))) return;
+    setWorking(true);
+    await runBulk(
+      ids,
+      (id) => (kind === "delete" ? inventoryApi.deleteSupplier(id) : inventoryApi.updateSupplier(id, { active: kind === "activate" })),
+      { noun: "supplier", verb: kind === "delete" ? "deleted" : kind === "activate" ? "activated" : "deactivated", failHint: kind === "delete" ? "they have purchase orders" : "" },
+    );
+    sel.clear();
+    setWorking(false);
+    afterWrite();
+  };
+
+  const syncAccounts = async () => {
+    setSyncing(true);
+    try {
+      const result = await inventoryApi.backfillSupplierApAccounts();
+      toast.success(result?.message || "Supplier accounts are up to date");
+      afterWrite();
+    } catch (err) {
+      toast.error(apiError(err, "Could not create the supplier accounts"));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // ── table ──
+  const renderRow = useCallback((s) => (
+    <>
+      <td className={`${cell} truncate normal-case`} title={[s.name, s.contactName, s.address].filter(Boolean).join(" · ")}>
+        <span className="font-semibold text-slate-900">{s.name}</span>
+        {s.contactName && <span className="ml-1.5 text-slate-500">· {s.contactName}</span>}
+        {!s.apAccountId && <span className="ml-1.5"><Pill tone="amber" title="No payables account yet: click Sync accounts">No account</Pill></span>}
+      </td>
+      <td className={`${cell} truncate normal-case text-slate-700`}>{s.phone || "-"}</td>
+      <td className={`${cell} truncate normal-case text-slate-700`} title={s.email || undefined}>{s.email || "-"}</td>
+      <td className={`${cell} truncate text-slate-700`}>{s.kraPin || "-"}</td>
+      <td className={cellLast}><ActivePill active={s.active !== false} /></td>
+    </>
+  ), []);
+
+  const renderActions = useCallback((s) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Edit" onClick={() => setModal({ editing: s })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={s.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(s)} className={actionBtn}>
+        {s.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
+      </button>
+      <button type="button" title="Delete" onClick={() => deleteOne(s)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [setActive, deleteOne]);
+
+  const hasFilters = !!(filters.search || filters.status);
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Suppliers" value={total.toLocaleString()} />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[200px]" placeholder="Name, contact, email, phone…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
+        <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={syncAccounts} icon={FaSyncAlt} variant="outline" disabled={syncing} iconClassName={syncing ? "animate-spin" : ""} title="Create the missing payables (Accounts Payable) account for every supplier">
+          Sync accounts
+        </ListToolbar.Button>
+        <BulkActions
+          disabled={!sel.count || working}
+          items={[
+            { label: "Activate", icon: FaToggleOn, onClick: () => bulk("activate") },
+            { label: "Deactivate", icon: FaToggleOff, onClick: () => bulk("deactivate") },
+            { label: "Delete", icon: FaTrashAlt, danger: true, onClick: () => bulk("delete") },
+          ]}
+        />
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Supplier</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={loading && rows.length === 0}
+          refreshing={loading && rows.length > 0}
+          tableFixed
+          minWidth="860px"
+          actionsWidth="108px"
+          empty={hasFilters ? "No suppliers match these filters." : "No suppliers yet. Add the people you buy stock from."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          {...sel.tableProps}
+        />
         <PaginationBar
-          page={page} pages={pages} total={total} pageSize={pageSize}
+          page={page}
+          pages={pages}
+          total={total}
+          label="suppliers"
+          pageSize={pageSize}
           onPageChange={setPage}
-          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
+          onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
+          leftExtra={sel.leftExtra}
         />
       </div>
 
-      {showModal && (
-        <Modal
-          title={editing ? "Edit Supplier" : "Add Supplier"}
-          onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="supplier-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : "Save Supplier"}
-              </button>
-            </>
-          }
-        >
-          <form id="supplier-form" onSubmit={handleSave} className="grid gap-3 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label className={labelClass}>Supplier Name *</label>
-              <input required autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-            </div>
-            <div>
-              <label className={labelClass}>Contact Person</label>
-              <input className={inputClass} value={form.contactName} onChange={(e) => setForm((f) => ({ ...f, contactName: e.target.value }))} />
-            </div>
-            <div>
-              <label className={labelClass}>Phone</label>
-              <input type="tel" className={inputClass} value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
-            </div>
-            <div>
-              <label className={labelClass}>Email</label>
-              <input type="email" className={inputClass} value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
-            </div>
-            <div>
-              <label className={labelClass}>KRA PIN</label>
-              <input className={`${inputClass} uppercase`} value={form.kraPin} onChange={(e) => setForm((f) => ({ ...f, kraPin: e.target.value }))} placeholder="e.g. P051234567B" />
-            </div>
-            <div className="md:col-span-2">
-              <label className={labelClass}>Address</label>
-              <input className={inputClass} value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} />
-            </div>
-            <div className="md:col-span-2">
-              <label className={labelClass}>Notes</label>
-              <textarea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} rows={2} className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 resize-none" />
-            </div>
-          </form>
-        </Modal>
+      {modal && (
+        <SupplierModal
+          editing={modal.editing}
+          onClose={() => setModal(null)}
+          onSaved={() => { setModal(null); afterWrite(); }}
+        />
       )}
     </InventoryShell>
   );

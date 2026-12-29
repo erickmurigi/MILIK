@@ -54,6 +54,57 @@ body {
 .border-brand-600 { border-color: var(--color-brand-600); }
 /* Scrollbars are styled in one place: src/styles/scrollbar.css */
 
+/* Milik loader (components/common/MilikLoader.jsx) — matches the mobile app */
+.mlk-loader {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+.mlk-ring {
+  position: absolute;
+  inset: 0;
+  border-style: solid;
+  border-radius: 9999px;
+  border-color: #0B3B2E;
+  border-top-color: #F85A00;
+  border-left-color: transparent;
+  animation: mlk-spin 0.9s linear infinite;
+}
+/* small rings follow the text colour so they show on green buttons and grey text alike */
+.mlk-sm .mlk-ring,
+.mlk-xs .mlk-ring {
+  border-color: currentColor;
+  border-top-color: #F85A00;
+  border-left-color: transparent;
+}
+.mlk-mark {
+  animation: mlk-pulse 1.1s ease-in-out infinite;
+}
+.mlk-dark .mlk-ring {
+  border-color: rgba(255, 255, 255, 0.85);
+  border-top-color: #F85A00;
+  border-left-color: transparent;
+}
+.mlk-dark .mlk-mark {
+  background: #fff;
+  padding: 3px;
+  box-sizing: content-box;
+}
+@keyframes mlk-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes mlk-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.88); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mlk-ring { animation-duration: 2.4s; }
+  .mlk-mark { animation: none; }
+}
+
 /* Animation classes */
 @keyframes fadeIn {
   from {

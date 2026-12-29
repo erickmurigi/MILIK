@@ -17,6 +17,11 @@ const invPOSSettingsSchema = new mongoose.Schema(
     // Convenience only — used to auto-suggest a selling price from cost price when a product is
     // created/edited. Never enforced or recalculated elsewhere.
     defaultMarkupPercent: { type: Number, default: 0, min: 0, max: 1000 },
+    // Shelf prices already include VAT (most retail). Off = VAT is added on top at the till.
+    pricesIncludeVat:     { type: Boolean, default: false },
+    // Largest discount a cashier may give on a line, as % of its price. Bigger discounts and any
+    // price change need the "Change prices / discount above the limit" permission (pos-terminal.override).
+    maxDiscountPercent:   { type: Number, default: 100, min: 0, max: 100 },
   },
   { timestamps: true }
 );

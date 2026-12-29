@@ -1,771 +1,572 @@
-﻿import React, { useMemo, useEffect, useState, useCallback } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import useDebounce from "../../hooks/useDebounce";
+﻿import React, { useCallback, useMemo, useRef, useState } from "react";
+import { useSelector } from "react-redux";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  FaArrowDown, FaArrowUp, FaBarcode, FaBoxOpen, FaChartLine, FaCheck,
-  FaEdit, FaFileImport, FaFilter, FaPlus, FaRedoAlt, FaSearch, FaTimes,
-  FaToggleOff, FaToggleOn, FaTrash,
-} from "react-icons/fa";
-import ImportModal from "../../components/Modals/ImportModal";
-import { parseProductsExcel, downloadProductsTemplate } from "../../utils/excelTemplates";
+import { FaChartLine, FaChevronDown, FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi, formatMoney } from "../../services/inventoryApi";
-import AppSelect from "../../components/common/AppSelect";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import ImportModal from "../../components/Modals/ImportModal";
+import { useConfirm } from "../../context/ConfirmContext";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
+import { parseProductsExcel, downloadProductsTemplate } from "../../utils/excelTemplates";
+import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
+import {
+  NS_PAGE_SIZE, Section, Field, Toggle, Pill, ActivePill, inputClass, cell, cellLast,
+  actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
+import { apiError, activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
+import { printInvList, fetchAllForPrint } from "./invPrint";
 
-const EMPTY_ROWS = [];
-
+const NS = "/inventory/products";
 const UOM_OPTIONS = ["pcs", "units", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "dozen", "bag", "roll", "sheet", "pair", "set"];
-const VAT_OPTIONS = [{ label: "0% (Exempt)", value: "0" }, { label: "8% (Reduced)", value: "8" }, { label: "16% (Standard)", value: "16" }];
+const VAT_OPTIONS = [{ value: "0", label: "0% (Exempt)" }, { value: "8", label: "8% (Reduced)" }, { value: "16", label: "16% (Standard)" }];
+const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
+const TRACK_OPTIONS = [{ value: "tracked", label: "Stock tracked" }, { value: "untracked", label: "Not tracked" }];
+const VAT_FILTER_OPTIONS = [{ value: "0", label: "VAT 0%" }, { value: "8", label: "VAT 8%" }, { value: "16", label: "VAT 16%" }];
 
+const defaultFilters = () => ({ search: "", category: "", status: "", track: "", vat: "" });
 const emptyForm = () => ({
   name: "", sku: "", barcode: "", category: "", unitOfMeasure: "pcs",
   costPrice: "", sellingPrice: "", vatRate: "16",
-  trackStock: true, serialized: false,
-  reorderLevel: "0", description: "",
+  trackStock: true, serialized: false, reorderLevel: "0", description: "",
 });
 
-const SectionHead = ({ children }) => (
-  <div className="col-span-2 border-b border-slate-100 pb-1 pt-1">
-    <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#0B3B2E]">{children}</span>
-  </div>
-);
-
+// ── Stock card: every movement of one product with the true running balance ────
 const TYPE_LABELS = {
-  purchase: "Purchase", sale: "Sale", return: "Return",
-  transfer_out: "Transfer Out", transfer_in: "Transfer In",
-  adjustment: "Adjustment", writeoff: "Write-off", opening: "Opening",
+  purchase: "Purchase", sale: "Sale", return: "Return", transfer_out: "Transfer out", transfer_in: "Transfer in",
+  adjustment: "Adjustment", writeoff: "Write-off", opening: "Opening", pos_void: "Sale void",
 };
-
-const STOCK_CARD_LIMIT = 50;
+const CARD_COLUMNS = [
+  { label: "Date", width: "13%" },
+  { label: "Type", width: "12%" },
+  { label: "Location", width: "15%" },
+  { label: "Reference" },
+  { label: "In", align: "right", width: "9%" },
+  { label: "Out", align: "right", width: "9%" },
+  { label: "Balance", align: "right", width: "10%" },
+];
 
 const StockCardModal = ({ product, onClose }) => {
-  const [scPage, setScPage] = useState(1);
-
-  const { data: scData, isLoading } = useQuery({
-    queryKey: ["inv-stock-card", product._id, scPage],
-    queryFn: async () => {
-      const res = await inventoryApi.listMovements({ product: product._id, limit: STOCK_CARD_LIMIT, page: scPage });
-      return { data: Array.isArray(res) ? res : (res?.data ?? []), total: res?.total ?? 0 };
-    },
-    staleTime: 30_000,
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(NS_PAGE_SIZE);
+  const { data, isFetching } = useQuery({
+    queryKey: ["inv-stock-card", product._id, page, pageSize],
+    queryFn: ({ signal }) => inventoryPages.movements({ product: product._id, page, limit: pageSize }, { signal }),
     placeholderData: (prev) => prev,
+    staleTime: 30_000,
   });
+  const { data: detail } = useQuery({
+    queryKey: ["inv-product-detail", product._id],
+    queryFn: () => inventoryApi.getProduct(product._id, { withStock: "true" }),
+    staleTime: 30_000,
+  });
+  const rows = data?.data || [];
+  const byLocation = (detail?.stockByLocation || []).filter((l) => l.balance !== 0);
+  const uom = product.unitOfMeasure || "";
 
-  const rawMovements = scData?.data ?? [];
-  const scTotal = scData?.total ?? 0;
-
-  const { rows, totalIn, totalOut, closingBalance } = useMemo(() => {
-    const asc = [...rawMovements].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
-    // Accumulate into the reduce's own accumulator rather than mutating a closed-over `let` —
-    // same running-balance result, but nothing outside this single computation is touched.
-    const totals = asc.reduce((acc, e) => {
-      const qty = Number(e.qty);
-      acc.running += qty;
-      if (qty > 0) acc.totalIn += qty;
-      else acc.totalOut += Math.abs(qty);
-      acc.enriched.push({ ...e, runningBalance: acc.running });
-      return acc;
-    }, { enriched: [], totalIn: 0, totalOut: 0, running: 0 });
-    return { rows: totals.enriched.reverse(), totalIn: totals.totalIn, totalOut: totals.totalOut, closingBalance: totals.running };
-  }, [rawMovements]);
+  const renderRow = useCallback((e) => {
+    const qty = Number(e.qty || 0);
+    return (
+      <>
+        <td className={`${cell} truncate text-slate-600`}>{new Date(e.createdAt).toLocaleDateString("en-GB")}</td>
+        <td className={`${cell} truncate font-semibold normal-case text-slate-800`}>{TYPE_LABELS[e.type] || e.type}</td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{e.location?.name || "-"}</td>
+        <td className={`${cell} truncate normal-case text-slate-600`} title={[e.reference, e.notes].filter(Boolean).join(" · ")}>
+          {e.reference || "-"}{e.notes && <span className="ml-1.5 text-slate-500">· {e.notes}</span>}
+        </td>
+        <td className={`${cell} text-right tabular-nums text-slate-900`}>{qty > 0 ? fmtQty(qty) : ""}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-900`}>{qty < 0 ? fmtQty(-qty) : ""}</td>
+        <td className={`${cellLast} text-right font-bold tabular-nums ${Number(e.balanceAfter) < 0 ? "text-red-600" : "text-slate-900"}`}>{fmtQty(e.balanceAfter)}</td>
+      </>
+    );
+  }, []);
 
   return (
-    <Modal title={`Stock Card — ${product.name}`} onClose={onClose} wide>
-      {/* Summary bar */}
-      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
-        <div className="border border-emerald-200 bg-emerald-50 px-3 py-2">
-          <div className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">Total In</div>
-          <div className="text-xl font-extrabold text-emerald-700">{totalIn} <span className="text-xs font-normal">{product.unitOfMeasure}</span></div>
+    <Modal title={`Stock card · ${product.name}`} onClose={onClose} extraWide>
+      <div className="-m-4 flex flex-col">
+        <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-2 py-1">
+          <ListToolbar.Stat label="On hand" value={`${fmtQty(data?.summary?.balance ?? detail?.stockBalance)} ${uom}`} />
+          <ListToolbar.Stat label="Avg cost" value={`KES ${fmtAmt(product.costPrice)}`} />
+          {byLocation.length > 1 && <ListToolbar.Divider />}
+          {byLocation.length > 1 && byLocation.map((l) => (
+            <ListToolbar.Stat key={l.location} label={l.locationName} value={fmtQty(l.balance)} />
+          ))}
         </div>
-        <div className="border border-red-200 bg-red-50 px-3 py-2">
-          <div className="text-[10px] font-extrabold uppercase tracking-wide text-red-700">Total Out</div>
-          <div className="text-xl font-extrabold text-red-700">{totalOut} <span className="text-xs font-normal">{product.unitOfMeasure}</span></div>
+        <div className="flex h-[55vh] min-h-0 flex-col">
+          <MilikTable
+            columns={CARD_COLUMNS}
+            rows={rows}
+            loading={isFetching && !rows.length}
+            refreshing={isFetching && rows.length > 0}
+            tableFixed
+            minWidth="760px"
+            empty="No stock movements for this product yet."
+            renderRow={renderRow}
+          />
         </div>
-        <div className="border border-[#0B3B2E] bg-[#EDF5F1] px-3 py-2">
-          <div className="text-[10px] font-extrabold uppercase tracking-wide text-[#0B3B2E]">Balance</div>
-          <div className={`text-xl font-extrabold ${closingBalance < 0 ? "text-red-600" : "text-[#0B3B2E]"}`}>{closingBalance} <span className="text-xs font-normal">{product.unitOfMeasure}</span></div>
-        </div>
+        <PaginationBar
+          page={page}
+          pages={data?.pages || 1}
+          total={data?.total || 0}
+          label="movements"
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
+          loading={isFetching}
+        />
       </div>
-
-      <table className="w-full text-xs">
-        <thead className="bg-[#0B3B2E] text-white">
-          <tr>
-            <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Date</th>
-            <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Type</th>
-            <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Location</th>
-            <th className="px-2 py-1.5 text-left font-bold uppercase tracking-wide">Reference</th>
-            <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">In</th>
-            <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Out</th>
-            <th className="px-2 py-1.5 text-right font-bold uppercase tracking-wide">Balance</th>
-          </tr>
-        </thead>
-        <tbody>
-          {isLoading ? (
-            <tr><td colSpan={7} className="px-3 py-10 text-center text-slate-400">Loading movements…</td></tr>
-          ) : !rows.length ? (
-            <tr><td colSpan={7} className="px-3 py-10 text-center text-slate-400">No movements found for this product.</td></tr>
-          ) : rows.map((e) => {
-            const qty = Number(e.qty);
-            return (
-              <tr key={e._id} className="border-b border-slate-100 hover:bg-slate-50">
-                <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">
-                  {new Date(e.createdAt).toLocaleDateString("en-KE", { dateStyle: "short" })}
-                </td>
-                <td className="px-2 py-1.5 text-slate-700">{TYPE_LABELS[e.type] || e.type}</td>
-                <td className="px-2 py-1.5 text-slate-600">{e.location?.name || "—"}</td>
-                <td className="px-2 py-1.5 font-mono text-[10px] text-slate-400">{e.reference || "—"}</td>
-                <td className="px-2 py-1.5 text-right font-bold text-emerald-600">
-                  {qty > 0 ? <span className="inline-flex items-center gap-0.5"><FaArrowUp className="text-[9px]" />{qty}</span> : "—"}
-                </td>
-                <td className="px-2 py-1.5 text-right font-bold text-red-600">
-                  {qty < 0 ? <span className="inline-flex items-center gap-0.5"><FaArrowDown className="text-[9px]" />{Math.abs(qty)}</span> : "—"}
-                </td>
-                <td className={`px-2 py-1.5 text-right font-extrabold ${e.runningBalance < 0 ? "text-red-600" : "text-[#0B3B2E]"}`}>
-                  {e.runningBalance}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {scTotal > STOCK_CARD_LIMIT && (
-        <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2">
-          <button type="button" onClick={() => setScPage((p) => Math.max(1, p - 1))} disabled={scPage === 1} className="text-xs font-bold text-slate-600 disabled:opacity-40 hover:text-[#0B3B2E]">← Newer</button>
-          <span className="text-xs text-slate-500">Page {scPage} of {Math.ceil(scTotal / STOCK_CARD_LIMIT)}</span>
-          <button type="button" onClick={() => setScPage((p) => p + 1)} disabled={rawMovements.length < STOCK_CARD_LIMIT} className="text-xs font-bold text-slate-600 disabled:opacity-40 hover:text-[#0B3B2E]">Older →</button>
-        </div>
-      )}
     </Modal>
   );
 };
 
-const PillFilter = ({ label, active, onClick }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className={`inline-flex items-center gap-1 border px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide transition-all ${
-      active
-        ? "border-[#0B3B2E] bg-[#0B3B2E] text-white"
-        : "border-slate-300 bg-white text-slate-500 hover:border-[#0B3B2E] hover:text-[#0B3B2E]"
-    }`}
-  >
-    {active && <FaCheck className="text-[8px]" />} {label}
-  </button>
-);
-
-const ConfirmModal = ({ title, message, onConfirm, onCancel, danger }) => (
-  <div className="fixed inset-0 z-[140] flex items-center justify-center bg-slate-950/50 backdrop-blur-[2px]">
-    <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
-      <div className={`flex items-center gap-3 border-b px-4 py-3 ${danger ? "border-red-200 bg-red-700" : "border-slate-200 bg-[#0B3B2E]"}`}>
-        <span className="text-sm font-extrabold uppercase tracking-wide text-white">{title}</span>
-      </div>
-      <div className="px-4 py-4 text-sm text-slate-700">{message}</div>
-      <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-4 py-3">
-        <button type="button" onClick={onCancel} className="border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-        <button type="button" onClick={onConfirm} className={`px-4 py-1.5 text-xs font-black text-white ${danger ? "bg-red-600 hover:bg-red-700" : "bg-[#0B3B2E] hover:bg-[#0A3127]"}`}>Confirm</button>
-      </div>
-    </div>
-  </div>
-);
-
-const InvProducts = () => {
-  const queryClient = useQueryClient();
-  const [search, setSearch] = useTabState("/inventory/products:search", "");
-  const debSearch = useDebounce(search, 400);
-  const [categoryFilter, setCategoryFilter] = useTabState("/inventory/products:categoryFilter", "");
-  const [statusFilter, setStatusFilter] = useTabState("/inventory/products:statusFilter", "");   // "" | "active" | "inactive"
-  const [trackFilter, setTrackFilter] = useTabState("/inventory/products:trackFilter", "");      // "" | "tracked" | "untracked"
-  const [vatFilter, setVatFilter] = useTabState("/inventory/products:vatFilter", "");            // "" | "0" | "8" | "16"
-  const [page, setPage] = useTabState("/inventory/products:page", 1);
-  const [pageSize, setPageSize] = useTabState("/inventory/products:pageSize", 50);
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm());
+// ── Product form ──────────────────────────────────────────────────────────────
+const ProductFormModal = ({ editing, categories, defaultMarkupPercent, onClose, onSaved }) => {
+  const [form, setForm] = useState(() => (editing ? {
+    name: editing.name, sku: editing.sku || "", barcode: editing.barcode || "",
+    category: editing.category?._id || editing.category || "",
+    unitOfMeasure: editing.unitOfMeasure || "pcs",
+    costPrice: String(editing.costPrice ?? ""), sellingPrice: String(editing.sellingPrice ?? ""),
+    vatRate: String(editing.vatRate ?? "16"),
+    trackStock: editing.trackStock !== false, serialized: editing.serialized === true,
+    reorderLevel: String(editing.reorderLevel ?? "0"), description: editing.description || "",
+  } : emptyForm()));
   const [saving, setSaving] = useState(false);
-  const [stockCardProduct, setStockCardProduct] = useState(null);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [confirmDelete, setConfirmDelete] = useState(null); // null | "single:<id>" | "bulk"
-  const [bulkWorking, setBulkWorking] = useState(false);
-  const [showImport, setShowImport] = useState(false);
+  // once the price is typed by hand, changing the cost stops overwriting it
+  const [priceTouched, setPriceTouched] = useState(!!editing);
+  const customUom = !UOM_OPTIONS.includes(form.unitOfMeasure);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setVal = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const { data: categories = [] } = useQuery({
-    queryKey: ['inv-categories-ref'],
-    queryFn: async () => {
-      const data = await inventoryApi.listCategories({ active: true });
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
-    staleTime: 5 * 60_000,
-  });
+  const categoryOptions = useMemo(() => [{ value: "", label: "None" }, ...categories.map((c) => ({ value: c._id, label: c.name }))], [categories]);
+  const uomOptions = useMemo(() => [
+    ...UOM_OPTIONS.map((u) => ({ value: u, label: u })),
+    { value: "__custom", label: customUom && form.unitOfMeasure ? `${form.unitOfMeasure} (custom)` : "Other…" },
+  ], [customUom, form.unitOfMeasure]);
 
-  const { data: posSettings } = useQuery({
-    queryKey: ['inv-pos-settings-ref'],
-    queryFn: () => inventoryApi.getPOSSettings(),
-    staleTime: 5 * 60_000,
-  });
-  const defaultMarkupPercent = Number(posSettings?.defaultMarkupPercent || 0);
-  // Tracks whether the user has directly edited Selling Price in the open modal — once they have,
-  // changing Cost Price stops overwriting it. Reset whenever the modal opens for add/edit.
-  const [sellingPriceTouched, setSellingPriceTouched] = useState(false);
+  const cost = Number(form.costPrice || 0);
+  const price = Number(form.sellingPrice || 0);
+  const margin = price > 0 ? ((price - cost) / price) * 100 : null;
 
-  const { data: prodData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['inv-products', debSearch, categoryFilter, statusFilter, trackFilter, vatFilter, page, pageSize],
-    queryFn: async () => {
-      const params = { search: debSearch, page, limit: pageSize };
-      if (categoryFilter) params.category = categoryFilter;
-      if (statusFilter === "active")    params.active = true;
-      if (statusFilter === "inactive")  params.active = false;
-      if (trackFilter === "tracked")    params.trackStock = true;
-      if (trackFilter === "untracked")  params.trackStock = false;
-      const res = await inventoryApi.listProducts(params);
-      let list = Array.isArray(res) ? res : (res?.data ?? []);
-      // VAT filter applied client-side (not a backend param) only if set
-      if (vatFilter !== "") list = list.filter((p) => String(p.vatRate) === vatFilter);
-      return { products: list, total: res?.total ?? list.length };
-    },
-    placeholderData: (prev) => prev,
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load products"); }, [error]);
-
-  const products = prodData?.products ?? EMPTY_ROWS;
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(products, loading, isPlaceholderData);
-  const total    = prodData?.total ?? 0;
-  const pages    = Math.max(1, Math.ceil(total / pageSize));
-
-  const categoryOptions = useMemo(
-    () => categories.map((c) => ({ value: c._id, label: c.name })),
-    [categories]
-  );
-  const categoryOptionsWithNone = useMemo(
-    () => [{ value: "", label: "— None —" }, ...categoryOptions],
-    [categoryOptions]
-  );
-
-  // Selection helpers
-  const allPageIds = useMemo(() => products.map((p) => p._id), [products]);
-  const allSelected = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  // Bulk actions
-  const handleBulkActivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateProduct(id, { active: true })));
-      toast.success(`${selectedIds.size} product(s) activated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDeactivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updateProduct(id, { active: false })));
-      toast.success(`${selectedIds.size} product(s) deactivated`);
-      clearSelection();
-      queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all(
-      [...selectedIds].map((id) => inventoryApi.deleteProduct(id).catch(() => { failed++; }))
-    );
-    if (failed) toast.error(`${failed} product(s) could not be deleted (has stock movements)`);
-    else toast.success(`${selectedIds.size} product(s) deleted`);
-    clearSelection();
-    setConfirmDelete(null);
-    queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-    setBulkWorking(false);
-  };
-
-  const handleSingleDelete = async (id) => {
-    try {
-      await inventoryApi.deleteProduct(id);
-      toast.success("Product deleted");
-      queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Delete failed");
-    }
-    setConfirmDelete(null);
-  };
-
-  const handleImport = async (rows) => {
-    const result = await inventoryApi.bulkImportProducts(rows);
-    queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-    queryClient.invalidateQueries({ queryKey: ['inv-products-ref'] });
-    // Products' backend uses its own { created, skipped, errors: [{row,name,reason}] }
-    // contract (not { successful, failed } like every other import type) — normalize it
-    // here, at the one place that already knows this type's shape, rather than teaching
-    // the shared ImportModal to guess between response contracts.
-    const created = result?.created ?? 0;
-    const errors = Array.isArray(result?.errors) ? result.errors : [];
-    return {
-      successful: Array.from({ length: created }),
-      failed: errors.map((e) => ({ row: e.row, name: e.name, error: e.reason })),
-    };
-  };
-
-  const openAdd = () => { setEditing(null); setForm(emptyForm()); setSellingPriceTouched(false); setShowModal(true); };
-  const openEdit = (p) => {
-    setEditing(p);
-    setSellingPriceTouched(true); // existing product already has a real selling price — never auto-overwrite it
-    setForm({
-      name: p.name, sku: p.sku || "", barcode: p.barcode || "",
-      category: p.category?._id || p.category || "",
-      unitOfMeasure: p.unitOfMeasure || "pcs",
-      costPrice: String(p.costPrice ?? ""), sellingPrice: String(p.sellingPrice ?? ""),
-      vatRate: String(p.vatRate ?? "16"),
-      trackStock: p.trackStock !== false,
-      serialized: p.serialized === true,
-      reorderLevel: String(p.reorderLevel ?? "0"),
-      description: p.description || "",
-    });
-    setShowModal(true);
-  };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const payload = {
-        ...form,
-        costPrice: Number(form.costPrice || 0),
-        sellingPrice: Number(form.sellingPrice || 0),
-        vatRate: Number(form.vatRate || 0),
-        reorderLevel: Number(form.reorderLevel || 0),
-        category: form.category || undefined,
-        serialized: form.trackStock ? form.serialized : false,
-      };
-      if (editing) await inventoryApi.updateProduct(editing._id, payload);
-      else await inventoryApi.createProduct(payload);
-      closeModal();
-      queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-products-ref'] });
-      toast.success(`Product ${editing ? "updated" : "created"} successfully`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Save failed");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleToggleActive = async (p) => {
-    try {
-      await inventoryApi.updateProduct(p._id, { active: !p.active });
-      queryClient.invalidateQueries({ queryKey: ['inv-products'] });
-      queryClient.invalidateQueries({ queryKey: ['inv-products-ref'] });
-      toast.success(`Product ${p.active ? "deactivated" : "activated"}`);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Update failed");
-    }
-  };
-
-  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-  const setCheck = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.checked }));
-  const setCostPrice = (e) => {
+  const setCost = (e) => {
     const value = e.target.value;
     setForm((f) => {
       const next = { ...f, costPrice: value };
-      if (!sellingPriceTouched && defaultMarkupPercent > 0 && value !== "") {
+      if (!priceTouched && defaultMarkupPercent > 0 && value !== "") {
         const suggested = Number(value) * (1 + defaultMarkupPercent / 100);
-        next.sellingPrice = Number.isFinite(suggested) ? suggested.toFixed(2) : f.sellingPrice;
+        if (Number.isFinite(suggested)) next.sellingPrice = suggested.toFixed(2);
       }
       return next;
     });
   };
-  const setSellingPrice = (e) => {
-    setSellingPriceTouched(true);
-    setForm((f) => ({ ...f, sellingPrice: e.target.value }));
-  };
 
-  const hasFilters = !!(search || categoryFilter || statusFilter || trackFilter || vatFilter);
-  const selCount     = selectedIds.size;
-
-  const resetFilters = () => {
-    setSearch(""); setCategoryFilter(""); setStatusFilter("");
-    setTrackFilter(""); setVatFilter(""); setPage(1);
+  const save = async (e) => {
+    e.preventDefault();
+    if (saving) return;
+    if (!form.name.trim()) { toast.error("Enter the product name"); return; }
+    if (form.sellingPrice === "" || price < 0) { toast.error("Enter the selling price"); return; }
+    if (cost < 0) { toast.error("Cost price cannot be negative"); return; }
+    if (!form.unitOfMeasure.trim()) { toast.error("Enter the unit of measure"); return; }
+    setSaving(true);
+    try {
+      const payload = {
+        ...form,
+        name: form.name.trim(),
+        costPrice: cost,
+        sellingPrice: price,
+        vatRate: Number(form.vatRate || 0),
+        reorderLevel: Number(form.reorderLevel || 0),
+        category: form.category || null,
+        serialized: form.trackStock ? form.serialized : false,
+      };
+      if (editing) await inventoryApi.updateProduct(editing._id, payload);
+      else await inventoryApi.createProduct(payload);
+      toast.success(editing ? "Product updated" : "Product created");
+      onSaved();
+    } catch (err) {
+      toast.error(apiError(err, "Could not save the product"));
+      setSaving(false);
+    }
   };
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-
-        {/* ── Single toolbar: bulk OR filters+actions ────────────────── */}
-        {selCount > 0 ? (
-          /* Bulk action bar */
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkActivate}
-              className="inline-flex items-center gap-1 border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              <FaToggleOn /> Activate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDeactivate}
-              className="inline-flex items-center gap-1 border border-orange-300 bg-white px-2.5 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50">
-              <FaToggleOff /> Deactivate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={() => setConfirmDelete("bulk")}
-              className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-              <FaTrash className="text-[9px]" /> Delete
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          /* ── Filter + action strip (single row) ──────────────────── */
-          <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-
-            {/* Status pills */}
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">Status:</span>
-            <PillFilter label="Active"   active={statusFilter === "active"}   onClick={() => { setStatusFilter(statusFilter === "active"   ? "" : "active");   setPage(1); }} />
-            <PillFilter label="Inactive" active={statusFilter === "inactive"} onClick={() => { setStatusFilter(statusFilter === "inactive" ? "" : "inactive"); setPage(1); }} />
-            <span className="mx-1 h-3.5 w-px bg-slate-300" />
-
-            {/* Stock pills */}
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">Stock:</span>
-            <PillFilter label="Tracked"   active={trackFilter === "tracked"}   onClick={() => { setTrackFilter(trackFilter === "tracked"   ? "" : "tracked");   setPage(1); }} />
-            <PillFilter label="Untracked" active={trackFilter === "untracked"} onClick={() => { setTrackFilter(trackFilter === "untracked" ? "" : "untracked"); setPage(1); }} />
-            <span className="mx-1 h-3.5 w-px bg-slate-300" />
-
-            {/* VAT pills */}
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">VAT:</span>
-            <PillFilter label="0%"  active={vatFilter === "0"}  onClick={() => { setVatFilter(vatFilter === "0"  ? "" : "0");  setPage(1); }} />
-            <PillFilter label="8%"  active={vatFilter === "8"}  onClick={() => { setVatFilter(vatFilter === "8"  ? "" : "8");  setPage(1); }} />
-            <PillFilter label="16%" active={vatFilter === "16"} onClick={() => { setVatFilter(vatFilter === "16" ? "" : "16"); setPage(1); }} />
-
-            {/* Right side: clear · category · search · buttons */}
-            <div className="ml-auto flex items-center gap-1.5">
-              {hasFilters && (
-                <button type="button" onClick={resetFilters} className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-600 hover:text-rose-800">
-                  <FaTimes className="text-[9px]" /> Clear
-                </button>
-              )}
+    <Modal
+      title={editing ? `Edit product · ${editing.name}` : "New product"}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => { setForm(emptyForm()); setPriceTouched(false); }} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-product-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save product"}</button>
+        </>
+      }
+    >
+      <form id="inv-product-form" onSubmit={save} className="space-y-2">
+        <Section title="Product">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+            <Field label="Product name" required className="col-span-2">
+              <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Fresh Milk 500ml" />
+            </Field>
+            <Field label="SKU">
+              <input className={`${inputClass} uppercase`} value={form.sku} onChange={set("sku")} placeholder="Optional" />
+            </Field>
+            <Field label="Barcode / IMEI">
+              <input className={inputClass} value={form.barcode} onChange={set("barcode")} placeholder="Scan or type" />
+            </Field>
+            <Field label="Category">
+              <AppSelect value={form.category} onChange={(v) => setVal("category", v ?? "")} options={categoryOptions} placeholder="None" searchable size="sm" />
+            </Field>
+            <Field label="Unit of measure" required>
               <AppSelect
-                value={categoryFilter}
-                onChange={(v) => { setCategoryFilter(v ?? ""); setPage(1); }}
-                options={categoryOptions}
-                placeholder="All Categories"
-                clearable size="sm" searchable
+                value={customUom ? "__custom" : form.unitOfMeasure}
+                onChange={(v) => setVal("unitOfMeasure", v === "__custom" ? (customUom ? form.unitOfMeasure : "") : (v || "pcs"))}
+                options={uomOptions}
+                size="sm"
               />
-              <div className="flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-2 text-xs focus-within:border-[#0B3B2E]">
-                <FaSearch className="shrink-0 text-[10px] text-slate-400" />
-                <input
-                  value={search}
-                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                  placeholder="Name, SKU, barcode…"
-                  className="w-36 bg-transparent text-slate-700 placeholder-slate-400 outline-none"
-                />
-                {search && (
-                  <button type="button" onClick={() => { setSearch(""); setPage(1); }} className="text-slate-400 hover:text-slate-600">
-                    <FaTimes className="text-[9px]" />
-                  </button>
-                )}
-              </div>
-              <span className="mx-0.5 h-3.5 w-px bg-slate-300" />
-              <button type="button" onClick={refetch}
-                className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={() => setShowImport(true)}
-                className="inline-flex h-7 items-center gap-1 border border-blue-300 bg-white px-2.5 text-[10px] font-bold text-blue-700 hover:bg-blue-50">
-                <FaFileImport className="text-[9px]" /> Import
-              </button>
-              <button type="button" onClick={openAdd}
-                className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Product
-              </button>
-            </div>
+            </Field>
+            {customUom ? (
+              <Field label="Custom unit" required>
+                <input className={inputClass} value={form.unitOfMeasure} onChange={set("unitOfMeasure")} placeholder="e.g. crate" />
+              </Field>
+            ) : <div className="hidden md:block" />}
+            <Field label="Description" className={customUom ? "" : "md:col-span-1"}>
+              <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+            </Field>
           </div>
-        )}
+        </Section>
 
-        {/* ── Scrollable table area ──────────────────────────────────── */}
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[900px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll}
-                    className="accent-emerald-400 h-3.5 w-3.5 cursor-pointer"
-                  />
-                </th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Name</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">SKU / Barcode</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Category</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Selling Price</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Cost</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">VAT</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Stock</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
-              </tr>
-              {stale && <TableProgressBar colSpan={10} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                [1,2,3,4,5].map((i) => (
-                  <tr key={i} className={`border-b border-slate-100 ${spinnerVisible ? "" : "invisible"}`}>
-                    {Array.from({ length: 10 }).map((_, j) => (
-                      <td key={j} className="px-3 py-2">
-                        <div className="h-3 animate-pulse rounded bg-slate-100" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={10} className="px-3 py-16 text-center">
-                    <FaBoxOpen className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">
-                      {hasFilters ? "No products match your filters" : "No products yet"}
-                    </p>
-                    {hasFilters ? (
-                      <button type="button" onClick={resetFilters} className="mt-1 text-xs font-bold text-[#0B3B2E] underline">Clear filters</button>
-                    ) : (
-                      <p className="mt-1 text-xs text-slate-400">Click <strong>+ New Product</strong> to start building your catalogue.</p>
-                    )}
-                  </td>
-                </tr>
-              ) : displayRows.map((p, idx) => {
-                const isSelected = selectedIds.has(p._id);
-                return (
-                  <tr
-                    key={p._id}
-                    onClick={() => toggleOne(p._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${
-                      isSelected ? "bg-emerald-50/70" : idx % 2 === 1 ? "bg-slate-50/40 hover:bg-[#F7FBF9]" : "hover:bg-[#F7FBF9]"
-                    }`}
-                  >
-                    <td className="w-8 px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggleOne(p._id)}
-                        className="accent-[#0B3B2E] h-3.5 w-3.5 cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                        <FaBoxOpen className="shrink-0 text-[10px] text-[#0B3B2E]" />
-                        <span>{p.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      {p.sku && <div className="font-mono text-[11px] text-slate-600">{p.sku}</div>}
-                      {p.barcode && (
-                        <div className="flex items-center gap-1 font-mono text-[10px] text-slate-400">
-                          <FaBarcode className="shrink-0" /> {p.barcode}
-                        </div>
-                      )}
-                      {!p.sku && !p.barcode && <span className="text-slate-300">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5">
-                      {p.category?.name
-                        ? <span className="font-semibold text-[#0B3B2E]">{p.category.name}</span>
-                        : <span className="text-slate-300">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5 text-right font-bold tabular-nums text-slate-800">{formatMoney(p.sellingPrice)}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{formatMoney(p.costPrice)}</td>
-                    <td className="px-3 py-1.5 text-slate-500">{p.vatRate}%</td>
-                    <td className="px-3 py-1.5">
-                      {p.trackStock ? (
-                        <div className="flex items-center gap-1">
-                          <span className="inline-flex border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-blue-700">Tracked</span>
-                          {p.serialized && (
-                            <span className="inline-flex border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-violet-700">Serial</span>
-                          )}
-                        </div>
-                      ) : <span className="text-slate-300">—</span>}
-                    </td>
-                    <td className="px-3 py-1.5"><StatusBadge status={p.active !== false ? "active" : "inactive"} /></td>
-                    <td className="px-3 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        {p.trackStock && (
-                          <button type="button" onClick={() => setStockCardProduct(p)} className="inline-flex items-center gap-1 border border-blue-200 bg-white px-2 py-0.5 text-[10px] font-bold text-blue-600 hover:bg-blue-50">
-                            <FaChartLine className="text-[9px]" /> Stock Card
-                          </button>
-                        )}
-                        <button type="button" onClick={() => openEdit(p)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                          <FaEdit className="text-[9px]" /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(p)}
-                          className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-bold ${p.active !== false ? "border-orange-200 bg-white text-orange-600 hover:bg-orange-50" : "border-emerald-200 bg-white text-emerald-600 hover:bg-emerald-50"}`}
-                        >
-                          {p.active !== false ? <FaToggleOff className="text-[9px]" /> : <FaToggleOn className="text-[9px]" />}
-                          {p.active !== false ? "Deactivate" : "Activate"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(`single:${p._id}`)}
-                          className="inline-flex items-center gap-1 border border-red-200 bg-white px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-50"
-                        >
-                          <FaTrash className="text-[8px]" /> Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <Section title="Pricing and tax">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+            <Field label="Cost price" hint={editing ? "Changing it with stock on hand revalues that stock." : "Average cost updates as you receive stock."}>
+              <CurrencyInput value={form.costPrice} onChange={setCost} />
+            </Field>
+            <Field label="Selling price" required hint={!priceTouched && defaultMarkupPercent > 0 ? `Suggested from your ${defaultMarkupPercent}% markup.` : ""}>
+              <CurrencyInput value={form.sellingPrice} onChange={(e) => { setPriceTouched(true); setVal("sellingPrice", e.target.value); }} />
+            </Field>
+            <Field label="VAT rate">
+              <AppSelect value={form.vatRate} onChange={(v) => setVal("vatRate", v ?? "16")} options={VAT_OPTIONS} size="sm" />
+            </Field>
+            <Field label="Margin">
+              <div className={`flex h-7 items-center border border-slate-200 bg-slate-50 px-2.5 text-sm font-bold tabular-nums ${margin !== null && margin < 0 ? "text-red-600" : "text-slate-800"}`}>
+                {margin === null ? "-" : `${margin.toFixed(1)}% · KES ${fmtAmt(price - cost)}`}
+              </div>
+            </Field>
+          </div>
+        </Section>
 
-        {/* ── Shared pagination bar ─────────────────────────────────── */}
+        <Section
+          title={
+            <div className="flex items-center gap-4">
+              <h3 className="text-[11px] font-black uppercase tracking-wide text-slate-800">Stock</h3>
+              <Toggle checked={form.trackStock} onChange={(v) => setVal("trackStock", v)} label="Track stock" title="Turn off for services and other items you don't count" />
+              {form.trackStock && <Toggle checked={form.serialized} onChange={(v) => setVal("serialized", v)} label="Serial / IMEI per unit" />}
+            </div>
+          }
+        >
+          {form.trackStock ? (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+              <Field label="Reorder level" hint="Shows in Low Stock at or below this.">
+                <input type="number" min="0" step="1" className={inputClass} value={form.reorderLevel} onChange={set("reorderLevel")} />
+              </Field>
+              <div className="col-span-1 text-[11px] text-slate-600 md:col-span-3 md:pt-6">
+                Opening stock is entered under <span className="font-semibold">Stock Adjustments → Opening</span>, or received on a purchase order.
+              </div>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-600">Not counted: sales of this item never touch stock.</p>
+          )}
+        </Section>
+      </form>
+    </Modal>
+  );
+};
+
+// ── Page ──────────────────────────────────────────────────────────────────────
+const InvProducts = () => {
+  const currentCompany = useSelector(selectCurrentCompany);
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const business = activeBusinessId(currentCompany);
+
+  const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
+  const [selected, setSelected] = useState(() => new Set());
+  const [modal, setModal] = useState(null); // null | { editing }
+  const [stockCard, setStockCard] = useState(null);
+  const [showImport, setShowImport] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [working, setWorking] = useState(false);
+  const bulkRef = useRef(null);
+
+  const search = useDebounce(filters.search, 350);
+  const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
+  useChangeEffect(() => { setPage(1); setSelected(new Set()); }, [search, filters.category, filters.status, filters.track, filters.vat, pageSize]);
+
+  const params = useMemo(() => (business ? {
+    business,
+    search: search || undefined,
+    category: filters.category || undefined,
+    active: filters.status === "active" ? true : filters.status === "inactive" ? false : undefined,
+    trackStock: filters.track === "tracked" ? true : filters.track === "untracked" ? false : undefined,
+    vatRate: filters.vat || undefined,
+    withStock: "true",
+    summary: "1",
+    page,
+    limit: pageSize,
+  } : null), [business, search, filters.category, filters.status, filters.track, filters.vat, page, pageSize]);
+  const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.products(p, opts).then(toPage), []);
+  const onError = useCallback(() => toast.error("Could not load products"), []);
+  const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+
+  const { data: categories = [] } = useQuery({
+    queryKey: ["inv-categories-ref", business],
+    queryFn: async () => { const d = await inventoryApi.listCategories({ active: true }); return Array.isArray(d) ? d : d?.data ?? []; },
+    staleTime: 5 * 60_000,
+    enabled: !!business,
+  });
+  const { data: posSettings } = useQuery({
+    queryKey: ["inv-pos-settings-ref", business],
+    queryFn: () => inventoryApi.getPOSSettings(),
+    staleTime: 5 * 60_000,
+    enabled: !!business,
+  });
+  const categoryOptions = useMemo(() => categories.map((c) => ({ value: c._id, label: c.name })), [categories]);
+  const [printing, setPrinting] = useState(false);
+  const print = async () => {
+    setPrinting(true);
+    const pg = await fetchAllForPrint(inventoryPages.products, params);
+    setPrinting(false);
+    if (!pg) return;
+    printInvList({
+      title: "Stock List",
+      subtitle: "Products, prices and stock on hand",
+      company: currentCompany,
+      filters: [["Search", search], ["Category", categoryOptions.find((o) => o.value === filters.category)?.label], ["Status", filters.status], ["VAT", filters.vat ? `${filters.vat}%` : ""]],
+      summaryItems: [["Products", String(pg.total)], ...(pg.meta ? [["Stock value", `KES ${fmtAmt(pg.meta.stockValue)}`], ["Low stock", String(pg.meta.lowStock), pg.meta.lowStock ? "neg" : ""]] : [])],
+      columns: [
+        { label: "Product", value: (p) => p.name },
+        { label: "SKU", value: (p) => p.sku || "" },
+        { label: "Category", value: (p) => p.category?.name || "" },
+        { label: "Price", align: "right", value: (p) => fmtAmt(p.sellingPrice) },
+        { label: "Avg cost", align: "right", value: (p) => fmtAmt(p.costPrice) },
+        { label: "VAT", align: "right", value: (p) => `${Number(p.vatRate || 0)}%` },
+        { label: "On hand", align: "right", bold: true, value: (p) => (p.trackStock ? `${fmtQty(p.stockBalance)} ${p.unitOfMeasure || ""}`.trim() : "Not tracked"), tone: (p) => (p.trackStock && Number(p.stockBalance) <= Number(p.reorderLevel || 0) ? "neg" : "") },
+        { label: "Value (KES)", align: "right", value: (p) => (p.trackStock ? fmtAmt(Number(p.stockBalance || 0) * Number(p.costPrice || 0)) : ""), sum: (p) => (p.trackStock ? Number(p.stockBalance || 0) * Number(p.costPrice || 0) : 0), format: fmtAmt },
+      ],
+      rows: pg.data,
+      noun: ["product", "products"],
+    });
+  };
+
+  const afterWrite = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["inv-products-ref"] });
+    return reload();
+  }, [queryClient, reload]);
+
+  // ── selection ──
+  const allChecked = rows.length > 0 && rows.every((r) => selected.has(r._id));
+  const someChecked = rows.some((r) => selected.has(r._id));
+  const toggleRow = useCallback((row) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(row._id)) next.delete(row._id); else next.add(row._id);
+    return next;
+  }), []);
+  const toggleAll = useCallback(() => setSelected((prev) => {
+    const next = new Set(prev);
+    if (rows.every((r) => next.has(r._id))) rows.forEach((r) => next.delete(r._id));
+    else rows.forEach((r) => next.add(r._id));
+    return next;
+  }), [rows]);
+
+  // ── actions ──
+  const setActive = useCallback(async (row) => {
+    try {
+      await inventoryApi.updateProduct(row._id, { active: row.active === false });
+      toast.success(row.active === false ? "Product activated" : "Product deactivated");
+      afterWrite();
+    } catch (err) { toast.error(apiError(err, "Could not update the product")); }
+  }, [afterWrite]);
+
+  const deleteOne = useCallback(async (row) => {
+    if (!(await confirm(`Delete ${row.name}? Products that have stock movements can only be deactivated.`))) return;
+    try {
+      await inventoryApi.deleteProduct(row._id);
+      toast.success("Product deleted");
+      afterWrite();
+    } catch (err) { toast.error(apiError(err, "Could not delete the product")); }
+  }, [confirm, afterWrite]);
+
+  const runBulk = async (kind) => {
+    setBulkOpen(false);
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (kind === "delete" && !(await confirm(`Delete ${ids.length} product(s)? Any with stock movements will be skipped.`))) return;
+    setWorking(true);
+    const results = await Promise.allSettled(ids.map((id) => (kind === "delete"
+      ? inventoryApi.deleteProduct(id)
+      : inventoryApi.updateProduct(id, { active: kind === "activate" }))));
+    const failed = results.filter((r) => r.status === "rejected").length;
+    const done = ids.length - failed;
+    const verb = kind === "delete" ? "deleted" : kind === "activate" ? "activated" : "deactivated";
+    if (done) toast.success(`${done} product(s) ${verb}`);
+    if (failed) toast.error(`${failed} product(s) could not be ${verb}${kind === "delete" ? " (they have stock movements)" : ""}`);
+    setSelected(new Set());
+    setWorking(false);
+    afterWrite();
+  };
+
+  const handleImport = async (importRows) => {
+    const result = await inventoryApi.bulkImportProducts(importRows);
+    afterWrite();
+    const errors = Array.isArray(result?.errors) ? result.errors : [];
+    return {
+      successful: Array.from({ length: result?.created ?? 0 }),
+      failed: errors.map((e) => ({ row: e.row, name: e.name, error: e.reason })),
+    };
+  };
+
+  // ── table ──
+  const columns = useMemo(() => [
+    { label: "Product" },
+    { label: "Category", width: "13%" },
+    { label: "Price", align: "right", width: "10%" },
+    { label: "Avg cost", align: "right", width: "10%" },
+    { label: "VAT", align: "right", width: "6%" },
+    { label: "On hand", align: "right", width: "12%" },
+    { label: "Status", width: "8%" },
+  ], []);
+
+  const renderRow = useCallback((p) => {
+    const tracked = p.trackStock !== false;
+    const onHand = Number(p.stockBalance || 0);
+    const low = tracked && p.active !== false && Number(p.reorderLevel) > 0 && onHand <= Number(p.reorderLevel);
+    const codes = [p.sku, p.barcode].filter(Boolean).join(" · ");
+    return (
+      <>
+        <td className={`${cell} truncate normal-case`} title={[p.name, codes, p.description].filter(Boolean).join(" · ")}>
+          <span className="font-semibold text-slate-900">{p.name}</span>
+          {codes && <span className="ml-1.5 font-normal text-slate-500">· {codes}</span>}
+          {p.serialized && <span className="ml-1.5"><Pill tone="blue">Serial</Pill></span>}
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{p.category?.name || "-"}</td>
+        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{fmtAmt(p.sellingPrice)}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtAmt(p.costPrice)}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{Number(p.vatRate || 0)}%</td>
+        <td className={`${cell} text-right tabular-nums`} title={tracked && Number(p.reorderLevel) > 0 ? `Reorder level ${fmtQty(p.reorderLevel)}` : undefined}>
+          {tracked ? (
+            <>
+              {low && <span className="mr-1.5"><Pill tone="amber">Low</Pill></span>}
+              <span className={`font-semibold ${onHand < 0 ? "text-red-600" : "text-slate-900"}`}>{fmtQty(onHand)}</span>
+              <span className="ml-1 normal-case text-slate-500">{p.unitOfMeasure}</span>
+            </>
+          ) : <span className="normal-case text-slate-500">Not tracked</span>}
+        </td>
+        <td className={`${cellLast}`}><ActivePill active={p.active !== false} /></td>
+      </>
+    );
+  }, []);
+
+  const renderActions = useCallback((p) => (
+    <div className="flex items-center justify-end gap-0.5">
+      {p.trackStock !== false && <button type="button" title="Stock card" onClick={() => setStockCard(p)} className={actionBtn}><FaChartLine size={12} /></button>}
+      <button type="button" title="Edit" onClick={() => setModal({ editing: p })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={p.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(p)} className={actionBtn}>
+        {p.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
+      </button>
+      <button type="button" title="Delete" onClick={() => deleteOne(p)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [setActive, deleteOne]);
+
+  const hasFilters = Object.entries(filters).some(([, v]) => v);
+  const selCount = selected.size;
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Products" value={total.toLocaleString()} />
+        {summary && <ListToolbar.Stat label="Stock value" value={`KES ${fmtAmt(summary.stockValue)}`} title="On hand × average cost, for the products in this filter" />}
+        {summary && <ListToolbar.Stat label="Low stock" value={summary.lowStock} tone={summary.lowStock > 0 ? "warn" : "neutral"} title="Tracked products at or below their reorder level" />}
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[190px]" placeholder="Name, SKU, barcode…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
+        <AppSelect value={filters.category} onChange={(v) => setF("category", v ?? "")} options={categoryOptions} placeholder="All categories" searchable clearable compact />
+        <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
+        <AppSelect value={filters.track} onChange={(v) => setF("track", v ?? "")} options={TRACK_OPTIONS} placeholder="Tracked or not" clearable compact />
+        <AppSelect value={filters.vat} onChange={(v) => setF("vat", v ?? "")} options={VAT_FILTER_OPTIONS} placeholder="Any VAT" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={print} icon={FaPrint} variant="outline" disabled={printing || !total}>{printing ? "Preparing…" : "Print"}</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => setShowImport(true)} icon={FaFileImport} variant="outline">Import</ListToolbar.Button>
+        <ListToolbar.Button ref={bulkRef} onClick={() => setBulkOpen((o) => !o)} icon={FaChevronDown} variant="outline" disabled={!selCount || working}>Actions</ListToolbar.Button>
+        <ListToolbar.Menu open={bulkOpen} onClose={() => setBulkOpen(false)} anchorRef={bulkRef}>
+          <ListToolbar.MenuItem icon={FaToggleOn} onClick={() => runBulk("activate")}>Activate</ListToolbar.MenuItem>
+          <ListToolbar.MenuItem icon={FaToggleOff} onClick={() => runBulk("deactivate")}>Deactivate</ListToolbar.MenuItem>
+          <ListToolbar.MenuItem icon={FaTrashAlt} className="text-red-700" onClick={() => runBulk("delete")}>Delete</ListToolbar.MenuItem>
+        </ListToolbar.Menu>
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Product</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={columns}
+          rows={rows}
+          loading={loading && rows.length === 0}
+          refreshing={loading && rows.length > 0}
+          tableFixed
+          minWidth="980px"
+          actionsWidth="136px"
+          empty={hasFilters ? "No products match these filters." : "No products yet. Click New Product to start your catalogue."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={someChecked && !allChecked}
+          onCheckAll={toggleAll}
+          isChecked={(r) => selected.has(r._id)}
+          onCheckRow={toggleRow}
+          onRowClick={toggleRow}
+          isSelected={(r) => selected.has(r._id)}
+        />
         <PaginationBar
           page={page}
           pages={pages}
           total={total}
+          label="products"
           pageSize={pageSize}
           onPageChange={setPage}
-          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
+          onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
+          leftExtra={selCount ? <ListToolbar.Stat label="Selected" value={selCount} /> : null}
         />
       </div>
 
-      {showModal && (
-        <Modal
-          title={editing ? `Edit Product — ${editing.name}` : "New Product"}
-          onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="product-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : "Save Product"}
-              </button>
-            </>
-          }
-        >
-          <form id="product-form" onSubmit={handleSave} className="grid grid-cols-2 gap-x-4 gap-y-3">
-
-            {/* ── Basic Information ─────────────────────────────── */}
-            <SectionHead>Basic Information</SectionHead>
-
-            <div className="col-span-2">
-              <label className={labelClass}>Product Name *</label>
-              <input required autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Samsung Galaxy A15" />
-            </div>
-            <div>
-              <label className={labelClass}>SKU</label>
-              <input className={`${inputClass} uppercase`} value={form.sku} onChange={set("sku")} placeholder="Auto or manual" />
-            </div>
-            <div>
-              <label className={labelClass}>Barcode / IMEI</label>
-              <input className={inputClass} value={form.barcode} onChange={set("barcode")} placeholder="Scan or type" />
-            </div>
-            <div>
-              <AppSelect label="Category" value={form.category} onChange={(v) => setForm((f) => ({ ...f, category: v ?? "" }))} options={categoryOptionsWithNone} placeholder="— None —" size="md" searchable />
-            </div>
-            <div>
-              <AppSelect label="Unit of Measure" value={UOM_OPTIONS.includes(form.unitOfMeasure) ? form.unitOfMeasure : "__custom"} onChange={(v) => { if (v && v !== "__custom") setForm((f) => ({ ...f, unitOfMeasure: v ?? "" })); }} options={[...UOM_OPTIONS.map((u) => ({ value: u, label: u })), ...(!UOM_OPTIONS.includes(form.unitOfMeasure) ? [{ value: "__custom", label: form.unitOfMeasure }] : []), { value: "__custom", label: "Other (custom)…" }]} size="md" />
-              {!UOM_OPTIONS.includes(form.unitOfMeasure) && (
-                <input className={`${inputClass} mt-1`} value={form.unitOfMeasure} onChange={set("unitOfMeasure")} placeholder="Enter custom unit" />
-              )}
-            </div>
-
-            {/* ── Pricing & Tax ─────────────────────────────────── */}
-            <SectionHead>Pricing &amp; Tax</SectionHead>
-
-            <div>
-              <label className={labelClass}>Cost Price (KES)</label>
-              <input type="number" step="0.01" min="0" className={inputClass} value={form.costPrice} onChange={setCostPrice} placeholder="0.00" />
-            </div>
-            <div>
-              <label className={labelClass}>Selling Price (KES) *</label>
-              <input required type="number" step="0.01" min="0" className={inputClass} value={form.sellingPrice} onChange={setSellingPrice} placeholder="0.00" />
-              {!sellingPriceTouched && defaultMarkupPercent > 0 && (
-                <p className="mt-0.5 text-[10px] text-slate-400">Suggested from {defaultMarkupPercent}% default markup — edit freely.</p>
-              )}
-            </div>
-            <div>
-              <AppSelect label="VAT Rate" value={form.vatRate} onChange={(v) => setForm((f) => ({ ...f, vatRate: v ?? "" }))} options={VAT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))} size="md" />
-            </div>
-            <div>
-              <label className={labelClass}>Description</label>
-              <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional" />
-            </div>
-
-            {/* ── Inventory Settings ────────────────────────────── */}
-            <SectionHead>Inventory Settings</SectionHead>
-
-            <div className="col-span-2 flex flex-col gap-2">
-              <label className="flex cursor-pointer items-center gap-2.5 rounded border border-slate-200 bg-slate-50 px-3 py-2.5">
-                <input type="checkbox" checked={form.trackStock} onChange={setCheck("trackStock")} className="accent-[#0B3B2E] h-4 w-4" />
-                <div>
-                  <div className="text-sm font-bold text-slate-800">Track stock for this product</div>
-                  <div className="text-[11px] text-slate-500">Quantities are monitored across locations. Disable for services or non-physical items.</div>
-                </div>
-              </label>
-
-              {form.trackStock && (
-                <label className="flex cursor-pointer items-center gap-2.5 rounded border border-violet-200 bg-violet-50 px-3 py-2.5">
-                  <input type="checkbox" checked={form.serialized} onChange={setCheck("serialized")} className="accent-violet-600 h-4 w-4" />
-                  <div>
-                    <div className="text-sm font-bold text-slate-800">Serialized product <span className="ml-1 border border-violet-300 bg-violet-100 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-violet-700">Serial / IMEI</span></div>
-                    <div className="text-[11px] text-slate-500">Each unit is tracked individually by a unique serial or IMEI number (e.g. phones, laptops, appliances).</div>
-                  </div>
-                </label>
-              )}
-            </div>
-
-            {form.trackStock && (
-              <div>
-                <label className={labelClass}>Reorder Level</label>
-                <input type="number" min="0" step="1" className={inputClass} value={form.reorderLevel} onChange={set("reorderLevel")} />
-                <p className="mt-0.5 text-[10px] text-slate-400">Alert when stock falls below this quantity.</p>
-              </div>
-            )}
-          </form>
-        </Modal>
+      {modal && (
+        <ProductFormModal
+          editing={modal.editing}
+          categories={categories}
+          defaultMarkupPercent={Number(posSettings?.defaultMarkupPercent || 0)}
+          onClose={() => setModal(null)}
+          onSaved={() => { setModal(null); afterWrite(); }}
+        />
       )}
-
-      {stockCardProduct && (
-        <StockCardModal product={stockCardProduct} onClose={() => setStockCardProduct(null)} />
-      )}
+      {stockCard && <StockCardModal product={stockCard} onClose={() => setStockCard(null)} />}
 
       <ImportModal
         isOpen={showImport}
         onClose={() => setShowImport(false)}
-        title="Import Products from Excel / CSV"
+        title="Import products from Excel / CSV"
         entityName="product"
         parseFile={parseProductsExcel}
         downloadTemplate={downloadProductsTemplate}
@@ -777,38 +578,15 @@ const InvProducts = () => {
         getFailureRowLabel={(f) => f.name}
         previewCols={[
           { header: "Name", render: (r) => <span className="font-semibold">{r.name}</span> },
-          { header: "SKU", render: (r) => <span className="font-mono text-slate-500">{r.sku || "—"}</span> },
-          { header: "Category", render: (r) => r.category || "—" },
-          { header: "Selling Price", render: (r) => <span className="tabular-nums">{Number(r.sellingPrice).toLocaleString()}</span> },
-          { header: "Cost", render: (r) => <span className="tabular-nums text-slate-500">{Number(r.costPrice).toLocaleString()}</span> },
+          { header: "SKU", render: (r) => r.sku || "-" },
+          { header: "Category", render: (r) => r.category || "-" },
+          { header: "Selling price", render: (r) => <span className="tabular-nums">{fmtAmt(r.sellingPrice)}</span> },
+          { header: "Cost", render: (r) => <span className="tabular-nums">{fmtAmt(r.costPrice)}</span> },
           { header: "VAT", render: (r) => `${r.vatRate}%` },
-          { header: "Track Stock", render: (r) => (
-            <span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${r.trackStock ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-slate-50 text-slate-400"}`}>
-              {r.trackStock ? "Yes" : "No"}
-            </span>
-          ) },
-          { header: "Serialized", render: (r) => r.serialized ? (
-            <span className="inline-flex border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-violet-700">Serial</span>
-          ) : null },
+          { header: "Track stock", render: (r) => (r.trackStock ? "Yes" : "No") },
+          { header: "Serial", render: (r) => (r.serialized ? "Yes" : "") },
         ]}
       />
-
-      {confirmDelete && (
-        <ConfirmModal
-          danger
-          title={confirmDelete === "bulk" ? "Delete Products" : "Delete Product"}
-          message={
-            confirmDelete === "bulk"
-              ? `Permanently delete ${selCount} selected product(s)? Products with stock movements cannot be deleted.`
-              : "Permanently delete this product? This cannot be undone."
-          }
-          onConfirm={() => {
-            if (confirmDelete === "bulk") handleBulkDelete();
-            else handleSingleDelete(confirmDelete.replace("single:", ""));
-          }}
-          onCancel={() => setConfirmDelete(null)}
-        />
-      )}
     </InventoryShell>
   );
 };

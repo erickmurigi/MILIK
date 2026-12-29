@@ -67,14 +67,15 @@ import { getProperties } from "../../redux/propertyRedux";
 import { getTenants } from "../../redux/tenantsRedux";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { printTabularList } from "../../utils/printList";
-import { printDocument, formatMoney as formatPrintMoney } from "../../utils/printKit";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { useTerm } from "../../hooks/useTerm";
 import AppSelect from "../../components/common/AppSelect";
 import ReceiptAllocationWorkspace from "../../components/Receipts/ReceiptAllocationWorkspace";
 import MilikTable from "../../components/common/MilikTable";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -1113,69 +1114,15 @@ const Receipts = ({ viewMode = "tenant" }) => {
   };
 
 
-  const handlePrintReceipt = useCallback((receipt) => {
-    const amount = Math.abs(Number(receipt?.amount || 0));
-    const allocationSummary = receipt?.allocationSummary || {};
-    const summaryRows = [
-      { label: "Rent", value: Number(allocationSummary.rent || 0) },
-      { label: "Utilities", value: Number(allocationSummary.utility || 0) },
-      { label: "Deposit", value: Number(allocationSummary.deposit || 0) },
-      { label: "Late penalty", value: Number(allocationSummary.latePenalty || 0) },
-      { label: "Debit note", value: Number(allocationSummary.debitNote || 0) },
-      { label: "Other", value: Number(allocationSummary.other || 0) },
-      { label: "Unapplied / prepayment", value: Number(allocationSummary.unapplied || 0) },
-    ].filter((row) => row.value > 0);
-
-    const allocationRows = Array.isArray(receipt?.allocations) ? receipt.allocations : [];
-    const rows = allocationRows.length > 0
-      ? allocationRows.map((row, index) => ({
-          n: index + 1,
-          ref: row?.invoiceNumber || row?.invoiceRef || row?.description || row?.invoice || `Line ${index + 1}`,
-          category: getAllocationGroupLabel(row?.priorityGroup || row?.chargeType || row?.allocationGroup || "") || "-",
-          amount: Math.abs(Number(row?.appliedAmount || 0)),
-        }))
-      : [{ n: 1, ref: "Receipt captured without explicit allocation lines", category: "-", amount }];
-
-    const money = (v) => `KES ${formatPrintMoney(v)}`;
-    const preparedByName = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "Milik Admin";
-    const confirmed = Boolean(receipt.isConfirmed);
-
-    const printed = printDocument({
-      company: currentCompany,
-      docType: "Receipt",
-      docNumber: receipt.receiptNumber || receipt.referenceNumber || "",
-      status: confirmed ? { label: "Confirmed", tone: "success" } : { label: "Pending confirmation", tone: "warning" },
-      watermark: confirmed ? "PAID" : "",
-      meta: [
-        ["Date", fmtDate(receipt.paymentDate)],
-        ["Method", String(receipt.paymentMethod || "-").replaceAll("_", " ")],
-        ...(receipt.referenceNumber ? [["Reference", receipt.referenceNumber]] : []),
-      ],
-      parties: [
-        { heading: "Received from", name: getTenantName(receipt, tenantsById), lines: [`${termProperty}: ${getPropertyName(receipt, tenantsById)}`, `${termUnit}: ${getUnitName(receipt, tenantsById)}`] },
-      ],
-      details: { heading: "Payment", rows: [["Cashbook", getCashbookLabel(receipt)], ["Status", confirmed ? "Confirmed" : "Pending confirmation"]] },
-      table: {
-        columns: [
-          { label: "#", width: "34px", value: (r) => r.n },
-          { label: "Applied to", value: (r) => r.ref, sub: (r) => r.category !== "-" ? r.category : "" },
-          { label: "Amount (KES)", align: "right", value: (r) => formatPrintMoney(r.amount) },
-        ],
-        rows,
-      },
-      totals: [
-        ...summaryRows.map((row) => ({ label: row.label, value: money(Math.abs(row.value)) })),
-        { label: "Total received", value: money(amount), hero: true },
-      ],
-      amountWords: { amount, currency: currentCompany?.baseCurrency || "KES" },
-      notes: receipt?.description ? [{ heading: "Notes", text: receipt.description }] : [],
-      signatures: [{ label: "Received by", name: preparedByName }, { label: `${termTenant} signature` }],
-      stamp: true,
-      preparedBy: preparedByName,
-      footerNote: "Thank you for your payment.",
-    });
-    if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
-  }, [currentUser, currentCompany, tenantsById, termProperty, termUnit, termTenant]);
+  // Print = the same receipt the server emails and sends on WhatsApp (receiptPdfService), so every copy matches.
+  const handlePrintReceipt = useCallback(async (receipt) => {
+    if (!receipt?._id) return;
+    try {
+      await downloadReceiptPdf(receipt._id, { preview: true });
+    } catch {
+      toast.error("Could not open the receipt for printing.");
+    }
+  }, []);
 
   const syncActiveReceipt = useCallback((updatedReceipt) => {
     if (!updatedReceipt?._id) return;
@@ -1214,30 +1161,57 @@ const Receipts = ({ viewMode = "tenant" }) => {
     }
   }, [canExportReceipt]);
 
-  const handlePrintList = () => {
+  // prints every receipt that matches the filters, not just the page on screen
+  const handlePrintList = async () => {
     if (!canExportReceipt) {
       toast.warning("You do not have permission to print receipt lists");
       return;
     }
-    const totalAmt = receipts.reduce((s, r) => s + Math.abs(Number(r.amount || 0)), 0);
+    if (!receiptParams) return;
+    let rows;
+    try {
+      const pages = await fetchAllPages((page, limit) => fetchReceiptPage({ ...receiptParams, page, limit }), 200);
+      rows = pages.flatMap((p) => p.data || []);
+    } catch {
+      toast.error(`Could not load the ${termReceipts.toLowerCase()} to print`);
+      return;
+    }
+    if (!rows.length) { toast.info(`No ${termReceipts.toLowerCase()} to print`); return; }
+    const amount = (r) => Math.abs(Number(r.amount || 0));
+    const money = (n) => Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const total = rows.reduce((s, r) => s + amount(r), 0);
+    const pending = rows.filter((r) => !r.isConfirmed);
+    const f = appliedFilters || {};
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
     printTabularList({
       title: `${termReceipts} Register`,
-      subtitle: `${receipts.length} record${receipts.length !== 1 ? "s" : ""} · Total KES ${totalAmt.toLocaleString()}`,
       company: currentCompany,
-      columns: [
-        { label: "#", key: "_idx", value: (_, i) => i + 1 },
-        { label: `${termReceipt} #`, key: "receiptNumber" },
-        { label: "Date", key: "paymentDate", value: (r) => fmtDate(r.paymentDate) },
-        { label: termTenant, key: "_tenant", value: (r) => getTenantName(r, tenantsById) },
-        { label: termProperty, key: "_property", value: (r) => getPropertyName(r, tenantsById) },
-        { label: termUnit, key: "_unit", value: (r) => getUnitName(r, tenantsById) },
-        { label: "Reference", key: "referenceNumber" },
-        { label: "Method", key: "paymentMethod", value: (r) => String(r.paymentMethod || "-").replaceAll("_", " ") },
-        { label: "Amount (KES)", key: "amount", align: "right", value: (r) => Math.abs(Number(r.amount || 0)).toLocaleString() },
-        { label: "Status", key: "_status", value: (r) => (r.isConfirmed ? "Confirmed" : "Pending") },
+      filters: [
+        ["Period", f.from || f.to ? `${f.from ? fmtDate(f.from) : "…"} – ${f.to ? fmtDate(f.to) : "…"}` : "All dates"],
+        ["Status", f.status && f.status !== "all" ? String(f.status).charAt(0).toUpperCase() + String(f.status).slice(1) : "All"],
+        ["Search", f.search || ""],
       ],
-      rows: receipts,
-      totalsRow: [`Total (${receipts.length.toLocaleString()} records)`, "", "", "", "", "", "", "", `KES ${totalAmt.toLocaleString()}`, ""],
+      printedBy,
+      summaryItems: [
+        [termReceipts, rows.length.toLocaleString()],
+        ["Total received", money(total)],
+        ["Confirmed", money(total - pending.reduce((s, r) => s + amount(r), 0))],
+        ["Pending", pending.length.toLocaleString(), pending.length ? "neg" : ""],
+      ],
+      noun: [termReceipt.toLowerCase(), termReceipts.toLowerCase()],
+      columns: [
+        { label: "#", value: (_, i) => i + 1 },
+        { label: `${termReceipt} no.`, value: (r) => r.receiptNumber || "-", narrow: true, bold: true },
+        { label: "Date", value: (r) => fmtDate(r.paymentDate), narrow: true },
+        { label: termTenant, value: (r) => getTenantName(r, tenantsById) },
+        { label: termProperty, value: (r) => getPropertyName(r, tenantsById) },
+        { label: termUnit, value: (r) => getUnitName(r, tenantsById), narrow: true },
+        { label: "Reference", value: (r) => r.referenceNumber || "-", narrow: true },
+        { label: "Method", value: (r) => String(r.paymentMethod || "-").replaceAll("_", " "), narrow: true },
+        { label: "Status", value: (r) => (r.isConfirmed ? "Confirmed" : "Pending"), narrow: true },
+        { label: "Amount", align: "right", value: (r) => money(amount(r)), sum: amount, format: money },
+      ],
+      rows,
     });
   };
 
@@ -2236,10 +2210,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
               >
                 {reversalModal.loading ? (
                   <>
-                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                    </svg>
+                    <MilikLoader size="xs" />
                     Reversing…
                   </>
                 ) : (
@@ -2314,10 +2285,7 @@ const Receipts = ({ viewMode = "tenant" }) => {
               >
                 {cancelReversalModal.loading ? (
                   <>
-                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                    </svg>
+                    <MilikLoader size="xs" />
                     Restoring…
                   </>
                 ) : (

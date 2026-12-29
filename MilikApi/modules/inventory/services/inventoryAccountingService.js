@@ -1,39 +1,53 @@
 /**
- * Self-contained GL accounting service for the Inventory / POS module.
+ * Accounting for the Inventory / POS module.
  *
- * Mirrors the carwash pattern:
- *   - System accounts are resolved via upsert (idempotent, never null)
- *   - Every financial event posts a balanced double-entry pair
- *   - Idempotency guard prevents duplicate entries on retry
- *   - GL failures are logged but never block the business operation
+ *   - System accounts are resolved by upsert (idempotent, never null) and always OUTSIDE any
+ *     transaction, so a cached account id can never point at a row a rolled-back transaction made.
+ *   - Every event posts a balanced journal through postEntries. Callers pass their transaction
+ *     `session`, so the journal commits together with the sale / delivery / stock move it records —
+ *     never a sale without its books, never books without the sale.
+ *   - Each posting function returns the account ids it touched; refreshInvBalances() updates those
+ *     accounts' chart balances after the transaction commits.
  *
  * Accounts used:
- *   1300 — Inventory / Stock on Hand     (asset)
- *   1310 — POS Receipts Control          (asset)   debit side for sales
- *   2000 — Accounts Payable – Suppliers  (liability)
- *   2190 — VAT Payable – Output Tax      (liability)
- *   4000 — POS Sales Revenue             (income)  net of VAT
- *   5000 — Cost of Goods Sold            (expense)
- *   5010 — Stock Adjustments & Write-offs(expense)
+ *   1100 / 1110 / 1130  Cash on Hand / Bank / M-Pesa — default destinations for POS takings
+ *   1280  POS Trade Debtors                (asset)    credit sales
+ *   1300  Inventory / Stock on Hand        (asset)
+ *   1310  POS Receipts Control             (asset)    takings by a payment method with no account set
+ *   2000  Accounts Payable – Suppliers     (header; one sub-account per supplier)
+ *   2190  VAT Payable – Output Tax         (liability)
+ *   3050  Opening Balance Equity           (equity)   opening stock
+ *   4000  POS Sales Revenue                (income)   net of VAT
+ *   5000  Cost of Goods Sold               (expense)
+ *   5010  Stock Adjustments & Write-offs   (expense)  also cost revaluations
+ *   5020  Cash Short / Over                (expense)  till count differences
  */
 
 import mongoose from "mongoose";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import InvSupplier from "../models/InvSupplier.js";
+import InvPaymentMethod from "../models/InvPaymentMethod.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
-import { postEntry, postReversal } from "../../../services/ledgerPostingService.js";
+import { postEntries, postReversal } from "../../../services/ledgerPostingService.js";
+import { aggregateChartOfAccountBalances } from "../../../services/chartAccountAggregationService.js";
 import { round2 } from "../../../utils/math.js";
 
 const INV_ACCOUNT_TEMPLATES = {
-  "1300": { name: "Inventory / Stock on Hand",       type: "asset",     group: "assets",      subGroup: "Current Assets",      isHeader: false, isPosting: true  },
-  "1310": { name: "POS Receipts Control",            type: "asset",     group: "assets",      subGroup: "Current Assets",      isHeader: false, isPosting: true  },
-  "2000": { name: "Accounts Payable — Suppliers",    type: "liability", group: "liabilities", subGroup: "Payables",            isHeader: true,  isPosting: false },
-  "2190": { name: "VAT Payable — Output Tax",        type: "liability", group: "liabilities", subGroup: "Tax Liabilities",     isHeader: false, isPosting: true  },
-  "4000": { name: "POS Sales Revenue",               type: "income",    group: "income",      subGroup: "Sales Revenue",       isHeader: false, isPosting: true  },
-  "5000": { name: "Cost of Goods Sold",              type: "expense",   group: "expenses",    subGroup: "Cost of Revenue",     isHeader: false, isPosting: true  },
-  "5010": { name: "Stock Adjustments & Write-offs",  type: "expense",   group: "expenses",    subGroup: "Inventory Adjustments", isHeader: false, isPosting: true },
+  "1280": { name: "POS Trade Debtors",               type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
+  "1300": { name: "Inventory / Stock on Hand",       type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
+  "1310": { name: "POS Receipts Control",            type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
+  "2000": { name: "Accounts Payable — Suppliers",    type: "liability", group: "liabilities", subGroup: "Payables",              isHeader: true,  isPosting: false },
+  "2190": { name: "VAT Payable — Output Tax",        type: "liability", group: "liabilities", subGroup: "Tax Liabilities",       isHeader: false, isPosting: true  },
+  "3050": { name: "Opening Balance Equity",          type: "equity",    group: "equity",      subGroup: "Equity",                isHeader: false, isPosting: true  },
+  "4000": { name: "POS Sales Revenue",               type: "income",    group: "income",      subGroup: "Sales Revenue",         isHeader: false, isPosting: true  },
+  "5000": { name: "Cost of Goods Sold",              type: "expense",   group: "expenses",    subGroup: "Cost of Revenue",       isHeader: false, isPosting: true  },
+  "5010": { name: "Stock Adjustments & Write-offs",  type: "expense",   group: "expenses",    subGroup: "Inventory Adjustments", isHeader: false, isPosting: true  },
+  "5020": { name: "Cash Short / Over",               type: "expense",   group: "expenses",    subGroup: "Inventory Adjustments", isHeader: false, isPosting: true  },
 };
 
+// Where a built-in payment method's takings land when the method has no account of its own.
+// Shared cashbooks first (every company has them); a method with nothing resolvable falls back to 1310.
+const DEFAULT_METHOD_CASHBOOK = { cash: "1100", mpesa: "1130", card: "1110" };
 
 const dayRange = (value = new Date()) => {
   const d = value ? new Date(value) : new Date();
@@ -45,15 +59,24 @@ const dayRange = (value = new Date()) => {
   return { start, end };
 };
 
-// ─── Account resolution ───────────────────────────────────────────────────────
-//
-// Fixed system accounts (one per business+code) whose _id never changes once
-// created — cached in-process so receiving N PO lines or ringing up N POS sales
-// doesn't re-upsert the same handful of ChartOfAccount docs N times.
+const ids = (...accounts) => accounts.filter(Boolean).map((a) => String(a._id || a));
 
+/** Refreshes chart balances for accounts a committed posting touched. Never throws. */
+export const refreshInvBalances = async (businessId, accountIds = []) => {
+  const unique = [...new Set(accountIds.filter(Boolean).map(String))];
+  if (!unique.length) return;
+  try {
+    await aggregateChartOfAccountBalances(businessId, unique);
+  } catch (err) {
+    console.error("[INV GL] balance refresh failed:", err?.message || err);
+  }
+};
+
+// ─── Account resolution ───────────────────────────────────────────────────────
+// Fixed system accounts whose _id never changes once created — cached in-process.
 const invAccountIdCache = new Map(); // `${businessId}:${code}` -> ObjectId
 
-const resolveInvAccount = async (businessId, code) => {
+export const resolveInvAccount = async (businessId, code) => {
   const cacheKey = `${businessId}:${code}`;
   const cachedId = invAccountIdCache.get(cacheKey);
   if (cachedId) return { _id: cachedId };
@@ -84,44 +107,43 @@ const resolveInvAccount = async (businessId, code) => {
   return acc;
 };
 
-// ─── Supplier AP sub-account resolution ──────────────────────────────────────
-// Each supplier gets their own posting sub-account under 2000 (AP header).
-// The account is created on first use and linked back to the supplier record.
+/** Test hook: the test database is wiped between files, so cached account ids go stale. */
+export const resetInvAccountCache = () => {
+  invAccountIdCache.clear();
+  supplierApAccountIdCache.clear();
+};
 
+// ─── Supplier AP sub-account resolution ──────────────────────────────────────
+// Each supplier gets its own posting sub-account under 2000, created on first use and linked back to
+// the supplier. Codes are taken as max+1 and inserted with create(), retrying on a clash — an upsert
+// keyed on a count-based code would hand a second supplier created at the same moment the FIRST
+// supplier's account (the old code did exactly that).
 const supplierApAccountIdCache = new Map(); // supplierId -> ObjectId
 
 export const resolveSupplierApAccount = async (businessId, supplierId) => {
   const cachedId = supplierApAccountIdCache.get(String(supplierId));
   if (cachedId) return { _id: cachedId };
 
-  // Check supplier record first (fast path)
   const supplier = await InvSupplier.findOne({ _id: supplierId, business: businessId });
   if (!supplier) throw new Error(`Supplier ${supplierId} not found`);
 
   if (supplier.apAccountId) {
-    const existing = await ChartOfAccount.findById(supplier.apAccountId).select("_id").lean();
+    const existing = await ChartOfAccount.findOne({ _id: supplier.apAccountId, business: businessId }).select("_id").lean();
     if (existing) {
       supplierApAccountIdCache.set(String(supplierId), existing._id);
       return existing;
     }
   }
 
-  // Ensure the 2000 header exists
   const parent = await resolveInvAccount(businessId, "2000");
-
-  // Pick the next available sub-account code under 2000
-  const allSubs = await ChartOfAccount.find({
-    business: businessId,
-    code: { $regex: /^2000-SUP/ },
-  }).select("code").lean();
-  const nextSeq = allSubs.length + 1;
-  const code = `2000-SUP${String(nextSeq).padStart(3, "0")}`;
-
   const safeName = String(supplier.name).replace(/[^\w\s&.,-]/g, "").trim().slice(0, 60);
-  const account = await ChartOfAccount.findOneAndUpdate(
-    { business: businessId, code },
-    {
-      $setOnInsert: {
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const subs = await ChartOfAccount.find({ business: businessId, code: { $regex: /^2000-SUP\d+$/ } }).select("code").lean();
+    const maxSeq = subs.reduce((m, a) => Math.max(m, Number(String(a.code).slice(8)) || 0), 0);
+    const code = `2000-SUP${String(maxSeq + 1).padStart(3, "0")}`;
+    try {
+      const account = await ChartOfAccount.create({
         business:      businessId,
         code,
         name:          `AP — ${safeName}`,
@@ -135,55 +157,103 @@ export const resolveSupplierApAccount = async (businessId, supplierId) => {
         isHeader:      false,
         moduleScopes:  ["inventory"],
         balance:       0,
-      },
-    },
-    { upsert: true, new: true }
-  );
-
-  // Link back to supplier so we don't re-create next time
-  await InvSupplier.updateOne({ _id: supplierId }, { $set: { apAccountId: account._id } });
-  supplierApAccountIdCache.set(String(supplierId), account._id);
-  return account;
+      });
+      // Link only if no one else linked an account first; otherwise use theirs.
+      const linked = await InvSupplier.findOneAndUpdate(
+        { _id: supplierId, business: businessId, $or: [{ apAccountId: null }, { apAccountId: { $exists: false } }, { apAccountId: supplier.apAccountId }] },
+        { $set: { apAccountId: account._id } },
+        { new: true }
+      ).select("apAccountId").lean();
+      const finalId = linked?.apAccountId || account._id;
+      if (String(finalId) !== String(account._id)) await ChartOfAccount.deleteOne({ _id: account._id });
+      supplierApAccountIdCache.set(String(supplierId), finalId);
+      return { _id: finalId };
+    } catch (err) {
+      if (err?.code !== 11000) throw err; // code taken a moment ago — try the next number
+    }
+  }
+  throw new Error(`Could not create a payable account for supplier ${supplier.name}`);
 };
 
-// ─── POS Sale — revenue + VAT + COGS ─────────────────────────────────────────
+// ─── Payment method → account ────────────────────────────────────────────────
+// A method's own ledgerAccount wins; built-in codes fall back to the shared cashbooks; credit sales go
+// to POS Trade Debtors; anything else lands in 1310 POS Receipts Control until an account is set.
+export const resolvePaymentAccounts = async (businessId, methodCodes = []) => {
+  const codes = [...new Set(methodCodes.map((c) => String(c || "").toLowerCase()).filter(Boolean))];
+  const methods = await InvPaymentMethod.find({ business: businessId, code: { $in: codes } }).select("code ledgerAccount").lean();
+  const ownAccountIds = methods.map((m) => m.ledgerAccount).filter(Boolean);
+  const [ownAccounts, cashbooks] = await Promise.all([
+    ownAccountIds.length
+      ? ChartOfAccount.find({ _id: { $in: ownAccountIds }, business: businessId, isPosting: { $ne: false }, isHeader: { $ne: true } }).select("_id").lean()
+      : [],
+    ChartOfAccount.find({ business: businessId, code: { $in: Object.values(DEFAULT_METHOD_CASHBOOK) }, isPosting: { $ne: false }, isHeader: { $ne: true } }).select("_id code").lean(),
+  ]);
+  const ownSet = new Set(ownAccounts.map((a) => String(a._id)));
+  const methodAccount = new Map(methods.filter((m) => m.ledgerAccount && ownSet.has(String(m.ledgerAccount))).map((m) => [m.code, m.ledgerAccount]));
+  const cashbookByCode = new Map(cashbooks.map((a) => [a.code, a._id]));
 
-/**
- * Posts for a completed POS sale:
- *   Dr 1310 POS Receipts         / Cr 4000 Sales Revenue  — net of VAT
- *                                  Cr 2190 VAT Payable     — output VAT (if any)
- *   Dr 5000 COGS                 / Cr 1300 Inventory       — total cost
- */
-export const postPosSaleLedger = async ({ businessId, sale, userId }) => {
-  const grandTotal = round2(Number(sale.grandTotal || 0));
-  if (grandTotal <= 0) return;
+  const map = {};
+  for (const code of codes) {
+    if (methodAccount.has(code)) { map[code] = methodAccount.get(code); continue; }
+    if (code === "credit") { map[code] = (await resolveInvAccount(businessId, "1280"))._id; continue; }
+    const cb = DEFAULT_METHOD_CASHBOOK[code] && cashbookByCode.get(DEFAULT_METHOD_CASHBOOK[code]);
+    map[code] = cb || (await resolveInvAccount(businessId, "1310"))._id;
+  }
+  return map;
+};
 
-  const existing = await FinancialLedgerEntry.countDocuments({
+const alreadyPosted = (businessId, type, sourceId, session) =>
+  FinancialLedgerEntry.countDocuments({
     business: businessId,
-    sourceTransactionType: "pos_sale",
-    sourceTransactionId: String(sale._id),
+    sourceTransactionType: type,
+    sourceTransactionId: String(sourceId),
     status: { $ne: "reversed" },
-  });
-  if (existing > 0) return;
+  }).session(session || null);
 
-  const totalVat  = round2(Number(sale.totalVat || 0));
+const reverseAll = async ({ businessId, type, sourceIds, reason, userId, session, reversalDate = null }) => {
+  const entries = await FinancialLedgerEntry.find({
+    business: businessId,
+    sourceTransactionType: type,
+    sourceTransactionId: { $in: sourceIds.map(String) },
+    status: { $nin: ["reversed", "void"] },
+  }).select("_id accountId").session(session || null).lean();
+  // Sequential: reversals share the transaction, and a session can't run operations in parallel.
+  for (const entry of entries) {
+    await postReversal({ entryId: entry._id, reason, userId, session, reversalDate });
+  }
+  return entries.map((e) => String(e.accountId));
+};
+
+// ─── POS sale ────────────────────────────────────────────────────────────────
+/**
+ *   Dr <payment account> per method      — what was actually taken (payments are stored net of change)
+ *       Cr 4000 Sales Revenue             — net of VAT
+ *       Cr 2190 VAT Payable               — output VAT
+ *   Dr 5000 COGS / Cr 1300 Inventory      — at weighted average cost
+ */
+export const postPosSaleLedger = async ({ businessId, sale, userId, session = null }) => {
+  const grandTotal = round2(Number(sale.grandTotal || 0));
+  if (grandTotal <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_sale", sale._id, session)) > 0) return [];
+
+  const totalVat   = round2(Number(sale.totalVat || 0));
   const netRevenue = round2(grandTotal - totalVat);
-  const totalCOGS = round2(
-    (sale.lines || []).reduce(
-      (sum, l) => sum + round2(Number(l.qty || 0) * Number(l.costPrice || 0)),
-      0
-    )
-  );
+  const totalCOGS  = round2((sale.lines || []).reduce((s, l) => s + round2(Number(l.qty || 0) * Number(l.costPrice || 0)), 0));
+
+  const byMethod = new Map();
+  for (const p of sale.payments || []) {
+    const code = String(p.method || "").toLowerCase();
+    byMethod.set(code, round2((byMethod.get(code) || 0) + Number(p.amount || 0)));
+  }
+  const [payAccounts, revenueAcc, vatAcc, cogsAcc, invAcc] = await Promise.all([
+    resolvePaymentAccounts(businessId, [...byMethod.keys()]),
+    resolveInvAccount(businessId, "4000"),
+    totalVat > 0 ? resolveInvAccount(businessId, "2190") : null,
+    totalCOGS > 0 ? resolveInvAccount(businessId, "5000") : null,
+    totalCOGS > 0 ? resolveInvAccount(businessId, "1300") : null,
+  ]);
 
   const { start, end } = dayRange(sale.createdAt);
-  const journalGroupId = new mongoose.Types.ObjectId();
-
-  // Resolve accounts in parallel — include VAT account only if needed
-  const accountCodes = ["1310", "4000", "5000", "1300"];
-  if (totalVat > 0) accountCodes.push("2190");
-  const resolved = await Promise.all(accountCodes.map((c) => resolveInvAccount(businessId, c)));
-  const accMap = Object.fromEntries(accountCodes.map((c, i) => [c, resolved[i]]));
-
   const base = {
     business: businessId,
     sourceTransactionType: "pos_sale",
@@ -191,78 +261,89 @@ export const postPosSaleLedger = async ({ businessId, sale, userId }) => {
     transactionDate: sale.createdAt || new Date(),
     statementPeriodStart: start,
     statementPeriodEnd: end,
-    journalGroupId,
     category: "POS_SALE",
     createdBy: userId,
     allowUnscoped: true,
   };
-
-  // Revenue pair — debit receipts, credit revenue + VAT payable
-  const revenueEntries = [
-    postEntry({ ...base, accountId: accMap["1310"]._id, direction: "debit",  amount: grandTotal,  notes: `POS sale ${sale.receiptNumber} — receipts control` }),
-    postEntry({ ...base, accountId: accMap["4000"]._id, direction: "credit", amount: netRevenue,  notes: `POS sale ${sale.receiptNumber} — sales revenue (net)` }),
-  ];
-  if (totalVat > 0) {
-    revenueEntries.push(
-      postEntry({ ...base, accountId: accMap["2190"]._id, direction: "credit", amount: totalVat, notes: `POS sale ${sale.receiptNumber} — output VAT payable` })
+  const saleGroup = { ...base, journalGroupId: new mongoose.Types.ObjectId() };
+  const legs = [];
+  for (const [code, amount] of byMethod) {
+    if (amount > 0) legs.push({ ...saleGroup, accountId: payAccounts[code], direction: "debit", amount, notes: `POS sale ${sale.receiptNumber} — ${code} taken` });
+  }
+  legs.push({ ...saleGroup, accountId: revenueAcc._id, direction: "credit", amount: netRevenue, notes: `POS sale ${sale.receiptNumber} — sales revenue (net)` });
+  if (totalVat > 0) legs.push({ ...saleGroup, accountId: vatAcc._id, direction: "credit", amount: totalVat, notes: `POS sale ${sale.receiptNumber} — output VAT` });
+  if (totalCOGS > 0) {
+    const cogsGroup = { ...base, journalGroupId: new mongoose.Types.ObjectId() };
+    legs.push(
+      { ...cogsGroup, accountId: cogsAcc._id, direction: "debit",  amount: totalCOGS, notes: `POS sale ${sale.receiptNumber} — cost of goods sold` },
+      { ...cogsGroup, accountId: invAcc._id,  direction: "credit", amount: totalCOGS, notes: `POS sale ${sale.receiptNumber} — stock out` },
     );
   }
-  await Promise.all(revenueEntries);
-
-  // COGS pair
-  if (totalCOGS > 0) {
-    const cogsGroupId = new mongoose.Types.ObjectId();
-    await Promise.all([
-      postEntry({ ...base, journalGroupId: cogsGroupId, accountId: accMap["5000"]._id, direction: "debit",  amount: totalCOGS, notes: `POS sale ${sale.receiptNumber} — COGS` }),
-      postEntry({ ...base, journalGroupId: cogsGroupId, accountId: accMap["1300"]._id, direction: "credit", amount: totalCOGS, notes: `POS sale ${sale.receiptNumber} — inventory reduction` }),
-    ]);
-  }
+  await postEntries(legs, { session });
+  return ids(...Object.values(payAccounts), revenueAcc, vatAcc, cogsAcc, invAcc);
 };
 
-// ─── POS Sale Void — reverse all entries for the original sale ────────────────
+export const reversePosSaleLedger = async ({ businessId, sale, userId, session = null, reversalDate = null }) =>
+  reverseAll({
+    businessId, type: "pos_sale", sourceIds: [sale._id], userId, session, reversalDate,
+    reason: `Void of POS sale ${sale.receiptNumber}: ${sale.voidReason || "voided"}`,
+  });
 
-export const reversePosSaleLedger = async ({ businessId, sale, userId }) => {
-  const entries = await FinancialLedgerEntry.find({
+// ─── Till close — cash count difference ──────────────────────────────────────
+/**
+ *   Short (counted < expected): Dr 5020 Cash Short/Over / Cr cash account
+ *   Over  (counted > expected): Dr cash account / Cr 5020 Cash Short/Over
+ */
+export const postSessionVarianceLedger = async ({ businessId, posSession, userId, session = null }) => {
+  const variance = round2(Number(posSession.cashVariance || 0));
+  if (variance === 0) return [];
+  if ((await alreadyPosted(businessId, "pos_session_close", posSession._id, session)) > 0) return [];
+
+  const [payAccounts, shortOverAcc] = await Promise.all([
+    resolvePaymentAccounts(businessId, ["cash"]),
+    resolveInvAccount(businessId, "5020"),
+  ]);
+  const cashAccId = payAccounts.cash;
+  const date = posSession.closedAt || new Date();
+  const { start, end } = dayRange(date);
+  const base = {
     business: businessId,
-    sourceTransactionType: "pos_sale",
-    sourceTransactionId: String(sale._id),
-    status: { $nin: ["reversed", "void"] },
-  }).select("_id").lean();
-
-  if (!entries.length) return;
-
-  const reason = `Void of POS sale ${sale.receiptNumber}: ${sale.voidReason || "voided"}`;
-  await Promise.all(entries.map((entry) => postReversal({ entryId: entry._id, reason, userId })));
+    sourceTransactionType: "pos_session_close",
+    sourceTransactionId: String(posSession._id),
+    transactionDate: date,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category: "POS_SESSION_VARIANCE",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  const amount = Math.abs(variance);
+  const label = `Till ${posSession.sessionNumber} cash ${variance < 0 ? "short" : "over"}`;
+  await postEntries(variance < 0
+    ? [
+        { ...base, accountId: shortOverAcc._id, direction: "debit",  amount, notes: label },
+        { ...base, accountId: cashAccId,        direction: "credit", amount, notes: label },
+      ]
+    : [
+        { ...base, accountId: cashAccId,        direction: "debit",  amount, notes: label },
+        { ...base, accountId: shortOverAcc._id, direction: "credit", amount, notes: label },
+      ], { session });
+  return ids(cashAccId, shortOverAcc);
 };
 
 // ─── Purchase receipt — Dr Inventory / Cr Accounts Payable ───────────────────
-
-/**
- * Posts one double-entry pair per goods-received stock entry:
- *   Dr 1300 Inventory / Cr 2000 Accounts Payable — qty × unitCost
- */
-export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumber, supplierId, userId }) => {
+/** One journal per goods-received stock entry, qty × unitCost. */
+export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumber, supplierId, userId, session = null }) => {
   const amount = round2(Number(stockEntry.totalCost || 0));
-  if (amount <= 0) return;
-
-  const existing = await FinancialLedgerEntry.countDocuments({
-    business: businessId,
-    sourceTransactionType: "pos_purchase_receipt",
-    sourceTransactionId: String(stockEntry._id),
-    status: { $ne: "reversed" },
-  });
-  if (existing > 0) return;
-
-  const { start, end } = dayRange(stockEntry.createdAt);
-  const journalGroupId = new mongoose.Types.ObjectId();
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_purchase_receipt", stockEntry._id, session)) > 0) return [];
 
   const [inventoryAcc, payableAcc] = await Promise.all([
     resolveInvAccount(businessId, "1300"),
-    supplierId
-      ? resolveSupplierApAccount(businessId, String(supplierId))
-      : resolveInvAccount(businessId, "2000"),
+    supplierId ? resolveSupplierApAccount(businessId, String(supplierId)) : resolveInvAccount(businessId, "2000"),
   ]);
-
+  const { start, end } = dayRange(stockEntry.createdAt);
   const base = {
     business: businessId,
     sourceTransactionType: "pos_purchase_receipt",
@@ -270,69 +351,41 @@ export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumb
     transactionDate: stockEntry.createdAt || new Date(),
     statementPeriodStart: start,
     statementPeriodEnd: end,
-    journalGroupId,
+    journalGroupId: new mongoose.Types.ObjectId(),
     category: "POS_PURCHASE",
     createdBy: userId,
     allowUnscoped: true,
   };
-
-  await Promise.all([
-    postEntry({ ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Goods received PO ${poNumber} — inventory increase` }),
-    postEntry({ ...base, accountId: payableAcc._id,   direction: "credit", amount, notes: `Goods received PO ${poNumber} — supplier payable` }),
-  ]);
+  await postEntries([
+    { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Goods received PO ${poNumber} — stock in` },
+    { ...base, accountId: payableAcc._id,   direction: "credit", amount, notes: `Goods received PO ${poNumber} — supplier payable` },
+  ], { session });
+  return ids(inventoryAcc, payableAcc);
 };
 
-// ─── Purchase receipt reversal — used on PO cancellation ─────────────────────
-
-/**
- * Reverses all GL entries posted for stock entries linked to a purchase order.
- * stockEntryIds = array of InvStockEntry _id strings for the received lines.
- */
-export const reversePurchaseReceiptLedger = async ({ businessId, stockEntryIds, poNumber, userId }) => {
-  if (!stockEntryIds?.length) return;
-
-  const reason = `PO ${poNumber} cancelled — reversing receipt`;
-
-  // Fetch all affected ledger entries in one query, then reverse in parallel
-  const entries = await FinancialLedgerEntry.find({
-    business: businessId,
-    sourceTransactionType: "pos_purchase_receipt",
-    sourceTransactionId: { $in: stockEntryIds.map(String) },
-    status: { $nin: ["reversed", "void"] },
-  }).select("_id").lean();
-
-  await Promise.all(entries.map((entry) => postReversal({ entryId: entry._id, reason, userId })));
-};
-
-// ─── Supplier payment — Dr AP (2000) / Cr Cashbook ───────────────────────────
-
-export const postSupplierPaymentLedger = async ({ businessId, payment, userId }) => {
-  const amount = round2(Number(payment.amount || 0));
-  if (amount <= 0) return;
-
-  const existing = await FinancialLedgerEntry.countDocuments({
-    business: businessId,
-    sourceTransactionType: "inv_supplier_payment",
-    sourceTransactionId: String(payment._id),
-    status: { $ne: "reversed" },
+/** Reverses the journals posted for the given goods-received stock entries. */
+export const reversePurchaseReceiptLedger = async ({ businessId, stockEntryIds, poNumber, userId, session = null }) => {
+  if (!stockEntryIds?.length) return [];
+  return reverseAll({
+    businessId, type: "pos_purchase_receipt", sourceIds: stockEntryIds, userId, session,
+    reason: `PO ${poNumber} — goods received reversed`,
   });
-  if (existing > 0) return;
+};
 
-  const { start, end } = dayRange(payment.paymentDate || new Date());
-  const journalGroupId = new mongoose.Types.ObjectId();
+// ─── Supplier payment — Dr AP / Cr Cashbook ──────────────────────────────────
+export const postSupplierPaymentLedger = async ({ businessId, payment, userId, session = null }) => {
+  const amount = round2(Number(payment.amount || 0));
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "inv_supplier_payment", payment._id, session)) > 0) return [];
 
   const [payableAcc, cashbookAcc] = await Promise.all([
-    payment.supplier
-      ? resolveSupplierApAccount(businessId, String(payment.supplier))
-      : resolveInvAccount(businessId, "2000"),
+    payment.supplier ? resolveSupplierApAccount(businessId, String(payment.supplier)) : resolveInvAccount(businessId, "2000"),
     ChartOfAccount.findOne({ _id: payment.cashbookAccountId, business: businessId }).lean(),
   ]);
   if (!cashbookAcc) throw new Error(`Cashbook account ${payment.cashbookAccountId} not found`);
 
-  const narration = payment.reference
-    ? `Supplier payment ref ${payment.reference}`
-    : `Supplier payment ${payment.paymentNumber}`;
-
+  const narration = payment.reference ? `Supplier payment ref ${payment.reference}` : `Supplier payment ${payment.paymentNumber}`;
+  const { start, end } = dayRange(payment.paymentDate || new Date());
   const base = {
     business: businessId,
     sourceTransactionType: "inv_supplier_payment",
@@ -340,61 +393,43 @@ export const postSupplierPaymentLedger = async ({ businessId, payment, userId })
     transactionDate: payment.paymentDate || new Date(),
     statementPeriodStart: start,
     statementPeriodEnd: end,
-    journalGroupId,
+    journalGroupId: new mongoose.Types.ObjectId(),
     category: "SUPPLIER_PAYMENT",
     createdBy: userId,
     allowUnscoped: true,
   };
-
-  await Promise.all([
-    postEntry({ ...base, accountId: payableAcc._id,  direction: "debit",  amount, notes: `${narration} — AP cleared` }),
-    postEntry({ ...base, accountId: cashbookAcc._id, direction: "credit", amount, notes: `${narration} — paid from ${cashbookAcc.name}` }),
-  ]);
+  await postEntries([
+    { ...base, accountId: payableAcc._id,  direction: "debit",  amount, notes: `${narration} — payable cleared` },
+    { ...base, accountId: cashbookAcc._id, direction: "credit", amount, notes: `${narration} — paid from ${cashbookAcc.name}` },
+  ], { session });
+  return ids(payableAcc, cashbookAcc);
 };
 
-export const reverseSupplierPaymentLedger = async ({ businessId, paymentId, userId }) => {
-  const entries = await FinancialLedgerEntry.find({
-    business: businessId,
-    sourceTransactionType: "inv_supplier_payment",
-    sourceTransactionId: String(paymentId),
-    status: { $nin: ["reversed", "void"] },
-  }).select("_id").lean();
-  await Promise.all(entries.map((entry) => postReversal({ entryId: entry._id, reason: "Supplier payment voided", userId })));
-};
+export const reverseSupplierPaymentLedger = async ({ businessId, paymentId, userId, session = null, reversalDate = null }) =>
+  reverseAll({ businessId, type: "inv_supplier_payment", sourceIds: [paymentId], reason: "Supplier payment voided", userId, session, reversalDate });
 
-// ─── Stock adjustment / write-off ─────────────────────────────────────────────
-
+// ─── Manual stock movements ──────────────────────────────────────────────────
 /**
- * Posts GL for manual stock entries (adjustment, writeoff, opening, return).
- *   Positive qty (stock added):   Dr 1300 Inventory / Cr 5010 Adjustments
- *   Negative qty (stock removed): Dr 5010 Adjustments / Cr 1300 Inventory
+ *   Opening stock:          Dr 1300 Inventory / Cr 3050 Opening Balance Equity
+ *   Stock added (count up): Dr 1300 Inventory / Cr 5010 Adjustments
+ *   Stock removed:          Dr 5010 Adjustments / Cr 1300 Inventory
+ * Opening stock used to credit 5010 (an expense), which showed it as profit in its first month.
  */
-export const postStockAdjustmentLedger = async ({ businessId, stockEntry, userId }) => {
+export const postStockAdjustmentLedger = async ({ businessId, stockEntry, userId, session = null }) => {
   const GL_TYPES = new Set(["adjustment", "writeoff", "opening", "return"]);
-  if (!GL_TYPES.has(stockEntry.type)) return;
-
+  if (!GL_TYPES.has(stockEntry.type)) return [];
   const amount = round2(Number(stockEntry.totalCost || 0));
-  if (amount <= 0) return;
-
-  const existing = await FinancialLedgerEntry.countDocuments({
-    business: businessId,
-    sourceTransactionType: "pos_stock_adjustment",
-    sourceTransactionId: String(stockEntry._id),
-    status: { $ne: "reversed" },
-  });
-  if (existing > 0) return;
-
-  const { start, end } = dayRange(stockEntry.createdAt);
-  const journalGroupId = new mongoose.Types.ObjectId();
-
-  const [inventoryAcc, adjAcc] = await Promise.all([
-    resolveInvAccount(businessId, "1300"),
-    resolveInvAccount(businessId, "5010"),
-  ]);
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_stock_adjustment", stockEntry._id, session)) > 0) return [];
 
   const isStockIn = Number(stockEntry.qty) > 0;
-  const typeLabel = stockEntry.type.replace(/_/g, " ");
-
+  const offsetCode = stockEntry.type === "opening" ? "3050" : "5010";
+  const [inventoryAcc, offsetAcc] = await Promise.all([
+    resolveInvAccount(businessId, "1300"),
+    resolveInvAccount(businessId, offsetCode),
+  ]);
+  const typeLabel = stockEntry.type === "writeoff" ? "write-off" : stockEntry.type;
+  const { start, end } = dayRange(stockEntry.createdAt);
   const base = {
     business: businessId,
     sourceTransactionType: "pos_stock_adjustment",
@@ -402,21 +437,61 @@ export const postStockAdjustmentLedger = async ({ businessId, stockEntry, userId
     transactionDate: stockEntry.createdAt || new Date(),
     statementPeriodStart: start,
     statementPeriodEnd: end,
-    journalGroupId,
+    journalGroupId: new mongoose.Types.ObjectId(),
     category: "POS_STOCK_ADJUSTMENT",
     createdBy: userId,
     allowUnscoped: true,
   };
+  await postEntries(isStockIn
+    ? [
+        { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Stock ${typeLabel} — stock in` },
+        { ...base, accountId: offsetAcc._id,    direction: "credit", amount, notes: `Stock ${typeLabel} — ${offsetCode === "3050" ? "opening balance" : "adjustment"}` },
+      ]
+    : [
+        { ...base, accountId: offsetAcc._id,    direction: "debit",  amount, notes: `Stock ${typeLabel} — stock reduction` },
+        { ...base, accountId: inventoryAcc._id, direction: "credit", amount, notes: `Stock ${typeLabel} — stock out` },
+      ], { session });
+  return ids(inventoryAcc, offsetAcc);
+};
 
-  if (isStockIn) {
-    await Promise.all([
-      postEntry({ ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Stock ${typeLabel} — inventory increase` }),
-      postEntry({ ...base, accountId: adjAcc._id,       direction: "credit", amount, notes: `Stock ${typeLabel} — adjustment offset` }),
-    ]);
-  } else {
-    await Promise.all([
-      postEntry({ ...base, accountId: adjAcc._id,       direction: "debit",  amount, notes: `Stock ${typeLabel} — write-off / reduction` }),
-      postEntry({ ...base, accountId: inventoryAcc._id, direction: "credit", amount, notes: `Stock ${typeLabel} — inventory reduction` }),
-    ]);
-  }
+// ─── Cost revaluation ────────────────────────────────────────────────────────
+/**
+ * A manual change to a product's cost while stock is on hand changes what that stock is worth:
+ *   up:   Dr 1300 Inventory / Cr 5010 Adjustments
+ *   down: Dr 5010 Adjustments / Cr 1300 Inventory
+ * for qtyOnHand × (newCost − oldCost). Keeps the Inventory account equal to the stock valuation.
+ */
+export const postCostRevaluationLedger = async ({ businessId, product, qtyOnHand, oldCost, newCost, userId, session = null }) => {
+  const amount = round2(Math.abs(Number(qtyOnHand) * (Number(newCost) - Number(oldCost))));
+  if (!amount) return [];
+  const [inventoryAcc, adjAcc] = await Promise.all([
+    resolveInvAccount(businessId, "1300"),
+    resolveInvAccount(businessId, "5010"),
+  ]);
+  const up = (Number(newCost) - Number(oldCost)) * Number(qtyOnHand) > 0;
+  const date = new Date();
+  const { start, end } = dayRange(date);
+  const base = {
+    business: businessId,
+    sourceTransactionType: "inv_cost_revaluation",
+    sourceTransactionId: String(product._id),
+    transactionDate: date,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category: "INVENTORY_REVALUATION",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  const note = `Cost of ${product.name} changed ${round2(oldCost)} → ${round2(newCost)} on ${qtyOnHand} in stock`;
+  await postEntries(up
+    ? [
+        { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: note },
+        { ...base, accountId: adjAcc._id,       direction: "credit", amount, notes: note },
+      ]
+    : [
+        { ...base, accountId: adjAcc._id,       direction: "debit",  amount, notes: note },
+        { ...base, accountId: inventoryAcc._id, direction: "credit", amount, notes: note },
+      ], { session });
+  return ids(inventoryAcc, adjAcc);
 };

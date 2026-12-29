@@ -1,280 +1,229 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaCashRegister, FaEdit, FaGripVertical, FaPlus, FaRedoAlt, FaTimes, FaToggleOff, FaToggleOn, FaTrash } from "react-icons/fa";
+import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
+import { FaEdit, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
 import InventoryShell from "./InventoryShell";
-import { inventoryApi } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
+import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { selectCurrentCompany } from "../../redux/selectors";
+import { useConfirm } from "../../context/ConfirmContext";
+import { inventoryApi, normalizeList } from "../../services/inventoryApi";
+import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
+import { useInvSelection, runBulk } from "./useInvSelection";
+import { BulkActions } from "./invBulk";
+import {
+  Field, Toggle, Pill, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+} from "./invUi";
+import { activeBusinessId } from "./invHelpers";
 
-const emptyForm = () => ({ name: "", code: "", icon: "", requireRef: false, refLabel: "", sortOrder: "" });
+const NS = "/inventory/setup/payment-methods";
+const fetchMethods = () => inventoryApi.listPaymentMethods();
+const matchMethod = (m, q) => [m.name, m.code, m.refLabel, m.ledgerAccount?.name].some((v) => (v || "").toLowerCase().includes(q));
 
-const InvPaymentMethods = () => {
-  const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [showModal, setShowModal] = useState(false);
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(emptyForm());
+// Where a method's takings are booked when no account is chosen.
+const DEFAULT_ACCOUNT_LABEL = { cash: "Cash on Hand (1100)", mpesa: "M-Pesa Collections (1130)", card: "Bank Accounts (1110)", credit: "POS Trade Debtors (1280)" };
+const defaultAccount = (code) => DEFAULT_ACCOUNT_LABEL[code] || "POS Receipts Control (1310)";
+
+const COLUMNS = [
+  { label: "Payment method" },
+  { label: "Order", align: "right", width: "7%" },
+  { label: "Reference", width: "17%" },
+  { label: "Takings go to", width: "27%" },
+  { label: "Status", width: "9%" },
+];
+
+const emptyForm = () => ({ name: "", code: "", icon: "", requireRef: false, refLabel: "", sortOrder: "", ledgerAccount: "" });
+
+const PaymentMethodModal = ({ editing, onClose, onSave }) => {
+  const [form, setForm] = useState(() => (editing ? {
+    name: editing.name, code: editing.code, icon: editing.icon || "", requireRef: !!editing.requireRef,
+    refLabel: editing.refLabel || "", sortOrder: String(editing.sortOrder ?? ""),
+    ledgerAccount: editing.ledgerAccount?._id || editing.ledgerAccount || "",
+  } : emptyForm()));
   const [saving, setSaving] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setVal = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const { data: methods = [], isLoading: loading, refetch } = useQuery({
-    queryKey: ["inv-payment-methods"],
-    queryFn: async () => {
-      const data = await inventoryApi.listPaymentMethods();
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
+  const business = activeBusinessId(useSelector(selectCurrentCompany));
+  const { data: accounts = [] } = useQuery({
+    queryKey: ["inv-takings-accounts", business],
+    queryFn: async () => normalizeList(await inventoryApi.listTakingsAccounts(), "data"),
+    staleTime: 10 * 60_000,
   });
+  const accountOptions = useMemo(() => [
+    { value: "", label: `Default · ${defaultAccount(form.code)}` },
+    ...accounts.map((a) => ({ value: a._id, label: `${a.code} · ${a.name}` })),
+  ], [accounts, form.code]);
 
-  const openAdd = () => { setEditing(null); setForm(emptyForm()); setShowModal(true); };
-  const openEdit = (m) => {
-    setEditing(m);
-    setForm({ name: m.name, code: m.code, icon: m.icon || "", requireRef: m.requireRef || false, refLabel: m.refLabel || "", sortOrder: String(m.sortOrder ?? "") });
-    setShowModal(true);
-  };
-  const closeModal = () => { setShowModal(false); setEditing(null); setForm(emptyForm()); };
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["inv-payment-methods"] });
-
-  const handleSave = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (!form.name.trim()) { toast.error("Enter the method name"); return; }
+    if (!form.code.trim()) { toast.error("Enter a short code, e.g. bank"); return; }
     setSaving(true);
-    try {
-      const payload = { name: form.name, code: form.code, icon: form.icon, requireRef: form.requireRef, refLabel: form.refLabel, sortOrder: form.sortOrder !== "" ? Number(form.sortOrder) : undefined };
-      if (editing) await inventoryApi.updatePaymentMethod(editing._id, payload);
-      else await inventoryApi.createPaymentMethod(payload);
-      closeModal(); invalidate();
-      toast.success(`Payment method ${editing ? "updated" : "created"}`);
-    } catch (err) { toast.error(err?.response?.data?.message || "Save failed"); }
-    finally { setSaving(false); }
-  };
-
-  const handleToggleActive = async (m) => {
-    try {
-      await inventoryApi.updatePaymentMethod(m._id, { active: !m.active });
-      invalidate();
-      toast.success(`${m.name} ${m.active ? "deactivated" : "activated"}`);
-    } catch { toast.error("Update failed"); }
-  };
-
-  const handleDelete = async (m) => {
-    if (m.builtIn) { toast.error("Built-in payment methods cannot be deleted"); return; }
-    const ok = await confirm({ title: "Delete Payment Method", message: `Delete "${m.name}"?`, confirmText: "Delete", isDangerous: true });
-    if (!ok) return;
-    try {
-      await inventoryApi.deletePaymentMethod(m._id);
-      invalidate(); toast.success("Payment method deleted");
-    } catch (err) { toast.error(err?.response?.data?.message || "Delete failed"); }
-  };
-
-  // Selection
-  const allPageIds   = useMemo(() => methods.map((m) => m._id), [methods]);
-  const allSelected  = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount     = selectedIds.size;
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
+    const ok = await onSave({
+      name: form.name.trim(),
+      code: form.code.trim(),
+      icon: form.icon.trim(),
+      requireRef: form.requireRef,
+      refLabel: form.requireRef ? form.refLabel.trim() : "",
+      sortOrder: form.sortOrder !== "" ? Number(form.sortOrder) : undefined,
+      ledgerAccount: form.ledgerAccount || null,
     });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleBulkActivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updatePaymentMethod(id, { active: true })));
-      toast.success(`${selCount} method(s) activated`);
-      clearSelection(); invalidate();
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
-  };
-
-  const handleBulkDeactivate = async () => {
-    setBulkWorking(true);
-    try {
-      await Promise.all([...selectedIds].map((id) => inventoryApi.updatePaymentMethod(id, { active: false })));
-      toast.success(`${selCount} method(s) deactivated`);
-      clearSelection(); invalidate();
-    } catch { toast.error("Some updates failed"); }
-    finally { setBulkWorking(false); }
+    if (!ok) setSaving(false);
   };
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            <span className="h-3.5 w-px bg-amber-300" />
-            <button type="button" disabled={bulkWorking} onClick={handleBulkActivate}
-              className="inline-flex items-center gap-1 border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50">
-              <FaToggleOn /> Activate
-            </button>
-            <button type="button" disabled={bulkWorking} onClick={handleBulkDeactivate}
-              className="inline-flex items-center gap-1 border border-orange-300 bg-white px-2.5 py-1 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50">
-              <FaToggleOff /> Deactivate
-            </button>
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <span className="text-[10px] font-semibold text-slate-500">Configure which payment methods appear at checkout. Sort order controls display sequence.</span>
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={openAdd} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Method
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[640px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                {["Order", "Icon", "Name", "Code", "Requires Ref", "Ref Label", "Type", "Status", ""].map((h) => (
-                  <th key={h} className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={10} className="px-3 py-12 text-center text-slate-400">Loading…</td></tr>
-              ) : !methods.length ? (
-                <tr>
-                  <td colSpan={10} className="px-3 py-14 text-center">
-                    <FaCashRegister className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">Loading payment methods…</p>
-                    <p className="mt-0.5 text-xs text-slate-400">Default methods (Cash, M-Pesa, Card, Credit) will be seeded automatically.</p>
-                  </td>
-                </tr>
-              ) : methods.map((m) => {
-                const isSelected = selectedIds.has(m._id);
-                return (
-                  <tr key={m._id} onClick={() => toggleOne(m._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(m._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2 text-center">
-                      <span className="flex items-center justify-center gap-1 text-slate-400">
-                        <FaGripVertical className="text-[9px]" />
-                        <span className="font-mono text-[10px] font-bold text-slate-600">{m.sortOrder}</span>
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-center text-base">{m.icon || "—"}</td>
-                    <td className="px-3 py-2 font-extrabold text-slate-900">{m.name}</td>
-                    <td className="px-3 py-2">
-                      <span className="inline-flex border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">{m.code}</span>
-                    </td>
-                    <td className="px-3 py-2">
-                      {m.requireRef
-                        ? <span className="inline-flex border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Yes</span>
-                        : <span className="text-slate-400">No</span>}
-                    </td>
-                    <td className="px-3 py-2 text-slate-500">{m.refLabel || "—"}</td>
-                    <td className="px-3 py-2">
-                      {m.builtIn
-                        ? <span className="inline-flex border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Built-in</span>
-                        : <span className="inline-flex border border-purple-200 bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700">Custom</span>}
-                    </td>
-                    <td className="px-3 py-2"><StatusBadge status={m.active !== false ? "active" : "inactive"} /></td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        <button type="button" onClick={() => openEdit(m)} className="inline-flex items-center gap-1 border border-[#B7C9C0] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                          <FaEdit /> Edit
-                        </button>
-                        <button type="button" onClick={() => handleToggleActive(m)} className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] font-bold ${m.active !== false ? "border-orange-200 bg-white text-orange-600 hover:bg-orange-50" : "border-emerald-200 bg-white text-emerald-600 hover:bg-emerald-50"}`}>
-                          {m.active !== false ? "Disable" : "Enable"}
-                        </button>
-                        {!m.builtIn && (
-                          <button type="button" onClick={() => handleDelete(m)} className="inline-flex items-center border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-                            <FaTrash className="text-[9px]" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+    <Modal
+      title={editing ? `Edit payment method · ${editing.name}` : "New payment method"}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => setForm(emptyForm())} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-pm-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save method"}</button>
+        </>
+      }
+    >
+      <form id="inv-pm-form" onSubmit={submit} className="grid grid-cols-4 gap-x-3 gap-y-2">
+        <Field label="Name" required className="col-span-2">
+          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Bank transfer" />
+        </Field>
+        <Field label="Code" required hint={editing ? "Can't be changed" : undefined}>
+          <input className={inputClass} value={form.code} disabled={!!editing} onChange={(e) => setVal("code", e.target.value.toLowerCase())} placeholder="e.g. bank" />
+        </Field>
+        <Field label="Order">
+          <input type="number" min="0" className={inputClass} value={form.sortOrder} onChange={set("sortOrder")} placeholder="e.g. 5" />
+        </Field>
+        <Field label="Takings go to" className="col-span-3" hint="The cash, bank or M-Pesa account this method's sales are booked to.">
+          <AppSelect value={form.ledgerAccount} onChange={(v) => setVal("ledgerAccount", v ?? "")} options={accountOptions} size="sm" searchable />
+        </Field>
+        <Field label="Icon (emoji)">
+          <input className={inputClass} value={form.icon} onChange={set("icon")} placeholder="e.g. 🏦" />
+        </Field>
+        <div className="col-span-2 flex items-end">
+          <Toggle checked={form.requireRef} onChange={(v) => setVal("requireRef", v)} label="Ask for a reference at checkout" />
         </div>
+        {form.requireRef && (
+          <Field label="Reference label" className="col-span-2">
+            <input className={inputClass} value={form.refLabel} onChange={set("refLabel")} placeholder="e.g. Transaction code" />
+          </Field>
+        )}
+      </form>
+    </Modal>
+  );
+};
+
+const InvPaymentMethods = () => {
+  const confirm = useConfirm();
+  const list = useInvSetupList({ ns: NS, queryKey: "inv-payment-methods", fetchList: fetchMethods, matches: matchMethod });
+  const { write, refresh } = list;
+  const [modal, setModal] = useState(null); // null | { editing }
+  const sel = useInvSelection(list.rows, `${list.search}|${list.status}|${list.page}|${list.pageSize}`);
+
+  const save = (body) => write(
+    () => (modal.editing ? inventoryApi.updatePaymentMethod(modal.editing._id, body) : inventoryApi.createPaymentMethod(body)),
+    modal.editing ? "Payment method updated" : "Payment method created",
+  ).then((ok) => { if (ok) setModal(null); return ok; });
+
+  const toggle = useCallback((m) => write(
+    () => inventoryApi.updatePaymentMethod(m._id, { active: m.active === false }),
+    `${m.name} ${m.active === false ? "turned on" : "turned off"}`,
+  ), [write]);
+
+  const remove = useCallback(async (m) => {
+    if (!(await confirm({ title: "Delete payment method", message: `Delete ${m.name}?`, confirmText: "Delete", isDangerous: true }))) return;
+    write(() => inventoryApi.deletePaymentMethod(m._id), "Payment method deleted", "Could not delete the payment method");
+  }, [confirm, write]);
+
+  const bulkActive = async (active) => {
+    await runBulk([...sel.selected], (id) => inventoryApi.updatePaymentMethod(id, { active }), { noun: "method", verb: active ? "turned on" : "turned off" });
+    sel.clear();
+    refresh();
+  };
+
+  const renderRow = useCallback((m) => (
+    <>
+      <td className={`${cell} truncate normal-case`} title={`${m.name} · ${m.code}`}>
+        {m.icon && <span className="mr-1.5">{m.icon}</span>}
+        <span className="font-semibold text-slate-900">{m.name}</span>
+        <span className="ml-1.5 text-slate-500">· {m.code}</span>
+        {m.builtIn && <span className="ml-1.5"><Pill>Built-in</Pill></span>}
+      </td>
+      <td className={`${cell} text-right tabular-nums text-slate-700`}>{m.sortOrder ?? "-"}</td>
+      <td className={`${cell} truncate normal-case text-slate-700`}>{m.requireRef ? (m.refLabel || "Required") : <span className="text-slate-400">Not asked</span>}</td>
+      <td className={`${cell} truncate normal-case`} title={m.ledgerAccount?.name ? undefined : "Default account for this method"}>
+        {m.ledgerAccount?.name
+          ? <span className="text-slate-900">{m.ledgerAccount.name}<span className="ml-1.5 text-slate-500">· {m.ledgerAccount.code}</span></span>
+          : <span className="text-slate-500">{defaultAccount(m.code)}</span>}
+      </td>
+      <td className={cellLast}><ActivePill active={m.active !== false} /></td>
+    </>
+  ), []);
+
+  const renderActions = useCallback((m) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Edit" onClick={() => setModal({ editing: m })} className={actionBtn}><FaEdit size={12} /></button>
+      <button type="button" title={m.active === false ? "Turn on" : "Turn off"} onClick={() => toggle(m)} className={actionBtn}>
+        {m.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
+      </button>
+      <button type="button" title={m.builtIn ? "Built-in methods can't be deleted: turn it off instead" : "Delete"} disabled={m.builtIn} onClick={() => remove(m)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
+    </div>
+  ), [toggle, remove]);
+
+  const hasFilters = !!(list.search || list.status);
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Methods" value={list.all.length} />
+        <ListToolbar.Stat label="On at checkout" value={list.activeCount} title="Active methods show on the POS checkout, in Order" />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[180px]" placeholder="Name, code, account…" value={list.search} onChange={(e) => list.setSearch(e.target.value)} />
+        <AppSelect value={list.status} onChange={(v) => list.setStatus(v ?? "")} options={STATUS_FILTER_OPTIONS} placeholder="All statuses" clearable compact />
+        {hasFilters && <ListToolbar.Button onClick={() => { list.setSearch(""); list.setStatus(""); }} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={refresh} icon={FaRedoAlt} variant="outline" iconClassName={list.loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <BulkActions
+          disabled={!sel.count}
+          items={[
+            { label: "Turn on", icon: FaToggleOn, onClick: () => bulkActive(true) },
+            { label: "Turn off", icon: FaToggleOff, onClick: () => bulkActive(false) },
+          ]}
+        />
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Method</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={list.rows}
+          loading={list.blank}
+          tableFixed
+          minWidth="820px"
+          actionsWidth="108px"
+          empty={hasFilters ? "No payment methods match these filters." : "No payment methods yet. Cash, M-Pesa, Card and Credit are added automatically."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          {...sel.tableProps}
+        />
+        <PaginationBar
+          page={list.page}
+          pages={list.pages}
+          total={list.filteredCount}
+          label="methods"
+          pageSize={list.pageSize}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+          leftExtra={sel.leftExtra}
+        />
       </div>
 
-      {showModal && (
-        <Modal title={editing ? "Edit Payment Method" : "Add Payment Method"} onClose={closeModal}
-          footer={
-            <>
-              <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-              <button type="submit" form="pm-form" disabled={saving} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-                {saving ? "Saving…" : "Save"}
-              </button>
-            </>
-          }>
-          <form id="pm-form" onSubmit={handleSave} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>Name *</label>
-                <input required autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Bank Transfer" />
-              </div>
-              <div>
-                <label className={labelClass}>Code *</label>
-                <input required className={inputClass} value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.toLowerCase() }))} placeholder="e.g. bank" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>Icon (emoji)</label>
-                <input className={inputClass} value={form.icon} onChange={(e) => setForm((f) => ({ ...f, icon: e.target.value }))} placeholder="e.g. 🏦" />
-              </div>
-              <div>
-                <label className={labelClass}>Sort Order</label>
-                <input type="number" min="0" className={inputClass} value={form.sortOrder} onChange={(e) => setForm((f) => ({ ...f, sortOrder: e.target.value }))} placeholder="e.g. 5" />
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-                <input type="checkbox" checked={form.requireRef} onChange={(e) => setForm((f) => ({ ...f, requireRef: e.target.checked }))}
-                  className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                Require reference number at checkout
-              </label>
-            </div>
-            {form.requireRef && (
-              <div>
-                <label className={labelClass}>Reference Label</label>
-                <input className={inputClass} value={form.refLabel} onChange={(e) => setForm((f) => ({ ...f, refLabel: e.target.value }))} placeholder="e.g. Transaction Code" />
-              </div>
-            )}
-          </form>
-        </Modal>
-      )}
+      {modal && <PaymentMethodModal editing={modal.editing} onClose={() => setModal(null)} onSave={save} />}
     </InventoryShell>
   );
 };

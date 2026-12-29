@@ -261,7 +261,7 @@ const SaleProjectDetail = () => {
   if (isLoading || !biz) {
     return (
       <PropertySaleShell>
-        <div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="md" /><span className="text-xs font-semibold">Loading…</span></div>
+        <div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="md" /></div>
       </PropertySaleShell>
     );
   }
@@ -429,7 +429,7 @@ const SaleProjectDetail = () => {
               )}
 
               {unitsLoading ? (
-                <div className="flex flex-1 items-center justify-center gap-2 py-10 text-slate-400"><Spinner size="sm" /><span className="text-xs font-semibold">Loading…</span></div>
+                <div className="flex flex-1 items-center justify-center gap-2 py-10 text-slate-400"><Spinner size="md" /></div>
               ) : units.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
                   <FaLayerGroup size={26} className="text-[#0B3B2E]/30" />

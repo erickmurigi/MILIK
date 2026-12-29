@@ -7,6 +7,7 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmtTime  = (d) => d ? new Date(d).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : '—';
 const fmtDuration = (mins) => {
@@ -165,7 +166,7 @@ export default function ESSAttendance() {
         <div className="ess-table-wrap">
           {stale && <TableProgressBar />}
           {showSpinner
-            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}>Loading...</div>
+            ? <div className={`ess-loading${spinnerVisible ? '' : ' invisible'}`}><MilikLoader size="md" /></div>
             : displayRows.length === 0
               ? <div className="ess-empty">No attendance records for {months[month - 1]} {year}</div>
               : (

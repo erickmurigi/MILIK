@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import MilikLoader from "./MilikLoader";
 
 // Fix broken default icon paths that occur when Leaflet is bundled with Vite
 delete L.Icon.Default.prototype._getIconUrl;
@@ -234,10 +235,7 @@ export default function PropertyMapPicker({ lat, lng, onLocationChange, addressH
 
         {!ready && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50">
-            <svg className="h-5 w-5 animate-spin text-slate-400" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" strokeOpacity="0.25" />
-              <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-            </svg>
+            <MilikLoader size="md" />
             <span className="text-xs text-slate-400">Loading map…</span>
           </div>
         )}

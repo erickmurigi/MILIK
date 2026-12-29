@@ -10,6 +10,7 @@ import CarWashShell from "./CarWashShell";
 import ListToolbar from "../../components/common/ListToolbar";
 import { printTabularList } from "../../utils/printList";
 import { toast } from "react-toastify";
+import { fmtDate } from "../../utils/dates";
 
 const startOfMonthISO = () => {
   const now = new Date();
@@ -96,7 +97,7 @@ const CarWashStaffReport = () => {
     const net = totalRevenue - totalCommission;
     const printed = printTabularList({
       title: "Staff Performance Report",
-      subtitle: `Period: ${applied.from} to ${applied.to}`,
+      subtitle: `Period: ${fmtDate(applied.from)} to ${fmtDate(applied.to)}`,
       company: currentCompany,
       summaryItems: [["Staff", String(staffCount)], ["Total jobs", String(totalJobs)], ["Total revenue", fmt(totalRevenue)], ["Commission", fmt(totalCommission)], ["Net revenue", fmt(net)]],
       columns: [

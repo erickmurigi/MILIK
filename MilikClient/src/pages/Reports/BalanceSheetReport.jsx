@@ -11,6 +11,7 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { getBalanceSheetReport } from "../../redux/apiCalls";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
+import { fmtDate } from "../../utils/dates";
 
 const GRN = "#0B3B2E";
 const RED = "#DC2626";
@@ -263,14 +264,14 @@ const BalanceSheetReport = () => {
     ];
     const printed = printTabularList({
       title: "Balance Sheet",
-      subtitle: `As at ${filters.asOfDate} · ${report.reportBasis || "Accrual basis"}`,
+      subtitle: `As at ${fmtDate(filters.asOfDate)} · ${report.reportBasis || "Accrual basis"}`,
       company: currentCompany,
       orientation: "portrait",
       summaryItems: [
         ["Total assets", `KES ${fmtSigned(sm.totalAssets)}`],
         ["Total liabilities", `KES ${fmtSigned(sm.totalLiabilities)}`],
         ["Total equity", `KES ${fmtSigned(sm.totalEquity)}`],
-        ["Status", sm.balanced ? "Balanced" : "Out of balance"],
+        ["Status", sm.balanced ? "Balanced" : "Out of balance", sm.balanced ? "pos" : "neg"],
       ],
       columns: [
         { label: "Code", value: (r) => r.code },

@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from "react";
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTabState } from "../../hooks/useTabState";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
@@ -6,6 +6,7 @@ import { selectCurrentCompany } from "../../redux/selectors";
 import { toast } from "react-toastify";
 import { printReceipt } from "../../utils/posReceipt";
 import { printTabularList } from "../../utils/printKit";
+import { priceLine, priceSale } from "./posPricing";
 import {
   FaBarcode, FaCheck, FaMinus, FaPlus, FaSearch,
   FaTimes, FaTrash, FaCashRegister, FaPrint, FaChevronDown, FaChevronUp,
@@ -15,15 +16,17 @@ import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { inventoryApi, formatMoney } from "../../services/inventoryApi";
 import { fmtDateTime } from "../../utils/dates";
 import AppSelect from "../../components/common/AppSelect";
+import MilikLoader from "../../components/common/MilikLoader";
+import CurrencyInput from "../../components/common/CurrencyInput";
 
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
 
 // fallback if API hasn't loaded yet
 const DEFAULT_METHODS = [
-  { code: "cash",   name: "Cash"   },
-  { code: "mpesa",  name: "M-Pesa" },
-  { code: "card",   name: "Card"   },
-  { code: "credit", name: "Credit" },
+  { code: "cash",   name: "Cash",   requireRef: false, refLabel: "" },
+  { code: "mpesa",  name: "M-Pesa", requireRef: true,  refLabel: "M-Pesa Code" },
+  { code: "card",   name: "Card",   requireRef: false, refLabel: "Card Auth" },
+  { code: "credit", name: "Credit", requireRef: false, refLabel: "" },
 ];
 
 const emptyCart    = () => [];
@@ -87,8 +90,8 @@ const ProductCard = React.memo(({ product, onAdd }) => {
   );
 });
 
-const CartLine = React.memo(({ line, onQtyChange, onRemove, onDiscountChange }) => {
-  const lineTotal = round2((line.unitPrice - line.discount) * line.qty);
+const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, onDiscountChange }) => {
+  const { lineTotal } = priceLine(line, { pricesIncludeVat });
   return (
     <div className="flex items-center gap-2 border-b border-slate-100 px-2 py-1.5">
       <div className="flex-1 min-w-0">
@@ -217,15 +220,34 @@ const POSTerminal = () => {
   const [closeFloat,     setCloseFloat]     = useState("");
   const [closingSession, setClosingSession] = useState(false);
 
-  /* Totals */
+  /* POS settings — whether shelf prices include VAT */
+  const [posSettings, setPosSettings] = useState(null);
+  useEffect(() => {
+    if (!session) return;
+    inventoryApi.getPOSSettings().then((res) => setPosSettings(res?.data ?? res ?? null)).catch(() => {});
+  }, [session]);
+
+  /* Totals — the bill discount is spread over the lines as per-unit discounts (the shape the server
+     takes), then priced by posPricing.js, the same function the server uses, so the screen total is
+     exactly the saved total whether shelf prices include VAT or not. */
+  const pricesIncludeVat = Boolean(posSettings?.pricesIncludeVat);
   const subtotal      = round2(cart.reduce((s, l) => s + l.unitPrice * l.qty, 0));
   const totalLineDisc = round2(cart.reduce((s, l) => s + l.discount * l.qty, 0));
   const lineNet       = round2(subtotal - totalLineDisc);
-  const cartDiscAmt   = cartDiscount.type === "percent"
+  const cartDiscAmt   = Math.min(lineNet, cartDiscount.type === "percent"
     ? round2(lineNet * Math.min(100, Math.max(0, Number(cartDiscount.value || 0))) / 100)
-    : round2(Math.max(0, Number(cartDiscount.value || 0)));
-  const totalVat      = round2(cart.reduce((s, l) => s + round2((l.unitPrice - l.discount) * l.qty * (l.vatRate / 100)), 0));
-  const grandTotal    = round2(lineNet - cartDiscAmt + totalVat);
+    : round2(Math.max(0, Number(cartDiscount.value || 0))));
+  const saleLines = useMemo(() => cart.map((l) => {
+    let discount = l.discount;
+    if (cartDiscAmt > 0 && lineNet > 0 && l.qty > 0) {
+      const share = round2(cartDiscAmt * ((l.unitPrice - l.discount) * l.qty) / lineNet);
+      discount = Math.min(l.unitPrice, round2(l.discount + share / l.qty));
+    }
+    return { product: l.productId, qty: l.qty, unitPrice: l.unitPrice, discount, vatRate: l.vatRate };
+  }), [cart, cartDiscAmt, lineNet]);
+  const priced        = useMemo(() => priceSale(saleLines, { pricesIncludeVat }), [saleLines, pricesIncludeVat]);
+  const totalVat      = priced.totalVat;
+  const grandTotal    = priced.grandTotal;
   const payTotal      = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
   const change        = round2(Number(amountTendered || payTotal) - grandTotal);
 
@@ -254,7 +276,7 @@ const POSTerminal = () => {
     inventoryApi.listPaymentMethods({ active: true })
       .then((res) => {
         const list = Array.isArray(res) ? res : (res?.data ?? []);
-        if (list.length) setAvailableMethods(list.map((m) => ({ code: m.code, name: m.name })));
+        if (list.length) setAvailableMethods(list.map((m) => ({ code: m.code, name: m.name, requireRef: Boolean(m.requireRef), refLabel: m.refLabel || "" })));
       })
       .catch(() => {});
   }, [session]);
@@ -695,28 +717,32 @@ const POSTerminal = () => {
       toast.error(`Short by ${formatMoney(grandTotal - payTotal)} — adjust payment amount`);
       return;
     }
+    const methodOf = (code) => availableMethods.find((m) => m.code === code);
+    const missingRef = payments.find((p) => methodOf(p.method)?.requireRef && !String(p.ref || "").trim());
+    if (missingRef) {
+      toast.error(`Enter the ${methodOf(missingRef.method)?.refLabel || "reference"} for ${methodOf(missingRef.method)?.name || missingRef.method}`);
+      return;
+    }
+    if (payments.some((p) => p.method === "credit") && !customerName.trim()) {
+      toast.error("A credit sale needs the customer's name");
+      return;
+    }
     setSubmitting(true);
     try {
-      // Distribute cart-level discount proportionally across lines
-      const lineNetTotal = round2(cart.reduce((s, l) => s + (l.unitPrice - l.discount) * l.qty, 0));
-      const saleLines = cart.map((l) => {
-        let effectiveDiscount = l.discount;
-        if (cartDiscAmt > 0 && lineNetTotal > 0) {
-          const lineNet   = round2((l.unitPrice - l.discount) * l.qty);
-          const lineShare = round2(cartDiscAmt * lineNet / lineNetTotal);
-          effectiveDiscount = round2(l.discount + (l.qty > 0 ? lineShare / l.qty : 0));
-        }
-        return { product: l.productId, qty: l.qty, unitPrice: l.unitPrice, discount: effectiveDiscount, vatRate: l.vatRate };
-      });
+      // Cash handed over beyond the payment lines is change: add it to the cash line so the server
+      // works out the change and keeps only the money actually taken.
+      const outPayments = payments.map((p) => ({ method: p.method, amount: Number(p.amount || 0), ...(p.ref ? { ref: String(p.ref).trim() } : {}) }));
+      const extraCash = round2(Number(amountTendered || 0) - payTotal);
+      const cashIdx = outPayments.map((p) => p.method).lastIndexOf("cash");
+      if (extraCash > 0 && cashIdx >= 0) outPayments[cashIdx].amount = round2(outPayments[cashIdx].amount + extraCash);
 
       const sale = await inventoryApi.createSale({
         location:       selectedLocation,
         session:        session._id,
         lines:          saleLines,
-        payments:       payments.map((p) => ({ method: p.method, amount: Number(p.amount || 0) })),
+        payments:       outPayments,
         customerName,
         customerPhone,
-        amountTendered: Number(amountTendered || payTotal),
         notes:          [notes, orderRef ? `Ref: ${orderRef}` : ""].filter(Boolean).join(" | "),
       });
       const receipt = sale?.data ?? sale;
@@ -787,11 +813,11 @@ const POSTerminal = () => {
           <div className="flex w-full max-w-xs flex-col gap-3">
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-emerald-300">Opening Float (KES)</label>
-              <input type="number" min="0" value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)}
-                className="w-full bg-white px-3 py-2 text-sm outline-none" placeholder="0.00" />
+              <CurrencyInput value={openingFloat} onChange={(e) => setOpeningFloat(e.target.value)} autoFocus
+                inputClassName="h-9 w-full border-0 bg-white pl-11 pr-3 text-right text-sm tabular-nums outline-none" />
               <p className="mt-1 text-[10px] text-emerald-400/70">Count the cash in the drawer and enter the amount.</p>
             </div>
-            <button onClick={handleOpenSession} className="bg-emerald-500 py-2 text-sm font-extrabold text-white hover:bg-emerald-400">
+            <button onClick={handleOpenSession} className="bg-[#F85A00] py-2 text-sm font-extrabold text-white hover:bg-[#E04F00]">
               Open Session
             </button>
             <button onClick={() => setSelectedTill("")} className="text-xs text-emerald-300 hover:text-white">← Change Till</button>
@@ -815,11 +841,11 @@ const POSTerminal = () => {
               <FaCashRegister className="text-emerald-400 text-sm shrink-0" />
               <span className="text-xs font-extrabold text-white">{locationName}</span>
               <span className="text-[10px] text-emerald-300 opacity-80">· {tillName}</span>
-              <span className="rounded bg-emerald-900/60 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-300">
+              <span className="bg-white/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-200">
                 #{session.sessionNumber}
               </span>
               {orderRef && (
-                <span className="ml-auto truncate rounded bg-amber-600/80 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                <span className="ml-auto truncate bg-[#F85A00] px-1.5 py-0.5 text-[9px] font-bold text-white">
                   {orderRef}
                 </span>
               )}
@@ -828,31 +854,31 @@ const POSTerminal = () => {
             <div className="flex items-center gap-1 px-2 pb-2">
               <button
                 onClick={openCashIn}
-                className="flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-emerald-600 active:scale-95 transition-all"
+                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
               >
                 <FaArrowDown className="text-[9px]" /> Cash In
               </button>
               <button
                 onClick={openCashOut}
-                className="flex items-center gap-1 rounded bg-amber-600 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-amber-500 active:scale-95 transition-all"
+                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
               >
                 <FaArrowUp className="text-[9px]" /> Cash Out
               </button>
               <button
                 onClick={handleXRead}
-                className="flex items-center gap-1 rounded bg-slate-600 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-slate-500 active:scale-95 transition-all"
+                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
               >
                 <FaChartBar className="text-[9px]" /> X-Read
               </button>
               <button
                 onClick={() => navigate("/pos/sales")}
-                className="flex items-center gap-1 rounded bg-blue-700 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-blue-600 active:scale-95 transition-all"
+                className="flex items-center gap-1 border border-white/20 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/20"
               >
                 <FaListAlt className="text-[9px]" /> Sales
               </button>
               <button
                 onClick={handleCloseSession}
-                className="flex items-center gap-1 rounded bg-rose-700 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-rose-600 active:scale-95 transition-all"
+                className="ml-auto flex items-center gap-1 border border-red-400/40 bg-red-700 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-red-600"
               >
                 <FaPowerOff className="text-[9px]" /> Close
               </button>
@@ -914,7 +940,7 @@ const POSTerminal = () => {
                 <span className="text-xs text-slate-400">Search or click a product →</span>
               </div>
             ) : cart.map((line) => (
-              <CartLine key={line._key} line={line} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} />
+              <CartLine key={line._key} line={line} pricesIncludeVat={pricesIncludeVat} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} />
             ))}
           </div>
 
@@ -957,7 +983,7 @@ const POSTerminal = () => {
                 </div>
                 {totalVat > 0 && (
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>VAT</span><span className="font-semibold">{formatMoney(totalVat)}</span>
+                    <span>{pricesIncludeVat ? "VAT (included)" : "VAT"}</span><span className="font-semibold">{formatMoney(totalVat)}</span>
                   </div>
                 )}
               </div>
@@ -972,18 +998,18 @@ const POSTerminal = () => {
                   onClick={parkCart}
                   disabled={!cart.length}
                   title="Park this cart and start a new one (Hold)"
-                  className="flex items-center gap-1 text-[11px] font-bold text-amber-600 hover:text-amber-700 disabled:opacity-30"
+                  className="flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-[#0B3B2E] disabled:opacity-30"
                 >
                   <FaPause className="text-[9px]" /> Hold
                 </button>
                 {parkedCarts.length > 0 && (
                   <button
                     onClick={() => setShowParked((v) => !v)}
-                    className="flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700"
+                    className="flex items-center gap-1 text-[11px] font-bold text-[#F85A00] hover:text-[#E04F00]"
                   >
                     <FaPlay className="text-[9px]" />
                     Resume
-                    <span className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-blue-600 text-[9px] font-black text-white">
+                    <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center bg-[#F85A00] px-1 text-[9px] font-black text-white">
                       {parkedCarts.length}
                     </span>
                   </button>
@@ -1098,12 +1124,12 @@ const POSTerminal = () => {
               {catFilter !== "all" && " in category"} · {cart.length} in cart
             </span>
             <span className="hidden lg:flex items-center gap-2 text-[9px] font-mono text-slate-400">
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">F1</kbd> Search</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">F2</kbd> Cash</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">F3</kbd> M-Pesa</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">F4</kbd> Card</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">F9</kbd> Hold</span>
-              <span><kbd className="rounded border border-slate-200 bg-white px-1 py-0.5">Esc</kbd> Cancel</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F1</kbd> Search</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F2</kbd> Cash</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F3</kbd> M-Pesa</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F4</kbd> Card</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">F9</kbd> Hold</span>
+              <span><kbd className="border border-slate-200 bg-white px-1 py-0.5">Esc</kbd> Cancel</span>
             </span>
           </div>
         </div>
@@ -1122,14 +1148,10 @@ const POSTerminal = () => {
                 <strong>{tillName}</strong> · {locationName} — count the cash in the drawer and enter the total below.
               </p>
               <div>
-                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Closing Float (KES)</label>
-                <input
-                  type="number" min="0" step="0.01" autoFocus
-                  value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} placeholder="0.00"
-                  className="h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
-                />
+                <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Cash counted in drawer</label>
+                <CurrencyInput value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} autoFocus />
               </div>
-              <div className="rounded border border-red-100 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+              <div className="border border-red-100 bg-red-50 px-3 py-2 text-[11px] text-red-700">
                 Once closed, no further sales can be posted until a new session is opened on this till.
               </div>
             </div>
@@ -1147,7 +1169,7 @@ const POSTerminal = () => {
       {showCashModal && (
         <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
           <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
-            <div className={`flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 text-white ${cashModalType === "cash_in" ? "bg-emerald-700" : "bg-amber-700"}`}>
+            <div className={`flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 text-white bg-[#0B3B2E]`}>
               <h2 className="text-sm font-extrabold uppercase tracking-wide">
                 {cashModalType === "cash_in" ? "Cash In" : "Cash Out"} — #{session.sessionNumber}
               </h2>
@@ -1157,18 +1179,14 @@ const POSTerminal = () => {
               <p className="text-xs text-slate-500">{tillName} · Record cash {cashModalType === "cash_in" ? "added to" : "removed from"} the drawer outside of sales.</p>
               <div>
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Amount (KES) *</label>
-                <input
-                  type="number" min="0.01" step="0.01" autoFocus
-                  value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} placeholder="0.00"
-                  className="h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
-                />
+                <CurrencyInput value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} autoFocus />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Reason</label>
                 <input
                   value={cashReason} onChange={(e) => setCashReason(e.target.value)}
                   placeholder={cashModalType === "cash_in" ? "e.g. Petty cash top-up" : "e.g. Supplier payment, banking"}
-                  className="h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+                  className="h-7 w-full border border-slate-300 px-2.5 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
                 />
               </div>
             </div>
@@ -1176,7 +1194,7 @@ const POSTerminal = () => {
               <button type="button" onClick={() => setShowCashModal(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
               <button
                 type="button" onClick={handleCashMovement} disabled={cashSubmitting}
-                className={`px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${cashModalType === "cash_in" ? "bg-emerald-700 hover:bg-emerald-800" : "bg-amber-700 hover:bg-amber-800"}`}
+                className={`px-4 py-2 text-xs font-bold text-white disabled:opacity-50 bg-[#0B3B2E] hover:bg-[#0A3127]`}
               >
                 {cashSubmitting ? "Saving…" : cashModalType === "cash_in" ? "Record Cash In" : "Record Cash Out"}
               </button>
@@ -1196,7 +1214,7 @@ const POSTerminal = () => {
               <button type="button" onClick={() => setShowXRead(false)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
             </div>
             {loadingXRead ? (
-              <div className="flex items-center justify-center py-12 text-sm text-slate-400">Loading…</div>
+              <div className="flex items-center justify-center py-12 text-sm text-slate-400"><MilikLoader size="md" /></div>
             ) : xReadData ? (
               <>
                 <div className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
@@ -1287,7 +1305,7 @@ const POSTerminal = () => {
       {showParked && (
         <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
           <div className="w-full max-w-md border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-amber-600 px-4 py-3 text-white">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
               <h2 className="text-sm font-extrabold uppercase tracking-wide">
                 <FaPause className="inline mr-1.5 text-xs" />
                 Parked Carts — {parkedCarts.length}
@@ -1346,22 +1364,22 @@ const POSTerminal = () => {
 
       {/* ── Checkout modal ─────────────────────────────────────────── */}
       {showCheckout && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-[130] flex items-start justify-center overflow-y-auto bg-slate-950/45 px-4 py-6 backdrop-blur-[2px] sm:items-center">
           <div className="w-full max-w-sm border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#0B3B2E] px-4 py-3">
-              <span className="text-sm font-extrabold text-white">Checkout — {formatMoney(grandTotal)}</span>
-              <button onClick={() => setShowCheckout(false)}><FaTimes className="text-slate-300" /></button>
+              <span className="text-sm font-extrabold uppercase tracking-wide text-white">Checkout — {formatMoney(grandTotal)}</span>
+              <button type="button" onClick={() => setShowCheckout(false)} className="p-1 text-white/80 hover:bg-white/10"><FaTimes /></button>
             </div>
             <div className="p-4 space-y-3">
               {/* Customer + Order Ref */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Customer Name</label>
-                  <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="w-full border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                  <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
                 </div>
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Phone</label>
-                  <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="w-full border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                  <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
                 </div>
               </div>
               <div>
@@ -1372,7 +1390,7 @@ const POSTerminal = () => {
                   value={orderRef}
                   onChange={(e) => setOrderRef(e.target.value)}
                   placeholder="e.g. Table 4, Room 12, Order #001"
-                  className="w-full border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-[#0B3B2E]"
+                  className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]"
                 />
               </div>
 
@@ -1385,8 +1403,12 @@ const POSTerminal = () => {
                 {payments.map((p, idx) => (
                   <div key={idx} className="mb-1.5 flex items-center gap-2">
                     <AppSelect value={p.method} onChange={(v) => setPayLine(idx, "method", v ?? "")} options={availableMethods.map((m) => ({ value: m.code, label: m.name }))} size="sm" />
-                    <input type="number" min="0" step="0.01" value={p.amount} onChange={(e) => setPayLine(idx, "amount", e.target.value)}
-                      className="flex-1 border border-slate-200 px-2 py-1.5 text-xs outline-none focus:border-[#0B3B2E]" placeholder="Amount" />
+                    <CurrencyInput className="flex-1" value={p.amount} onChange={(e) => setPayLine(idx, "amount", e.target.value)} />
+                    {availableMethods.find((m) => m.code === p.method)?.requireRef && (
+                      <input type="text" value={p.ref || ""} onChange={(e) => setPayLine(idx, "ref", e.target.value.toUpperCase())}
+                        className="w-28 border border-slate-200 px-2 py-1.5 text-xs uppercase outline-none focus:border-[#0B3B2E]"
+                        placeholder={availableMethods.find((m) => m.code === p.method)?.refLabel || "Reference"} />
+                    )}
                     {payments.length > 1 && (
                       <button onClick={() => removePaymentLine(idx)}><FaTimes className="text-red-400 text-xs" /></button>
                     )}
@@ -1406,12 +1428,11 @@ const POSTerminal = () => {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Amount Tendered</label>
-                  <input type="number" min="0" step="0.01" value={amountTendered} onChange={(e) => setAmountTendered(e.target.value)}
-                    className="w-full border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                  <CurrencyInput value={amountTendered} onChange={(e) => setAmountTendered(e.target.value)} />
                 </div>
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Change</label>
-                  <div className={`border px-2.5 py-1.5 text-xs font-extrabold ${change < 0 ? "border-red-300 text-red-600 bg-red-50" : "border-emerald-300 text-emerald-700 bg-emerald-50"}`}>
+                  <div className={`flex h-7 items-center justify-end border px-2.5 text-sm font-extrabold tabular-nums ${change < 0 ? "border-red-300 text-red-600 bg-red-50" : "border-emerald-300 text-emerald-700 bg-emerald-50"}`}>
                     {formatMoney(Math.max(0, change))}
                   </div>
                 </div>
@@ -1423,7 +1444,7 @@ const POSTerminal = () => {
 
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Notes</label>
-                <input value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full border border-slate-200 px-2.5 py-1.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                <input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
               </div>
 
               <button

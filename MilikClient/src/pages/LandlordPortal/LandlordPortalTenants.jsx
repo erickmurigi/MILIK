@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { landlordPortalRequests } from '../../utils/landlordPortalRequests';
 import './LandlordPortal.css';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const STATUS_BADGE = {
   active:     'lp-badge-green',
@@ -34,7 +35,7 @@ export default function LandlordPortalTenants() {
         </div>
         <div className="lp-table-wrap">
           {loading
-            ? <div className="lp-loading">Loading...</div>
+            ? <div className="lp-loading"><MilikLoader size="md" /></div>
             : tenants.length === 0
               ? <div className="lp-empty">No tenants found</div>
               : (

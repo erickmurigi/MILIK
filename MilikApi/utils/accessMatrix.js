@@ -143,7 +143,7 @@ const DEFINITIONS = [
   { resource: 'inv-reports',         moduleKey: 'inventory',        actions: ['view', 'export'] },
 
   // ─── Point of Sale ────────────────────────────────────────────────────────
-  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void'] },
+  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void', 'override'] },
   { resource: 'pos-sessions',        moduleKey: 'inventory',        actions: ['view', 'open', 'close'] },
   { resource: 'pos-sales',           moduleKey: 'inventory',        actions: ['view', 'export'] },
   { resource: 'pos-reports',         moduleKey: 'inventory',        actions: ['view'] },

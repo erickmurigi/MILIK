@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FaCamera, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { imgSrc } from "../../utils/saleImage";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -95,7 +96,7 @@ export default function SalePhotoGallery({ images = [], busy = false, onUpload, 
           >
             {busy ? (
               <>
-                <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#0B3B2E] border-t-transparent" />
+                <MilikLoader size="md" />
                 <div className="text-[11px] font-bold text-[#0B3B2E]">Uploading…</div>
               </>
             ) : count === 0 ? (

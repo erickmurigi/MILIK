@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { computeSessionTotals } from "../services/posSessionTotals.js";
 import POSTillMovement from "../models/POSTillMovement.js";
 import POSSession from "../models/POSSession.js";
 import { createError } from "../../../utils/error.js";
@@ -41,7 +42,9 @@ const _postMovement = async (req, res, next, type) => {
     if (!amount || amount <= 0 || !Number.isFinite(amount)) throw createError(400, "Amount must be a positive number");
 
     if (type === "cash_out") {
-      const availableCash = session.openingFloat + (session.totalCash || 0) + (session.totalCashIn || 0) - (session.totalCashOut || 0);
+      // live figure: the totals on the session row are only filled in at close, so they'd leave out
+      // every cash sale taken so far
+      const availableCash = (await computeSessionTotals(session)).expectedCash;
       if (amount > availableCash) {
         throw createError(400, `Insufficient cash. Available: KES ${availableCash.toFixed(2)}, Requested: KES ${amount.toFixed(2)}`);
       }
@@ -79,14 +82,14 @@ export const getXRead = async (req, res, next) => {
       .lean();
     if (!session) throw createError(404, "Session not found");
 
-    const movements = await POSTillMovement.find({ business, session: session._id })
-      .populate("createdBy", "name username")
-      .sort({ createdAt: 1 })
-      .lean();
-
-    const cashIn  = movements.filter(m => m.type === "cash_in").reduce((s, m) => s + m.amount, 0);
-    const cashOut = movements.filter(m => m.type === "cash_out").reduce((s, m) => s + m.amount, 0);
-    const expectedCash = session.openingFloat + session.totalCash + cashIn - cashOut;
+    // live figures from the sales themselves: the totals on the session row are only set at close
+    const [movements, t] = await Promise.all([
+      POSTillMovement.find({ business, session: session._id })
+        .populate("createdBy", "name username surname otherNames")
+        .sort({ createdAt: 1 })
+        .lean(),
+      computeSessionTotals(session),
+    ]);
 
     res.json({
       success: true,
@@ -95,16 +98,18 @@ export const getXRead = async (req, res, next) => {
         movements,
         summary: {
           openingFloat:  session.openingFloat,
-          cashSales:     session.totalCash,
-          totalCashIn:   cashIn,
-          totalCashOut:  cashOut,
-          expectedCash,
-          mpesaSales:    session.totalMpesa,
-          cardSales:     session.totalCard,
-          creditSales:   session.totalCredit ?? 0,
-          totalSales:    session.totalSales,
-          salesCount:    session.salesCount,
-          voidCount:     session.totalVoids,
+          cashSales:     t.totalCash,
+          totalCashIn:   t.totalCashIn,
+          totalCashOut:  t.totalCashOut,
+          expectedCash:  t.expectedCash,
+          mpesaSales:    t.totalMpesa,
+          cardSales:     t.totalCard,
+          creditSales:   t.totalCredit,
+          otherSales:    Object.fromEntries(Object.entries(t.byMethod).filter(([m]) => !["cash", "mpesa", "card", "credit"].includes(m))),
+          totalSales:    t.totalSales,
+          salesCount:    t.salesCount,
+          voidCount:     t.totalVoids,
+          ...(session.status === "closed" ? { countedCash: session.closingFloat, cashVariance: session.cashVariance } : {}),
         },
       },
     });

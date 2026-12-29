@@ -179,30 +179,29 @@ const RentalAgedAnalysisReport = () => {
     if (!canExportReports) { toast.warning("You do not have permission to print reports"); return; }
     const printed = printTabularList({
       title: "Rental Aged Analysis Report",
-      subtitle: `As at ${fmtDate(new Date())}`,
+      subtitle: `As at ${fmtDate(new Date())} · grouped by ${termProperty.toLowerCase()}`,
+      noun: [termTenant.toLowerCase(), `${termTenant.toLowerCase()}s`],
+      groupNoun: [termProperty.toLowerCase(), `${termProperty.toLowerCase()}s`],
+      groupBy: (r) => r.propertyName || "No property",
       company: currentCompany,
       columns: [
+        { label: "#", value: (r, i) => i + 1 },
         { label: termTenant, value: (r) => r.tenantName, bold: true },
-        { label: termProperty, value: (r) => r.propertyName },
-        { label: termUnit, value: (r) => r.unitNumber },
-        { label: "Current", align: "right", value: (r) => formatMoney(r.current) },
-        { label: "1-30d", align: "right", value: (r) => formatMoney(r.days30) },
-        { label: "31-60d", align: "right", value: (r) => formatMoney(r.days60) },
-        { label: "61-90d", align: "right", value: (r) => formatMoney(r.days90) },
-        { label: "90+ d", align: "right", value: (r) => formatMoney(r.days90Plus), tone: () => "neg" },
-        { label: "Total", align: "right", value: (r) => formatMoney(r.total), bold: true },
-        { label: "Oldest Due", value: (r) => (r.oldestDueDate ? fmtDate(r.oldestDueDate) : "—") },
+        { label: termUnit, value: (r) => r.unitNumber, narrow: true },
+        { label: "Oldest due", value: (r) => (r.oldestDueDate ? fmtDate(r.oldestDueDate) : "—"), narrow: true },
+        ...[["Current", "current"], ["1-30 days", "days30"], ["31-60 days", "days60"], ["61-90 days", "days90"], ["90+ days", "days90Plus"], ["Total", "total"]].map(([label, key]) => ({
+          label, align: "right", bold: key === "total", value: (r) => (Number(r[key]) ? formatMoney(r[key]) : "—"), sum: (r) => Number(r[key] || 0), format: formatMoney,
+        })),
       ],
       rows: filteredRows,
       summaryItems: [
         ["Current", formatMoney(totals.current)],
-        ["1-30 Days", formatMoney(totals.days30)],
-        ["31-60 Days", formatMoney(totals.days60)],
-        ["61-90 Days", formatMoney(totals.days90)],
-        ["90+ Days", formatMoney(totals.days90Plus)],
-        ["Total Outstanding", formatMoney(totals.total)],
+        ["1-30 days", formatMoney(totals.days30)],
+        ["31-60 days", formatMoney(totals.days60)],
+        ["61-90 days", formatMoney(totals.days90)],
+        ["90+ days", formatMoney(totals.days90Plus), totals.days90Plus > 0 ? "neg" : ""],
+        ["Total outstanding", formatMoney(totals.total)],
       ],
-      totalsRow: [`TOTALS (${filteredRows.length} tenants)`, "", "", formatMoney(totals.current), formatMoney(totals.days30), formatMoney(totals.days60), formatMoney(totals.days90), formatMoney(totals.days90Plus), formatMoney(totals.total), ""],
     });
     if (!printed) toast.error("Pop-up blocked — allow pop-ups for this site to print");
   }, [canExportReports, currentCompany, filteredRows, totals, termTenant, termProperty, termUnit]);

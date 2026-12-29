@@ -22,6 +22,7 @@ import {
   getPropertyLedgerJournals,
 } from "../../redux/apiCalls";
 import { useTerm } from "../../hooks/useTerm";
+import MilikLoader from "../../components/common/MilikLoader";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const GRN = "#0B3B2E";
@@ -44,7 +45,7 @@ const Card     = DashboardCard;
 // `visible` false keeps the space but hides it, so a fast load shows no spinner (see useStaleRows)
 const Spinner = ({ visible = true }) => (
   <div className={`flex justify-center items-center py-16 ${visible ? "" : "invisible"}`}>
-    <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0B3B2E] border-t-transparent" />
+    <MilikLoader size="md" />
   </div>
 );
 

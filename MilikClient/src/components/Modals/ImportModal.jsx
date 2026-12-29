@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { FaUpload, FaCheckCircle, FaExclamationTriangle, FaSpinner, FaTimes, FaDownload } from "react-icons/fa";
+import { FaUpload, FaCheckCircle, FaExclamationTriangle, FaTimes, FaDownload } from "react-icons/fa";
 import { toast } from "react-toastify";
+import MilikLoader from "../common/MilikLoader";
 
 const defaultRowLabel = (item) => item?.title || item?.fullName || "";
 
@@ -290,7 +291,7 @@ const ImportModal = ({
               disabled={isParsing || isImporting || !parseResult?.validCount}
               className={`flex items-center gap-2 ${submitColorClass} px-4 py-2 text-xs font-black uppercase tracking-wide text-white disabled:cursor-not-allowed disabled:opacity-50`}>
               {isParsing || isImporting ? (
-                <><FaSpinner className="animate-spin" size={10} />{isParsing ? "Validating…" : "Importing…"}</>
+                <><MilikLoader size="xs" />{isParsing ? "Validating…" : "Importing…"}</>
               ) : (
                 <><FaUpload size={10} />Import {parseResult?.validCount ? `${parseResult.validCount} Row(s)` : "Valid Rows"}</>
               )}

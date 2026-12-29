@@ -23,6 +23,7 @@ import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import { useTerms } from '../../hooks/useTerm';
 import printTabularList from '../../utils/printList';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const formatPercent = (value) => (value === null || value === undefined ? '—' : `${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`);
 // Builds the YYYY-MM-DD string from local date components, not toISOString() (which converts to
@@ -370,7 +371,7 @@ const RentalCollectionReport = () => {
                     <tbody className={stale ? STALE_BODY_CLASS : undefined}>
                       {detailGroups.length === 0 ? (
                         <tr><td colSpan={10 + (hasUtilityBreakdown ? allUtilityTypes.length : 1)} className="px-3 py-6 text-center text-slate-400 text-[11px]">
-                          {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}>Loading...</span> : 'No receipts found for the selected filters.'}
+                          {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}><MilikLoader size="md" /></span> : 'No receipts found for the selected filters.'}
                         </td></tr>
                       ) : detailGroups.map((group) => {
                         const gC = group.rows.reduce((s, r) => s + Number(r.amount || 0), 0);

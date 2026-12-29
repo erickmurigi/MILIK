@@ -7,6 +7,8 @@ const invTillSchema = new mongoose.Schema(
     name:        { type: String, required: true, trim: true },
     description: { type: String, trim: true, default: "" },
     isActive:    { type: Boolean, default: true },
+    // The session currently open on this till — claimed atomically on open, cleared on close.
+    openSession: { type: mongoose.Schema.Types.ObjectId, ref: "POSSession", default: null },
     createdBy:   { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }

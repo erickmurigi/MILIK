@@ -16,7 +16,11 @@ export const writeAndPrint = (win, html) => {
   win.document.open();
   win.document.write(html);
   win.document.close();
-  setTimeout(() => { win.focus(); win.print(); }, 450);
+  // wait for the embedded font so the first print never falls back to a system font
+  const go = () => { win.focus(); win.print(); };
+  const fonts = win.document.fonts?.ready;
+  if (fonts) Promise.race([fonts, new Promise((r) => setTimeout(r, 1500))]).then(() => setTimeout(go, 150));
+  else setTimeout(go, 450);
   return win;
 };
 
@@ -52,7 +56,11 @@ export const printDocument = (spec) => {
   return win ? writeAndPrint(win, documentPageHtml(spec)) : null;
 };
 
+// the signed-in user's name, set by the app shell, so every list printout says who printed it
+let printUserName = "";
+export const setPrintUser = (name) => { printUserName = name || ""; };
+
 export const printTabularList = (spec) => {
   const win = openPrintWindow(spec.win);
-  return win ? writeAndPrint(win, listPageHtml(spec)) : null;
+  return win ? writeAndPrint(win, listPageHtml({ ...spec, printedBy: spec.printedBy || printUserName })) : null;
 };

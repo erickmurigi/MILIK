@@ -2,6 +2,7 @@ import TenantInvoiceNote from '../models/TenantInvoiceNote.js';
 import { documentPageHtml, formatMoney } from '../utils/printKitCore.js';
 import { COMPANY_PRINT_FIELDS } from '../utils/printCompanyFields.js';
 import { renderHtmlToPdf } from '../utils/pdfRender.js';
+import { tenantPaymentLines, PAYBILL_PRINT_FIELDS } from '../utils/printPayment.js';
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
@@ -29,7 +30,7 @@ export const generateNotePdf = async (noteId, businessId) => {
     .populate('property', 'propertyName propertyCode')
     .populate('sourceInvoice', 'invoiceNumber')
     .populate('landlord', 'landlordName taxPin postalAddress location phoneNumber email')
-    .populate('business', COMPANY_PRINT_FIELDS)
+    .populate('business', `${COMPANY_PRINT_FIELDS} ${PAYBILL_PRINT_FIELDS}`)
     .lean();
 
   if (!note) { const e = new Error('Note not found or access denied'); e.status = 404; throw e; }
@@ -51,7 +52,7 @@ export const generateNotePdf = async (noteId, businessId) => {
   const amount = Math.abs(Number(note.amount || 0));
   const status = String(note.status || '').toLowerCase();
   const isVoid = ['cancelled', 'reversed'].includes(status);
-  const statusLabel = status === 'reversed' ? 'Reversed' : status === 'cancelled' ? 'Cancelled' : isDebit ? 'Debit' : 'Credit';
+  const statusLabel = status === 'reversed' ? 'Reversed' : status === 'cancelled' ? 'Cancelled' : 'Issued';
   const statusTone = status === 'reversed' ? 'danger' : status === 'cancelled' ? 'neutral' : 'info';
 
   const html = documentPageHtml({
@@ -61,33 +62,22 @@ export const generateNotePdf = async (noteId, businessId) => {
     status: { label: statusLabel, tone: statusTone },
     watermark: isVoid ? 'VOID' : '',
     meta: [
-      ['Note date', formatDate(note.noteDate) || '—'],
-      ['Source invoice', note.sourceInvoice?.invoiceNumber || '—'],
+      ['Date', formatDate(note.noteDate) || '—'],
+      ...(note.sourceInvoice?.invoiceNumber ? [['Against invoice', note.sourceInvoice.invoiceNumber]] : []),
     ],
     parties: [
       {
         heading: 'Billed to',
         name: tenant.name || '',
-        lines: [
-          tenant.tenantCode ? `Tenant code: ${tenant.tenantCode}` : '',
-          tenant.phone || '',
-          tenant.email || '',
-        ],
+        lines: [tenant.phone || '', tenant.email || ''],
       },
       {
         heading: 'Property',
         name: propertyLabel,
-        lines: [landlord?.landlordName ? `Landlord: ${landlord.landlordName}` : '', unitNumber ? `Unit: ${unitNumber}` : ''],
+        lines: [unitNumber ? `Unit ${unitNumber}` : '', landlord?.landlordName ? `Landlord: ${landlord.landlordName}` : ''],
       },
     ],
-    details: {
-      heading: 'Note details',
-      rows: [
-        ['Type', docType],
-        ['Category', categoryLabel(note.category)],
-        ['Currency', currency],
-      ],
-    },
+    details: { heading: 'Account', rows: [['Tenant code', tenant.tenantCode || '—'], ['Charge type', categoryLabel(note.category)]] },
     table: {
       columns: [
         { label: 'Description', value: (r) => r.label, sub: (r) => r.sub },
@@ -98,10 +88,13 @@ export const generateNotePdf = async (noteId, businessId) => {
       ],
     },
     totals: [
-      { label: isDebit ? 'Total debit' : 'Total credit', value: `${currency} ${formatMoney(amount)}`, hero: true },
+      { label: isDebit ? `Amount due (${currency})` : `Amount credited (${currency})`, value: formatMoney(amount), hero: true },
     ],
     amountWords: { amount, currency },
-    notes: [{ heading: isDebit ? 'Debit note' : 'Credit note', text: WORDING[String(note.noteType || '').toUpperCase()] || '' }],
+    notes: [
+      ...(isDebit && !isVoid ? [{ heading: 'How to pay', items: tenantPaymentLines(company, tenant) }].filter((n) => n.items.length) : []),
+      { heading: isDebit ? 'Debit note' : 'Credit note', text: WORDING[String(note.noteType || '').toUpperCase()] || '' },
+    ],
     footerNote: 'Thank you for your business.',
   });
 

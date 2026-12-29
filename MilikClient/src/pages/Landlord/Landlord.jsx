@@ -480,12 +480,17 @@ const Landlords = () => {
 
     printTabularList({
       title: `${termLandlords} List`,
-      subtitle: `Current filtered ${termLandlords.toLowerCase()} register`,
       company: currentCompany || {},
-      summary: `Records: ${rows.length} • Printed on ${new Date().toLocaleString()}`,
+      summaryItems: [
+        [termLandlords, rows.length.toLocaleString()],
+        ["Active", rows.filter((row) => String(row?.status || "active").toLowerCase() === "active").length.toLocaleString()],
+        ["With KRA PIN", rows.filter((row) => row?.taxPin).length.toLocaleString()],
+      ],
+      noun: [termLandlord.toLowerCase(), termLandlords.toLowerCase()],
       columns: [
-        { label: `${termLandlord} Code`, value: (row) => row?.landlordCode || row?.code || "-" },
-        { label: `${termLandlord} Name`, value: (row) => row?.fullName || row?.name || row?.landlordName || row?.firstName || "-" },
+        { label: "#", value: (row, i) => i + 1 },
+        { label: "Code", value: (row) => row?.landlordCode || row?.code || "-", narrow: true },
+        { label: `${termLandlord} name`, bold: true, value: (row) => row?.fullName || row?.name || row?.landlordName || row?.firstName || "-" },
         { label: "Status", value: (row) => row?.status || "Active" },
         { label: "KRA PIN", value: (row) => row?.taxPin || "-" },
         { label: "Email", value: (row) => row?.email || "-" },

@@ -17,6 +17,7 @@ import { POPUP_BLOCKED, money, shortDate } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { todayISO, thisMonthISO } from "../../utils/dates";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const todayIso = () => todayISO();
 const firstOfMonthIso = () => `${thisMonthISO()}-01`;
@@ -290,7 +291,7 @@ const SaleOwnerStatements = () => {
               <span className="text-xs">Choose a {T.saleOwner.toLowerCase()} and period, then Generate Draft.</span>
             </div>
           ) : loadingStatement || !statement ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-slate-400">Loading…</div>
+            <div className="flex flex-1 items-center justify-center text-xs text-slate-400"><MilikLoader size="md" /></div>
           ) : (
             <>
               <div className="grid grid-cols-6 gap-0 border-b border-slate-100">

@@ -14,6 +14,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import { getProperties } from "../../redux/propertyRedux";
 import { selectAllProperties } from "../../redux/selectors";
+import { fmtDate } from "../../utils/dates";
 
 const GRN    = "#0B3B2E";
 const RED    = "#DC2626";
@@ -292,7 +293,7 @@ const IncomeStatementReport = () => {
     ];
     const printed = printTabularList({
       title: "Income Statement",
-      subtitle: `${filters.startDate} to ${filters.endDate}${selectedProperty ? ` · ${selectedProperty.propertyCode} – ${selectedProperty.propertyName || selectedProperty.name || ""}` : ""}`,
+      subtitle: `${fmtDate(filters.startDate)} to ${fmtDate(filters.endDate)}${selectedProperty ? ` · ${selectedProperty.propertyCode} – ${selectedProperty.propertyName || selectedProperty.name || ""}` : ""}`,
       company: currentCompany,
       orientation: "portrait",
       summaryItems: [

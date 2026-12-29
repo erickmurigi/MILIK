@@ -3,6 +3,7 @@ import { essRequests } from '../../utils/essRequests';
 import { useESS } from '../../context/ESSContext';
 import './ESS.css';
 import { fmtDate } from '../../utils/dates';
+import MilikLoader from "../../components/common/MilikLoader";
 
 function Row({ label, value }) {
   return (
@@ -70,7 +71,7 @@ export default function ESSProfile() {
     } finally { setSaving(false); }
   };
 
-  if (loading) return <div className="ess-loading">Loading...</div>;
+  if (loading) return <div className="ess-loading"><MilikLoader size="md" /></div>;
   if (!emp)    return <div className="ess-empty">Could not load profile</div>;
 
   return (

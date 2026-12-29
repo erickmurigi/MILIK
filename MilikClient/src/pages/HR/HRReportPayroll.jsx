@@ -10,6 +10,7 @@ import { toast } from 'react-toastify';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import { printTabularList } from '../../utils/printKit';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const fmtKES = (n) =>
   `KES ${Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`;
@@ -120,7 +121,7 @@ export default function HRReportPayroll() {
         {/* Content */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {showSpinner ? (
-            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}>Loading…</div>
+            <div className={`flex h-40 items-center justify-center text-sm text-slate-400 ${spinnerVisible ? '' : 'invisible'}`}><MilikLoader size="md" /></div>
           ) : months.length === 0 ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2 text-slate-400">
               <FaMoneyBillWave size={28} />

@@ -174,7 +174,7 @@ const InvoiceForm = () => {
   };
 
   if (loading) {
-    return <ClientsShell><div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="sm" /><span className="text-xs font-semibold">Loading invoice…</span></div></ClientsShell>;
+    return <ClientsShell><div className="flex flex-1 items-center justify-center gap-2 text-slate-400"><Spinner size="md" /></div></ClientsShell>;
   }
 
   const cur = form.currency || 'KES';

@@ -48,7 +48,7 @@ export const downloadJobReceiptPdf = async (req, res, next) => {
       meta: [["Date", fmtDateTime(job.createdAt)]],
       parties: [
         { heading: "Customer", name: job.customerName || "—", lines: [job.customerPhone || ""] },
-        { heading: job.jobType === "carpet" ? "Item" : "Vehicle", name: job.plateNumber || job.itemDescription || "—", lines: [`Job type: ${job.jobType || "vehicle"}`, staff ? `Staff: ${staff}` : ""] },
+        { heading: job.jobType === "carpet" ? "Item" : "Vehicle", name: job.plateNumber || job.itemDescription || "—", lines: [job.jobType === "carpet" ? "Carpet cleaning" : "Vehicle wash", staff ? `Washer: ${staff}` : ""] },
       ],
       table: {
         columns: [
@@ -59,12 +59,14 @@ export const downloadJobReceiptPdf = async (req, res, next) => {
         rows: lines,
       },
       totals: [
-        ...(taxTotal > 0 ? [{ label: "VAT (inclusive)", value: money(taxTotal) }] : []),
-        { label: "Amount paid", value: money(totalPaid) },
-        ...(balance > 0.005 ? [{ label: "Balance due", value: money(balance), tone: "neg" }] : []),
-        { label: "Total", value: money(job.price), hero: true },
+        { label: "Total", value: money(job.price), strong: true },
+        ...(taxTotal > 0 ? [{ label: "Includes VAT", value: money(taxTotal) }] : []),
+        // the big figure is what is still owed, or what was paid when nothing is owed
+        ...(balance > 0.005
+          ? [{ label: "Amount paid", value: money(totalPaid) }, { label: `Balance due (${currency})`, value: fmt(balance), hero: true }]
+          : [{ label: `Amount paid (${currency})`, value: fmt(totalPaid), hero: true }]),
       ],
-      amountWords: { amount: Number(job.price || 0), currency },
+      amountWords: { amount: balance > 0.005 ? balance : totalPaid, currency },
       notes: [
         ...(payments.length
           ? [{ heading: "Payment history", items: payments.map((p) => `${fmtDateTime(p.createdAt)} — ${p.paymentMethod || p.method || "Cash"} — ${money(p.amount)}`) }]

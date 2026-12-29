@@ -16,6 +16,7 @@ import { fmtMonth, money, monthIso, useBillingClients } from '../../components/C
 import { revenueApi, apiError } from '../../services/clientsBillingApi';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const TABS = [
   { key: 'run', label: 'Recognition run' },
@@ -219,7 +220,7 @@ const WaterfallTab = () => {
         )}
       </ListToolbar>
       <div className="flex-1 overflow-y-auto p-3">
-        {!data ? <EmptyNote>Loading…</EmptyNote> : (
+        {!data ? <EmptyNote><MilikLoader size="md" /></EmptyNote> : (
           <div className="mx-auto max-w-4xl border border-slate-200 bg-white p-3">
             <div className="flex h-48 items-end gap-1.5 border-b border-slate-200">
               {months.map((m) => (

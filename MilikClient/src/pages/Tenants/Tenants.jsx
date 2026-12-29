@@ -49,6 +49,7 @@ import {
 } from "../../utils/excelTemplates";
 import { adminRequests } from "../../utils/requestMethods";
 import { printTabularList } from "../../utils/printList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { createTenantInvoice, getLeases, chargeTenantUtilitiesNow } from "../../redux/apiCalls";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { normalizeUppercaseInput, toListingCaps } from "../../utils/listingPageUtils";
@@ -716,6 +717,7 @@ const Tenants = ({ listingMode = "active" }) => {
   const termTenant = useTerm("tenant");
   const termUnit = useTerm("unit");
   const termProperty = useTerm("property");
+  const termProperties = useTerm("properties");
   const termRent = useTerm("rent");
 
   // Redux state
@@ -1696,81 +1698,80 @@ const confirmTransferUnit = useCallback(async () => {
     }
   };
 
+  // Prints EVERY tenant matching the current filters (all pages, not just the one on screen), grouped by property
+  // like the list itself, with per-property subtotals and a grand total.
   const handlePrintList = async () => {
     const isArrearsFilter = appliedFilters.balanceScope === "with_balance";
-    let printRows = filteredTenants;
-
-    if (isArrearsFilter) {
-      // filteredTenants only covers the current server page — fetch ALL tenants
-      // with a positive balance so the print is not page-limited.
-      try {
-        const params = new URLSearchParams({
-          ...buildTenantParams(1),
-          limit: 500,
-          hasBalance: "true",
-        }).toString();
-        const { data } = await adminRequests.get(`/tenants?${params}`);
-        const raw = Array.isArray(data?.data) ? data.data : Array.isArray(data?.tenants) ? data.tenants : [];
-        printRows = raw.map((t) => ({
-          ...t,
-          tenantName: t.name || "-",
-          rent: t.rent
-            ? `Ksh ${Number(t.rent).toLocaleString()}`
-            : t.unit?.rent
-            ? `Ksh ${Number(t.unit.rent).toLocaleString()}`
-            : "-",
-        }));
-      } catch {
-        toast.error("Could not fetch all arrears tenants for print");
-        return;
-      }
+    let raw;
+    try {
+      const bodies = await fetchAllPages(async (page, limit) => {
+        const params = { ...buildTenantParams(page), limit, ...(isArrearsFilter ? { hasBalance: "true" } : {}) };
+        return (await adminRequests.get(`/tenants?${new URLSearchParams(params)}`)).data;
+      }, 500);
+      raw = bodies.flatMap(tenantListRows);
+    } catch {
+      toast.error(`Could not load the ${termTenants.toLowerCase()} to print`);
+      return;
     }
-
-    if (!printRows.length) {
+    if (!raw.length) {
       toast.warning(`No ${termTenants.toLowerCase()} to print`);
       return;
     }
 
-    const resolveTenantPrintTaxLabel = (row) => {
-      const propertyName = resolveTenantPropertyName(row);
-      const matchedProperty = (Array.isArray(properties) ? properties : []).find((item) => {
-        const candidateName = item?.propertyName || item?.name || "";
-        return String(candidateName).trim().toLowerCase() === String(propertyName || "").trim().toLowerCase();
-      });
-
-      const vatRate = Number(matchedProperty?.vatRate || 0);
-      const taxCodeKey = String(matchedProperty?.taxCodeKey || "").trim();
-      const taxMode = String(matchedProperty?.taxMode || "company_default").trim().toLowerCase();
-
-      if (vatRate > 0) {
-        return `${vatRate}% ${taxMode === "inclusive" ? "Inclusive" : taxMode === "exclusive" ? "Exclusive" : "VAT"}`;
-      }
-
-      if (taxCodeKey) {
-        return taxCodeKey.replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
-      }
-
-      return currentCompany?.taxRegime || "-";
-    };
+    const rows = raw.map((t) => {
+      const lease = leaseByTenantId.get(normalizeId(t._id)) || null;
+      const start = lease?.startDate || t.moveInDate;
+      const end = lease?.endDate || t.moveOutDate;
+      return {
+        property: resolveTenantPropertyName(t) || "Not assigned",
+        unit: t.unit?.unitNumber || t.unitNumber || "-",
+        code: t.tenantCode || t.code || "-",
+        name: t.name || "-",
+        phone: t.phone || "-",
+        rent: Number(t.rent || t.unit?.rent || lease?.rentAmount || 0),
+        balance: Number(t.balance || 0),
+        lease: start ? `${fmtDate(start)}${end ? ` – ${fmtDate(end)}` : ""}` : "-",
+        status: computeOperationalStatus({ tenant: t }),
+      };
+    });
+    const money = (n) => Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const totalBalance = rows.reduce((sum, r) => sum + r.balance, 0);
+    const inArrears = rows.filter((r) => r.balance > 0.009).length;
+    const statusLabel = tenantStatusQuery || (appliedFilters.status !== "any" ? appliedFilters.status : "All");
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
 
     printTabularList({
       title: `${termTenants} List`,
-      subtitle: isArrearsFilter
-        ? `${termTenants} with outstanding balance — all pages`
-        : `Current filtered ${termTenants.toLowerCase()} register`,
+      subtitle: isArrearsFilter ? `${termTenants} with an outstanding balance` : `Grouped by ${termProperty.toLowerCase()}`,
       company: currentCompany || {},
-      summary: `Records: ${printRows.length} • Printed on ${new Date().toLocaleString()}`,
-      columns: [
-        { label: termUnit, value: (row) => row?.unit?.unitNumber || row?.unitNumber || "-" },
-        { label: "A/C #", value: (row) => row?.tenantCode || row?.code || "-" },
-        { label: `${termTenant} Name`, value: (row) => row?.name || row?.tenantName || "-" },
-        { label: "Phone", value: (row) => row?.phone || row?.phoneNumber || "-" },
-        { label: termRent, value: (row) => row?.rent || "-", align: "right" },
-        { label: "Balance", value: (row) => Number(row?.balance || 0).toLocaleString(), align: "right" },
-        { label: "Lease Period", value: (row) => [row?.leaseStartDate || row?.startDate, row?.leaseEndDate || row?.endDate].filter(Boolean).join(" – ") || "-" },
-        { label: "Status", value: (row) => computeOperationalStatus({ tenant: row }) },
+      filters: [
+        [termProperty, appliedFilters.property && appliedFilters.property !== "any" ? appliedFilters.property : "All"],
+        ["Status", statusLabel.charAt(0).toUpperCase() + statusLabel.slice(1)],
+        ["Balance", isArrearsFilter ? "With balance only" : ""],
+        ["Search", appliedFilters.search || appliedFilters.tenantName || appliedFilters.tenantCode || ""],
       ],
-      rows: printRows,
+      printedBy,
+      summaryItems: [
+        [termTenants, rows.length.toLocaleString()],
+        ["Monthly rent", money(rows.reduce((sum, r) => sum + r.rent, 0))],
+        ["Outstanding", money(totalBalance), totalBalance > 0.009 ? "neg" : ""],
+        ["In arrears", inArrears.toLocaleString()],
+      ],
+      noun: [termTenant.toLowerCase(), termTenants.toLowerCase()],
+      groupNoun: [termProperty.toLowerCase(), termProperties.toLowerCase()],
+      groupBy: (r) => r.property,
+      columns: [
+        { label: "#", value: (r, i) => i + 1 },
+        { label: termUnit, value: (r) => r.unit, narrow: true },
+        { label: "A/C no.", value: (r) => r.code, narrow: true },
+        { label: `${termTenant} name`, value: (r) => r.name },
+        { label: "Phone", value: (r) => r.phone, narrow: true },
+        { label: termRent, value: (r) => money(r.rent), sum: (r) => r.rent, align: "right" },
+        { label: "Balance", value: (r) => money(r.balance), sum: (r) => r.balance, align: "right", tone: (r) => (r.balance > 0.009 ? "neg" : r.balance < -0.009 ? "pos" : "") },
+        { label: "Lease period", value: (r) => r.lease, narrow: true },
+        { label: "Status", value: (r) => r.status.charAt(0).toUpperCase() + r.status.slice(1), narrow: true },
+      ],
+      rows,
     });
   };
 

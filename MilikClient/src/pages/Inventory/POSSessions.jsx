@@ -1,285 +1,267 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaCashRegister, FaRedoAlt, FaTimes } from "react-icons/fa";
+import React, { useCallback, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
+import { useQuery } from "@tanstack/react-query";
+import { FaFileAlt, FaLock, FaPrint, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi, formatMoney } from "../../services/inventoryApi";
-import AppSelect from "../../components/common/AppSelect";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
+import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { fmtDateTime } from "../../utils/dates";
+import MilikLoader from "../../components/common/MilikLoader";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import { inventoryApi, inventoryPages, toPage, normalizeList } from "../../services/inventoryApi";
+import {
+  NS_PAGE_SIZE, Section, Field, Pill, inputClass, cell, cellLast, actionBtn, footerBtn, footerPrimary,
+} from "./invUi";
+import { apiError, activeBusinessId, fmtAmt, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { printSessionReport } from "./invPrint";
 
-const EMPTY_ROWS = [];
+const NS = "/pos/sessions";
+const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }];
+const defaultFilters = () => ({ location: "", status: "", from: "", to: "" });
 
-const STATUS_BADGE = {
-  open:   "border-emerald-200 bg-emerald-50 text-emerald-700",
-  closed: "border-slate-200   bg-slate-50   text-slate-600",
-};
+const COLUMNS = [
+  { label: "Session", width: "10%" },
+  { label: "Till · Location" },
+  { label: "Cashier", width: "12%" },
+  { label: "Opened", width: "11%" },
+  { label: "Closed", width: "11%" },
+  { label: "Sales", align: "right", width: "6%" },
+  { label: "Takings", align: "right", width: "10%" },
+  { label: "Difference", align: "right", width: "9%" },
+  { label: "Status", width: "7%" },
+];
 
-const POSSessions = () => {
-  const confirm     = useConfirm();
-  const queryClient = useQueryClient();
-  const [locationFilter, setLocationFilter] = useTabState("/pos/sessions:locationFilter", "");
-  const [statusFilter, setStatusFilter] = useTabState("/pos/sessions:statusFilter", "");
-  const [page, setPage] = useTabState("/pos/sessions:page", 1);
-  const [pageSize, setPageSize] = useTabState("/pos/sessions:pageSize", 30);
-  const [closing, setClosing] = useState(null);
-  const [closingFloat, setClosingFloat] = useState("");
-  const [showClose, setShowClose] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
+const signed = (v) => `${v > 0 ? "+" : ""}${fmtAmt(v)}`;
+const diffTone = (v) => (!v ? "text-slate-500" : v < 0 ? "text-red-600" : "text-emerald-700");
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ['inv-locations-ref'],
-    queryFn: async () => { const d = await inventoryApi.listLocations({ active: true }); return Array.isArray(d) ? d : (d?.data ?? []); },
-    staleTime: 5 * 60_000,
+// X-read (any time) and close (open sessions): live figures from the server, counted cash on close.
+const SessionModal = ({ session, closing, onClose, onClosed }) => {
+  const company = useSelector(selectCurrentCompany);
+  const { data, isLoading } = useQuery({
+    queryKey: ["inv-session-xread", session._id],
+    queryFn: () => inventoryApi.getXRead(session._id),
+    staleTime: 0,
   });
+  const [counted, setCounted] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const s = data?.summary;
+  const expected = Number(s?.expectedCash || 0);
+  const diff = counted === "" ? null : Math.round((Number(counted) - expected) * 100) / 100;
 
-  const { data: sessData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['inv-sessions', locationFilter, statusFilter, page, pageSize],
-    queryFn: async () => {
-      const res = await inventoryApi.listSessions({ location: locationFilter || undefined, status: statusFilter || undefined, page, limit: pageSize });
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
-      return { sessions: list, total: res?.total ?? list.length };
-    },
-    placeholderData: (prev) => prev,
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load sessions"); }, [error]);
-
-  const sessions = sessData?.sessions ?? EMPTY_ROWS;
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(sessions, loading, isPlaceholderData);
-  const total = sessData?.total ?? 0;
-  const pages = Math.ceil(total / pageSize) || 1;
-
-  // Selection — only open sessions can be bulk-closed
-  const allPageIds   = useMemo(() => sessions.map((s) => s._id), [sessions]);
-  const openPageIds  = useMemo(() => sessions.filter((s) => s.status === "open").map((s) => s._id), [sessions]);
-  const allSelected  = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected = allPageIds.some((id) => selectedIds.has(id));
-  const selCount     = selectedIds.size;
-  const selOpenCount = useMemo(() => [...selectedIds].filter((id) => openPageIds.includes(id)).length, [selectedIds, openPageIds]);
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-
-  const handleBulkClose = async () => {
-    const ids = [...selectedIds].filter((id) => openPageIds.includes(id));
-    if (!ids.length) { toast.warn("No open sessions selected"); return; }
-    const ok = await confirm({ title: "Close Sessions", message: `Close ${ids.length} open session(s)? Closing float will be set to 0.`, confirmText: "Close Sessions", isDangerous: true });
-    if (!ok) return;
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all(ids.map((id) => inventoryApi.closeSession(id, { closingFloat: 0 }).catch(() => { failed++; })));
-    if (failed) toast.error(`${failed} session(s) could not be closed`);
-    else toast.success(`${ids.length} session(s) closed`);
-    clearSelection();
-    queryClient.invalidateQueries({ queryKey: ['inv-sessions'] });
-    setBulkWorking(false);
-  };
-
-  const openClose = (session) => {
-    setClosing(session);
-    setClosingFloat("");
-    setShowClose(true);
-  };
-
-  const handleClose = async () => {
-    setShowClose(false);
+  const close = async () => {
+    if (counted === "") { toast.error("Enter the cash you counted in the drawer"); return; }
+    if (Number(counted) < 0) { toast.error("Counted cash cannot be negative"); return; }
+    setBusy(true);
     try {
-      await inventoryApi.closeSession(closing._id, { closingFloat: Number(closingFloat || 0) });
-      toast.success(`Session ${closing.sessionNumber} closed`);
-      queryClient.invalidateQueries({ queryKey: ['inv-sessions'] });
+      await inventoryApi.closeSession(session._id, { closingFloat: Number(counted), notes: notes.trim() || undefined });
+      toast.success(`Session ${session.sessionNumber} closed`);
+      onClosed();
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to close session");
-    } finally {
-      setClosing(null);
+      toast.error(apiError(err, "Could not close the session"));
+      setBusy(false);
     }
   };
 
+  const row = (label, value, strong) => (
+    <div className={`flex justify-between py-0.5 ${strong ? "font-black text-slate-900" : "text-slate-700"}`}>
+      <span>{label}</span><span className="tabular-nums">{value}</span>
+    </div>
+  );
+
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            {selOpenCount > 0 && (
-              <>
-                <span className="h-3.5 w-px bg-amber-300" />
-                <button type="button" disabled={bulkWorking} onClick={handleBulkClose}
-                  className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-                  Close {selOpenCount} Open Session{selOpenCount !== 1 ? "s" : ""}
-                </button>
-              </>
-            )}
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
+    <Modal
+      title={`${closing ? "Close session" : "Session reading"} · ${session.sessionNumber}`}
+      onClose={onClose}
+      size="md"
+      footer={closing ? (
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          <button type="button" onClick={() => printSessionReport(session, data, company)} disabled={!s} className={footerBtn}><FaPrint size={10} /> Print X-Read</button>
+          <button type="button" onClick={close} disabled={busy || isLoading} className={footerPrimary}><FaLock size={10} /> {busy ? "Closing…" : "Close session"}</button>
+        </>
+      ) : (
+        <>
+          <button type="button" onClick={() => printSessionReport(session, data, company)} disabled={!s} className={footerBtn}><FaPrint size={10} /> Print {session.status === "closed" ? "Z-Read" : "X-Read"}</button>
+          <button type="button" onClick={onClose} className={footerBtn}>Done</button>
+        </>
+      )}
+    >
+      {isLoading || !s ? (
+        <div className="py-10 text-center"><MilikLoader size="md" /></div>
+      ) : (
+        <div className="space-y-2 text-xs">
+          <p className="text-slate-600">
+            {session.till?.name || "Till"} · {session.location?.name || "-"} · {personName(session.openedBy)} · opened {fmtDateShort(session.openedAt)} {fmtTime(session.openedAt)}
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Section title="Takings">
+              {row("Sales", s.salesCount)}
+              {row("Cash", fmtAmt(s.cashSales))}
+              {row("M-Pesa", fmtAmt(s.mpesaSales))}
+              {row("Card", fmtAmt(s.cardSales))}
+              {row("Credit", fmtAmt(s.creditSales))}
+              {Object.entries(s.otherSales || {}).map(([m, v]) => <React.Fragment key={m}>{row(payLabel(m), fmtAmt(v))}</React.Fragment>)}
+              {row("Total", fmtAmt(s.totalSales), true)}
+              {s.voidCount > 0 && row("Voided sales", s.voidCount)}
+            </Section>
+            <Section title="Cash drawer">
+              {row("Opening float", fmtAmt(s.openingFloat))}
+              {row("Cash sales", fmtAmt(s.cashSales))}
+              {row("Cash in", fmtAmt(s.totalCashIn))}
+              {row("Cash out", `-${fmtAmt(s.totalCashOut)}`)}
+              {row("Expected in drawer", fmtAmt(expected), true)}
+              {s.countedCash !== undefined && (
+                <>
+                  {row("Counted", fmtAmt(s.countedCash))}
+                  <div className={`flex justify-between py-0.5 font-black ${diffTone(s.cashVariance)}`}><span>Difference</span><span className="tabular-nums">{signed(s.cashVariance)}</span></div>
+                </>
+              )}
+            </Section>
           </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <AppSelect value={locationFilter} onChange={(v) => { setLocationFilter(v ?? ""); setPage(1); }} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="All Locations" clearable size="sm" />
-            <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={[{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }]} placeholder="All Statuses" clearable size="sm" />
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[1080px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Session #</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Location</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Till</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Cashier</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Opened</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Closed</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Float</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Sales</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Total</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Variance</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2"></th>
-              </tr>
-              {stale && <TableProgressBar colSpan={13} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={13} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={13} className="px-3 py-14 text-center">
-                    <FaCashRegister className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">No sessions found</p>
-                    <p className="mt-0.5 text-xs text-slate-400">Sessions are created when a cashier opens the POS Terminal on a till.</p>
-                  </td>
-                </tr>
-              ) : displayRows.map((s) => {
-                const isSelected = selectedIds.has(s._id);
-                return (
-                  <tr key={s._id}
-                    onClick={() => toggleOne(s._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(s._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2 font-mono font-bold text-[#0B3B2E]">{s.sessionNumber || "—"}</td>
-                    <td className="px-3 py-2 text-slate-700">{s.location?.name || "—"}</td>
-                    <td className="px-3 py-2 font-semibold text-slate-700">{s.till?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-600">{s.openedBy?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{fmtDateTime(s.openedAt)}</td>
-                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{fmtDateTime(s.closedAt)}</td>
-                    <td className="px-3 py-2 text-right text-slate-600">{formatMoney(s.openingFloat)}</td>
-                    <td className="px-3 py-2 text-right text-slate-600">{s.salesCount ?? 0}</td>
-                    <td className="px-3 py-2 text-right font-bold text-slate-800">
-                      <div>{formatMoney(s.totalSales)}</div>
-                      {(s.totalCash > 0 || s.totalMpesa > 0 || s.totalCard > 0) && (
-                        <div className="mt-0.5 space-y-0.5 font-normal text-slate-400">
-                          {s.totalCash  > 0 && <div>Cash {formatMoney(s.totalCash)}</div>}
-                          {s.totalMpesa > 0 && <div>M-Pesa {formatMoney(s.totalMpesa)}</div>}
-                          {s.totalCard  > 0 && <div>Card {formatMoney(s.totalCard)}</div>}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      {s.status === "closed" ? (
-                        <span className={`font-bold ${s.cashVariance === 0 ? "text-slate-500" : s.cashVariance < 0 ? "text-red-600" : "text-emerald-600"}`}>
-                          {s.cashVariance > 0 ? "+" : ""}{formatMoney(s.cashVariance ?? 0)}
-                        </span>
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2"><StatusBadge status={s.status} map={STATUS_BADGE} /></td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      {s.status === "open" && (
-                        <button
-                          type="button"
-                          onClick={() => openClose(s)}
-                          className="border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600 hover:bg-red-100"
-                        >
-                          Close
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          {closing && (
+            <Section title="Count the drawer">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                <Field label="Cash counted" required>
+                  <CurrencyInput autoFocus value={counted} onChange={(e) => setCounted(e.target.value)} />
+                </Field>
+                <Field label="Difference">
+                  <div className={`flex h-7 items-center border border-slate-200 bg-slate-50 px-2.5 text-sm font-black tabular-nums ${diff === null ? "text-slate-400" : diffTone(diff)}`}>
+                    {diff === null ? "-" : `${signed(diff)} ${diff < 0 ? "short" : diff > 0 ? "over" : ""}`}
+                  </div>
+                </Field>
+                <Field label="Notes" className="col-span-2">
+                  <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. why the cash is short" />
+                </Field>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-600">Any difference is booked to Cash Short / Over when you close.</p>
+            </Section>
+          )}
         </div>
+      )}
+    </Modal>
+  );
+};
 
+const POSSessions = () => {
+  const company = useSelector(selectCurrentCompany);
+  const business = activeBusinessId(company);
+  const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
+  const [modal, setModal] = useState(null); // { session, closing }
+
+  const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
+  useChangeEffect(() => setPage(1), [filters.location, filters.status, filters.from, filters.to, pageSize]);
+
+  const params = useMemo(() => (business ? {
+    business,
+    location: filters.location || undefined,
+    status: filters.status || undefined,
+    from: filters.from || undefined,
+    to: filters.to || undefined,
+    page,
+    limit: pageSize,
+  } : null), [business, filters.location, filters.status, filters.from, filters.to, page, pageSize]);
+  const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.sessions(p, opts).then(toPage), []);
+  const onError = useCallback(() => toast.error("Could not load sessions"), []);
+  const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+
+  const { data: locations = [] } = useQuery({
+    queryKey: ["inv-locations-ref", business],
+    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
+    enabled: !!business,
+    staleTime: 5 * 60_000,
+  });
+  const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
+
+  const renderRow = useCallback((s) => {
+    const open = s.status === "open";
+    return (
+      <>
+        <td className={`${cell} truncate font-bold text-slate-900`}>{s.sessionNumber || "-"}</td>
+        <td className={`${cell} truncate normal-case`}>
+          <span className="font-semibold text-slate-900">{s.till?.name || "No till"}</span>
+          <span className="ml-1.5 text-slate-500">· {s.location?.name || "-"}</span>
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>{personName(s.openedBy)}</td>
+        <td className={`${cell} truncate text-slate-600`}>{fmtDateShort(s.openedAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.openedAt)}</span></td>
+        <td className={`${cell} truncate text-slate-600`}>{s.closedAt ? <>{fmtDateShort(s.closedAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.closedAt)}</span></> : "-"}</td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{s.salesCount ?? 0}</td>
+        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`} title={open ? "Live: still trading" : undefined}>
+          {open && <span className="mr-1.5 text-[10px] font-semibold normal-case text-emerald-700">Live</span>}{fmtAmt(s.totalSales)}
+        </td>
+        <td className={`${cell} text-right font-semibold tabular-nums ${open ? "" : diffTone(s.cashVariance)}`}>{open ? "" : signed(s.cashVariance || 0)}</td>
+        <td className={cellLast}><Pill tone={open ? "green" : "slate"}>{open ? "Open" : "Closed"}</Pill></td>
+      </>
+    );
+  }, []);
+
+  const renderActions = useCallback((s) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Reading (X-read)" onClick={() => setModal({ session: s, closing: false })} className={actionBtn}><FaFileAlt size={11} /></button>
+      {s.status === "open" && <button type="button" title="Count the drawer and close" onClick={() => setModal({ session: s, closing: true })} className={actionBtn}><FaLock size={11} /></button>}
+    </div>
+  ), []);
+
+  const hasFilters = Object.values(filters).some(Boolean);
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Sessions" value={total.toLocaleString()} />
+        {summary && <ListToolbar.Stat label="Open" value={summary.open} />}
+        {summary && <ListToolbar.Stat label="Takings" value={`KES ${fmtAmt(summary.sales)}`} title="Closed sessions in this filter" />}
+        {summary && <ListToolbar.Stat label="Till difference" value={signed(summary.variance)} tone={summary.variance < 0 ? "warn" : "neutral"} title="Net cash short (−) or over (+) across closed sessions" />}
+        <ListToolbar.Divider />
+        <AppSelect value={filters.location} onChange={(v) => setF("location", v ?? "")} options={locationOptions} placeholder="All locations" clearable compact />
+        <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
+        <ListToolbar.DateRange from={filters.from} to={filters.to} onChange={({ from, to }) => setFilters((p) => ({ ...p, from, to }))} />
+        {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={loading && rows.length === 0}
+          refreshing={loading && rows.length > 0}
+          tableFixed
+          minWidth="1040px"
+          actionsWidth="80px"
+          empty={hasFilters ? "No sessions match these filters." : "No sessions yet. A session starts when a cashier opens a till on the POS terminal."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+        />
         <PaginationBar
-          page={page} pages={pages} total={total} pageSize={pageSize}
+          page={page}
+          pages={pages}
+          total={total}
+          label="sessions"
+          pageSize={pageSize}
           onPageChange={setPage}
-          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
+          onPageSizeChange={setPageSize}
           loading={loading}
+          onPrefetch={prefetchPage}
         />
       </div>
 
-      {showClose && closing && (
-        <Modal
-          title={`Close Session — ${closing.sessionNumber}`}
-          onClose={() => setShowClose(false)}
-          footer={
-            <>
-              <button type="button" onClick={() => setShowClose(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
-              <button type="button" onClick={handleClose} className="bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800">
-                Close Session
-              </button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <p className="text-xs text-slate-600">
-              Location: <strong>{closing.location?.name}</strong> · Cashier: <strong>{closing.openedBy?.name}</strong>
-            </p>
-            <p className="text-xs text-slate-600">
-              Sales: <strong>{closing.salesCount ?? 0}</strong> · Total: <strong>{formatMoney(closing.totalSales)}</strong>
-            </p>
-            <div>
-              <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Closing Float (KES)</label>
-              <input
-                type="number" min="0" step="0.01" value={closingFloat}
-                onChange={(e) => setClosingFloat(e.target.value)} placeholder="0.00"
-                className="h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
-              />
-            </div>
-          </div>
-        </Modal>
+      {modal && (
+        <SessionModal
+          session={modal.session}
+          closing={modal.closing}
+          onClose={() => setModal(null)}
+          onClosed={() => { setModal(null); reload(); }}
+        />
       )}
     </InventoryShell>
   );

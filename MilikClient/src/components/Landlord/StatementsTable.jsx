@@ -12,6 +12,7 @@ import {
   FaTrash,
   FaFileAlt,
 } from "react-icons/fa";
+import MilikLoader from "../common/MilikLoader";
 
 const MILIK_GREEN = "#0B3B2E";
 
@@ -112,7 +113,7 @@ const StatementsTable = ({
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-14 text-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-[#D7E0DB] border-t-[#0B3B2E]" />
+        <MilikLoader size="lg" />
         <p className="mt-3 text-sm font-medium text-gray-600">Loading {termLandlord} statements...</p>
       </div>
     );

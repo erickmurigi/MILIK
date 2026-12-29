@@ -12,6 +12,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 import { printTabularList } from "../../utils/printList";
 import { toast } from "react-toastify";
+import { fmtDate } from "../../utils/dates";
 
 const startOfMonthISO = () => {
   const now = new Date();
@@ -96,7 +97,7 @@ const CarWashServiceReport = () => {
     const fmt = (v) => `KES ${Number(v || 0).toLocaleString()}`;
     const printed = printTabularList({
       title: "Service Performance Report",
-      subtitle: `Period: ${applied.from} to ${applied.to}${applied.category ? ` · Category: ${applied.category}` : ""}`,
+      subtitle: `Period: ${fmtDate(applied.from)} to ${fmtDate(applied.to)}${applied.category ? ` · Category: ${applied.category}` : ""}`,
       company: currentCompany,
       summaryItems: [["Service types", String(serviceCount)], ["Total jobs", String(totalJobs)], ["Total revenue", fmt(totalRevenue)], ["Avg / job", fmt(avgJobValue)]],
       columns: [

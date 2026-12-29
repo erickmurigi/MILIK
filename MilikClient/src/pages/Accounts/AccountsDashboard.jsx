@@ -12,6 +12,7 @@ import { getAccountsDashboard } from "../../redux/apiCalls";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import { getDataVersion } from "../../utils/dataVersion";
 import { formatMoney } from "../../utils/money";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const PERIODS = [
   { key: "year", label: "This year" },
@@ -150,7 +151,7 @@ const AccountsDashboard = () => {
       }
     >
       <div className={SCROLL}>
-        {!data && <Note>Loading…</Note>}
+        {!data && <Note><MilikLoader size="md" /></Note>}
         {data?.todo.length === 0 && (
           <p className="flex items-center gap-2 px-3 py-3 text-[11px] font-bold text-emerald-700"><FaCheckCircle className="shrink-0" /> All clear. Nothing is waiting.</p>
         )}
@@ -170,7 +171,7 @@ const AccountsDashboard = () => {
   const largest = (title, rows, total) => (
     <DashboardCard title={`${title} · ${periodLabel}`} className={PANEL} right={<span className="text-[11px] font-extrabold tabular-nums text-[#0B3B2E]">{period ? plain(total) : ""}</span>}>
       <div className={SCROLL}>
-        {!period && <Note>Loading…</Note>}
+        {!period && <Note><MilikLoader size="md" /></Note>}
         {period && rows.length === 0 && <Note>Nothing recorded {periodLabel}.</Note>}
         {period && rows.map((row) => (
           <Line
@@ -288,7 +289,7 @@ const AccountsDashboard = () => {
                   </div>
                 )}
                 <div className={`${SCROLL} pt-1`}>
-                  {!cash && <Note>Loading…</Note>}
+                  {!cash && <Note><MilikLoader size="md" /></Note>}
                   {cashParts.map((p) => <Line key={p.key} label={p.label} value={p.amount} color={p.color} hint={p.hint} />)}
                 </div>
               </DashboardCard>
@@ -301,14 +302,14 @@ const AccountsDashboard = () => {
               {largest("Top expenses", period?.topExpenses, period?.expenses)}
               <DashboardCard title="To collect & to pay" className={PANEL}>
                 <div className={SCROLL}>
-                  {!data && <Note>Loading…</Note>}
+                  {!data && <Note><MilikLoader size="md" /></Note>}
                   {data && owed("To collect", data.toCollect, "total")}
                   {data && owed("To pay", data.toPay, "amount")}
                 </div>
               </DashboardCard>
               <DashboardCard title="Cash & bank accounts" className={PANEL} right={<DashboardLinkButton onClick={() => navigate("/accounts/bank-reconciliation")}>Reconcile →</DashboardLinkButton>}>
                 <div className={SCROLL}>
-                  {!cash && <Note>Loading…</Note>}
+                  {!cash && <Note><MilikLoader size="md" /></Note>}
                   {cash?.accounts.length === 0 && <Note>No cash or bank accounts yet.</Note>}
                   {cash?.accounts.map((a) => (
                     <Line

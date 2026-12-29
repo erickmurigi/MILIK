@@ -73,7 +73,8 @@ const formatDateTime = (value) => {
   return `${d.toLocaleDateString("en-GB")} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
 // Bump when the printed layout changes, so PDFs already rendered to the disk cache are redrawn
-const PDF_LAYOUT_VERSION = "3";
+// bump whenever the printed layout changes, so cached PDFs from the old layout are not served again
+const PDF_LAYOUT_VERSION = "4";
 
 const buildStatementPeriodLabel = (workspace = {}, statement = {}) => {
   const explicit =
@@ -1019,6 +1020,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
     } = await buildStatementPrintModel(statement, statementId, businessId);
     const businessLogoEmbed = businessLogo ? await fetchLogoDataUri(businessLogo) : "";
 
+    const isProvisional = statementTypeOf(statement) === "provisional";
     const scheduleRowsHtml = rows
       .map((row) => {
         // An empty vacant unit prints "-" like the screen; any row with money on it prints its figures
@@ -1046,7 +1048,6 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
       })
       .join("");
 
-    const isProvisional = statementTypeOf(statement) === "provisional";
     const html = `<!DOCTYPE html>
     <html>
       <head>
@@ -1056,7 +1057,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
           ${BASE_CSS}
           @page { size: A4 landscape; margin: 8mm 6mm; }
           * { box-sizing: border-box; }
-          body { margin: 0; padding: 0; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #111827; background: #ffffff; font-size: 9px; }
+          body { margin: 0; padding: 0; font-family: "Inter", "Segoe UI", Arial, sans-serif; color: #111827; background: #ffffff; font-size: 9px; }
           .sheet { width: 100%; max-width: 285mm; margin: 0 auto; }
           .type-note { text-align: center; font-size: 8px; color: #64748b; margin: -2px 0 6px; }
           .provisional-mark { position: fixed; top: 42%; left: 0; right: 0; text-align: center; transform: rotate(-24deg); font-size: 96px; font-weight: 800; letter-spacing: .12em; color: rgba(248, 90, 0, 0.08); pointer-events: none; z-index: 0; }
@@ -1064,25 +1065,26 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
           .header-table td { vertical-align: top; }
           .brand-cell { width: 78px; padding-right: 10px; }
           .brand-logo { width: 62px; height: 62px; object-fit: contain; }
-          .brand-fallback { width: 62px; height: 62px; background: #0B3B2E; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 900; border-radius: 6px; }
+          .brand-fallback { width: 62px; height: 62px; background: #0B3B2E; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
           .business-name { font-size: 18px; font-weight: 900; margin: 0 0 2px; color: #0B3B2E; letter-spacing: -0.3px; }
           .business-line { margin: 1px 0; color: #374151; font-size: 8.5px; }
           .accent-bar { height: 2px; background: #0B3B2E; border-radius: 1px; margin: 6px 0 8px; }
           .statement-title { text-align: center; font-size: 12px; font-weight: 900; margin: 6px 0 3px; text-transform: uppercase; color: #0B3B2E; letter-spacing: 0.04em; }
           .statement-subtitle { text-align: center; margin-bottom: 8px; font-size: 8.5px; color: #4b5563; }
-          .meta-box { border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 8px; margin-bottom: 8px; background: #f9fafb; display: flex; justify-content: space-between; align-items: flex-start; }
+          .meta-box { border: 1px solid #e5e7eb; padding: 5px 8px; margin-bottom: 8px; background: #f9fafb; display: flex; justify-content: space-between; align-items: flex-start; }
           .meta-block {}
           .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 0; }
           .meta-table td { padding: 1px 4px; vertical-align: top; border: none; }
-          .meta-label { width: 70px; font-weight: 800; text-transform: uppercase; font-size: 8px; color: #6b7280; letter-spacing: 0.08em; }
+          .meta-label { width: 110px; font-weight: 800; text-transform: uppercase; font-size: 8px; color: #6b7280; letter-spacing: 0.08em; }
           .meta-value { font-weight: 700; font-size: 9px; color: #111827; }
           .period-cell { text-align: right; font-weight: 700; white-space: nowrap; font-size: 8.5px; color: #374151; }
-          .period-badge { display: inline-block; background: #0B3B2E; color: #fff; padding: 2px 8px; border-radius: 3px; font-size: 8px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 3px; }
-          .section-title { margin: 8px 0 4px; font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.06em; color: #0B3B2E; border-bottom: 2px solid #0B3B2E; padding-bottom: 2px; }
+          .period-badge { display: inline-block; background: #0B3B2E; color: #fff; padding: 2px 8px; font-size: 8px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 3px; }
+          .section-title { margin: 12px 0 5px; font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #0B3B2E; border-bottom: 1.5px solid #0B3B2E; padding-bottom: 3px; }
           .memo-note { margin: 3px 0 0; font-size: 7.5px; color: #6b7280; font-style: italic; }
           table { width: 100%; border-collapse: collapse; }
-          th, td { border: 1px solid #d1d5db; padding: 3px 4px; vertical-align: middle; }
-          th { background: #f3f4f6; font-weight: 700; }
+          th, td { border: 1px solid #e5e7eb; padding: 3px 4px; vertical-align: middle; }
+          th { background: #f4f7f5; color: #0B3B2E; font-weight: 700; font-size: 7px; text-transform: uppercase; letter-spacing: 0.06em; }
+          .num { font-variant-numeric: tabular-nums; }
           .num { text-align: right; white-space: nowrap; }
           .center { text-align: center; }
           .muted { color: #6b7280; }
@@ -1090,20 +1092,30 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
           .statement-table { font-size: 7.5px; table-layout: fixed; }
           .statement-table th, .statement-table td { padding: 2px 3px; word-break: break-word; }
           .statement-table thead tr:first-child th { text-align: center; }
-          .totals-row td { font-weight: 700; background: #f9fafb; }
+          .totals-row td { font-weight: 700; background: #f4f7f5; border-top: 1.5px solid #111827; }
+          /* small tables: short columns shrink to fit, the description / tenant column takes the rest */
+          .simple-table th { width: 1%; white-space: nowrap; text-align: left; }
+          .simple-table th.grow { width: auto; }
+          .simple-table th.num { text-align: right; }
+          .simple-table td { padding: 3px 6px; }
+          .simple-table td:first-child { white-space: nowrap; }
+          .simple-table tfoot td { font-weight: 700; background: #f4f7f5; }
           .two-col { width: 100%; border-collapse: collapse; margin-top: 8px; }
           .two-col > tbody > tr > td { width: 50%; vertical-align: top; border: none; padding: 0; }
           .two-col > tbody > tr > td:first-child { padding-right: 6px; }
           .two-col > tbody > tr > td:last-child { padding-left: 6px; }
           .summary-head { background: #0B3B2E; color: #ffffff; }
-          .summary-head th { background: #0B3B2E; color: #ffffff; }
+          .summary-head th { background: #0B3B2E; color: #ffffff; font-size: 8px; letter-spacing: 0.1em; }
           .summary-table td, .summary-table th { padding: 4px 5px; }
+          .summary-table { width: 62%; }
+          /* the closing notes and the footer travel together, so a page never holds just the footer */
+          .endblock { break-inside: avoid; page-break-inside: avoid; }  /* a ledger width: label and figure stay close enough to read across */
           .summary-table .label { font-weight: 700; }
           .summary-table .final-row td { font-weight: 700; font-size: 10px; background: #f0faf5; }
-          .summary-section td { background: #f1f5f9; font-size: 7.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em; color: #475569; padding: 5px 5px 3px; border-top: 1px solid #e2e8f0; }
+          .summary-section td { background: #f4f7f5; font-size: 7.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #475569; padding: 5px 5px 3px; border-top: 1px solid #e2e8f0; }
           .summary-subtotal td { border-top: 1px solid #e2e8f0; font-weight: 700; color: #374151; }
           .summary-transfer td { font-weight: 800; font-size: 10.5px; background: #EDF5F1; color: #0B3B2E; border-top: 2px solid #0B3B2E; }
-          .summary-total td { font-weight: 900; font-size: 11px; background: #0B3B2E; color: #ffffff; }
+          .summary-total td { font-weight: 700; font-size: 11px; background: #0B3B2E; color: #ffffff; }
           .negative { color: #991b1b; }
           .footnote { margin-top: 8px; font-size: 7.5px; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 4px; }
 
@@ -1132,25 +1144,27 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
           ${letterheadHtml(
             { ...(statement.business || {}), logo: businessLogoEmbed || "" },
             {
-              kicker: isSelfManaged ? "Property Performance Statement" : "Landlord Statement",
-              title: statement.statementNumber || "Statement",
-              meta: [["Generated", formatDate(statement.generatedAt || statement.updatedAt || new Date())], ["Period", statementPeriodLabel]],
+              title: isSelfManaged ? "Property Statement" : "Landlord Statement",
+              meta: [
+                ["Statement no.", statement.statementNumber || "—"],
+                ["Period", statementPeriodLabel],
+                ["Generated", formatDate(statement.generatedAt || statement.updatedAt || new Date())],
+              ],
+              status: { label: statementTypeTitle(statement), tone: isProvisional ? "warning" : "success" },
               printed: false,
             }
           )}
 
           ${isProvisional ? `<div class="provisional-mark">PROVISIONAL</div>` : ""}
-          <div class="statement-title">${esc(statementTypeTitle(statement).toUpperCase())}</div>
           ${isProvisional
             ? `<div class="type-note">As at ${esc(formatDateTime(statement.generatedAt || statement.updatedAt || new Date()))} · a preview, subject to change. Nothing has been paid or closed on it.</div>`
             : `<div class="type-note">Covers everything recorded up to ${esc(formatDateTime(statement.periodEnd))}. Anything recorded after that appears on the next statement.</div>`}
-          <div class="statement-subtitle">${isSelfManaged ? "Monthly income, expenses and occupancy record" : "Property management schedule and settlement summary"}</div>
 
           <table class="meta-table" style="margin-bottom:8px">
             <tr>
               <td class="meta-label">Landlord / Owner</td>
               <td class="meta-value">${esc(landlordName)}</td>
-              <td class="period-cell" style="font-weight:800;color:#0B3B2E">PERIOD: ${esc(statementPeriodLabel)}</td>
+              <td></td>
             </tr>
             ${statement.landlord?.taxPin ? `<tr>
               <td class="meta-label">Landlord KRA PIN</td>
@@ -1210,7 +1224,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
               <div class="section-title">Additions</div>
               <table class="simple-table">
                 <thead>
-                  <tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr>
+                  <tr><th>Date</th><th class="grow">Description</th><th class="num">Amount</th></tr>
                 </thead>
                 <tbody>${renderSimpleRows(additionRows, "No additions posted in this period")}</tbody>
                 <tfoot>
@@ -1221,7 +1235,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
               <div class="section-title">Expenses & Deductions</div>
               <table class="simple-table">
                 <thead>
-                  <tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr>
+                  <tr><th>Date</th><th class="grow">Description</th><th class="num">Amount</th></tr>
                 </thead>
                 <tbody>${renderSimpleRows(expenseRows, "No expenses or deductions posted in this period")}</tbody>
                 <tfoot>
@@ -1236,7 +1250,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
                 ? `<p style="font-size:9px;color:#64748b;padding:6px 0;">No payments collected directly by landlord this period.</p>`
                 : `<table class="simple-table">
                 <thead>
-                  <tr><th>Date</th><th>Unit</th><th>Tenant</th><th>Type</th><th>Reference</th><th class="num">Amount</th></tr>
+                  <tr><th>Date</th><th>Unit</th><th class="grow">Tenant</th><th>Type</th><th>Reference</th><th class="num">Amount</th></tr>
                 </thead>
                 <tbody>
                   ${directToLandlordRows.map((r) => `
@@ -1261,7 +1275,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
               ${earlyPayoutRows.length > 0 ? `
                 <div class="section-title" style="color:#92400e;border-color:#92400e;">Early Payouts to Landlord</div>
                 <table class="simple-table">
-                  <thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr></thead>
+                  <thead><tr><th>Date</th><th class="grow">Description</th><th class="num">Amount</th></tr></thead>
                   <tbody>${renderSimpleRows(earlyPayoutRows, "No early payouts in this period")}</tbody>
                   <tfoot><tr><td colspan="2" class="num">Total</td><td class="num">${formatCurrency(totalEarlyPayouts)}</td></tr></tfoot>
                 </table>` : ""}
@@ -1269,7 +1283,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
               ${advanceRecoveryRows.length > 0 ? `
                 <div class="section-title" style="color:#991b1b;border-color:#991b1b;">Advance Recoveries</div>
                 <table class="simple-table">
-                  <thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr></thead>
+                  <thead><tr><th>Date</th><th class="grow">Description</th><th class="num">Amount</th></tr></thead>
                   <tbody>${renderSimpleRows(advanceRecoveryRows, "No advance recoveries in this period")}</tbody>
                   <tfoot><tr><td colspan="2" class="num">Total</td><td class="num">${formatCurrency(totalAdvanceRecoveries)}</td></tr></tfoot>
                 </table>` : ""}
@@ -1278,7 +1292,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
                 <div class="section-title">Deposits You Now Hold</div>
                 <table class="simple-table">
                   <thead>
-                    <tr><th>#</th><th>Description</th><th class="num">Amount</th></tr>
+                    <tr><th>#</th><th class="grow">Description</th><th class="num">Amount</th></tr>
                   </thead>
                   <tbody>
                     ${depositSettlementAdditionRows.map((item, i) => `
@@ -1371,6 +1385,7 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
             </td>
           </tr></tbody></table>
 
+          <div class="endblock">
           ${settlement.isNegative ? `
           <div style="margin-top:18px;padding:10px 14px;border-left:3px solid #b91c1c;background:#fef2f2;">
             <div style="font-size:8px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#b91c1c;margin-bottom:5px;">Action Required</div>
@@ -1385,8 +1400,8 @@ export const generateStatementPdf = async (statementId, businessId, { statement:
             <div style="font-size:9px;color:#1e293b;white-space:pre-line;line-height:1.55;">${esc(statement.notes)}</div>
           </div>` : ""}
 
-          <div class="footnote">Generated from MILIK statement workspace. This print layout is kept compact and wide so schedule columns fit within the in-system print preview and downloaded PDF.</div>
           ${footerHtml(statement.business || {}, { left: `${businessName} · ${statement.statementNumber || ""}` })}
+          </div>
         </div>
       </body>
     </html>`;

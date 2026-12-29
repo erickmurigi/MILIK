@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FaDownload, FaPrint, FaTimes } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { saleApi } from "../../services/propertySaleApi";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const KEYFRAMES = `
   @keyframes mlkRepPdfIn  { from { opacity:0; transform:scale(0.97) } to { opacity:1; transform:scale(1) } }
@@ -142,10 +143,7 @@ export default function SaleReportPdfModal({ open, reportId, title, params, onCl
         <div className="relative min-h-0 flex-1 bg-slate-900 p-3">
           {(phase === "loading" || (blobUrl && !iframeLoaded)) && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 bg-slate-900">
-              <div className="relative h-10 w-10">
-                <div className="absolute inset-0 animate-spin" style={{ border: "3px solid rgba(255,255,255,0.08)", borderTopColor: "#4ade80", borderRightColor: "#86efac", animationDuration: "0.9s" }} />
-                <div className="absolute inset-[9px] animate-spin" style={{ border: "2px solid rgba(255,255,255,0.08)", borderBottomColor: "#4ade80", borderLeftColor: "#86efac", animationDuration: "0.6s", animationDirection: "reverse" }} />
-              </div>
+              <MilikLoader size="lg" onDark />
               <div className="flex flex-col items-center gap-1">
                 <p className="text-[11px] font-semibold text-white/50">{phase === "loading" ? "Generating PDF…" : "Loading preview…"}</p>
                 {phase === "loading" && <ElapsedTimer />}

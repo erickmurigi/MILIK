@@ -11,6 +11,7 @@ import DashboardCard, { DashboardStatCard } from '../../components/Dashboard/Das
 import StatusBadge from '../../components/common/StatusBadge';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const Card = DashboardCard;
 const StatCard = DashboardStatCard;
@@ -117,7 +118,7 @@ export default function HRDashboard() {
           {loading ? (
             <div className="flex h-40 items-center justify-center">
               <div className="text-center">
-                <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent mx-auto mb-2"/>
+                <MilikLoader size="md" className="mx-auto mb-2" />
                 <p className="text-xs text-slate-400">Loading HR summary…</p>
               </div>
             </div>

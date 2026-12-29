@@ -17,6 +17,7 @@ import StatusBadge from "../../components/common/StatusBadge";
 
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import MilikLoader from "../../components/common/MilikLoader";
 
 const SERVICE_STATUS_MAP = {
   active: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -373,7 +374,7 @@ const CarWashServices = () => {
           {mobileStale && <TableProgressBar />}
           <div className={`divide-y divide-slate-200 ${mobileStale ? STALE_BODY_CLASS : ""}`}>
           {mobileSpinner ? (
-            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}>Loading…</p>
+            <p className={`px-3 py-10 text-center text-xs font-semibold text-slate-400 ${mobileSpinnerVisible ? "" : "invisible"}`}><MilikLoader size="md" /></p>
           ) : mobileRows.length ? mobileRows.map((row) => {
             const tiers = Array.isArray(row.pricingTiers) ? row.pricingTiers : [];
             const expanded = expandedIds.has(row._id);

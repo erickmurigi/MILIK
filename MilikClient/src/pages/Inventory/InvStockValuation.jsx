@@ -1,130 +1,124 @@
-import React, { useMemo } from "react";
-import { useTabState } from "../../hooks/useTabState";
+import React, { useCallback, useMemo } from "react";
+import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
-import { FaBoxes, FaRedoAlt } from "react-icons/fa";
+import { FaPrint, FaRedoAlt } from "react-icons/fa";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi, formatMoney } from "../../services/inventoryApi";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import AppSelect from "../../components/common/AppSelect";
+import { useTabState } from "../../hooks/useTabState";
+import { inventoryApi, normalizeList } from "../../services/inventoryApi";
+import { cell, cellLast } from "./invUi";
+import { activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
+import { printInvList } from "./invPrint";
 
-const EMPTY_ROWS = [];
+const NS = "/inventory/valuation";
+const COLUMNS = [
+  { label: "Product" },
+  { label: "SKU", width: "14%" },
+  { label: "On hand", align: "right", width: "14%" },
+  { label: "Avg cost", align: "right", width: "14%" },
+  { label: "Value", align: "right", width: "16%" },
+];
 
+// Stock on hand × weighted average cost, per location — the figure the Inventory (1300) account carries.
 const InvStockValuation = () => {
-  const [locFilter, setLocFilter] = useTabState("/inventory/valuation:locFilter", "");
+  const company = useSelector(selectCurrentCompany);
+  const business = activeBusinessId(company);
+  const [location, setLocation] = useTabState(`${NS}:location`, "");
+  const [search, setSearch] = useTabState(`${NS}:search`, "");
 
   const { data: locations = [] } = useQuery({
-    queryKey: ['inv-locations-ref'],
-    queryFn: async () => {
-      const data = await inventoryApi.listLocations({ active: true });
-      return Array.isArray(data) ? data : (data?.data ?? []);
-    },
+    queryKey: ["inv-locations-ref", business],
+    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
+    enabled: !!business,
     staleTime: 5 * 60_000,
   });
+  const { data, isFetching, refetch } = useQuery({
+    queryKey: ["inv-stock-valuation", business, location],
+    queryFn: ({ signal }) => inventoryApi.getValuation({ location: location || undefined }, { signal }),
+    enabled: !!business,
+    placeholderData: (prev) => prev,
+  });
+  // the helper unwraps to the rows; grandTotal is recomputed from them
+  const allRows = useMemo(() => normalizeList(data, "data"), [data]);
+  const rows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? allRows.filter((r) => `${r.product?.name} ${r.product?.sku || ""}`.toLowerCase().includes(q)) : allRows;
+  }, [allRows, search]);
+  const totalValue = useMemo(() => rows.reduce((s, r) => s + Number(r.totalValue || 0), 0), [rows]);
+  const productCount = useMemo(() => new Set(rows.map((r) => String(r.product?._id))).size, [rows]);
+  const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
-  const { data: valuationData, isLoading: loading, refetch } = useQuery({
-    queryKey: ['inv-stock-valuation', locFilter],
-    queryFn: async () => {
-      const res = await inventoryApi.getValuation({ location: locFilter || undefined });
-      const rows = Array.isArray(res) ? res : (res?.data ?? []);
-      const grandTotal = res?.grandTotal ?? rows.reduce((s, r) => s + (r.totalValue || 0), 0);
-      return { rows, grandTotal };
-    },
+  const renderRow = useCallback((r) => (
+    <>
+      <td className={`${cell} truncate normal-case font-semibold text-slate-900`}>{r.product?.name || "-"}</td>
+      <td className={`${cell} truncate normal-case text-slate-600`}>{r.product?.sku || "-"}</td>
+      <td className={`${cell} text-right tabular-nums text-slate-900`}>{fmtQty(r.balance)}<span className="ml-1 normal-case text-slate-500">{r.product?.unitOfMeasure}</span></td>
+      <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtAmt(r.unitCost)}</td>
+      <td className={`${cellLast} text-right font-bold tabular-nums text-slate-900`}>{fmtAmt(r.totalValue)}</td>
+    </>
+  ), []);
+  const renderGroup = useCallback((items, key) => (
+    <div className="flex w-full items-center gap-4 normal-case">
+      <span className="font-black text-slate-800">{key}<span className="ml-1.5 font-normal text-slate-500">· {items.length} product{items.length === 1 ? "" : "s"}</span></span>
+      <span className="ml-auto font-black tabular-nums text-slate-900">KES {fmtAmt(items.reduce((s, r) => s + Number(r.totalValue || 0), 0))}</span>
+    </div>
+  ), []);
+  const renderFooter = useCallback(() => (
+    <>
+      <td className={`${cell} font-black uppercase text-slate-900`} colSpan={4}>Total stock value</td>
+      <td className={`${cellLast} text-right font-black tabular-nums text-slate-900`}>{fmtAmt(totalValue)}</td>
+    </>
+  ), [totalValue]);
+
+  const print = () => printInvList({
+    title: "Stock Valuation",
+    subtitle: "Stock on hand × average cost",
+    company,
+    filters: [["Location", locationOptions.find((o) => o.value === location)?.label || "All locations"], ["Search", search]],
+    summaryItems: [["Stock value", `KES ${fmtAmt(totalValue)}`], ["Products", String(productCount)]],
+    columns: [
+      { label: "Product", value: (r) => r.product?.name || "-" },
+      { label: "SKU", value: (r) => r.product?.sku || "" },
+      { label: "On hand", align: "right", value: (r) => `${fmtQty(r.balance)} ${r.product?.unitOfMeasure || ""}`.trim() },
+      { label: "Avg cost", align: "right", value: (r) => fmtAmt(r.unitCost) },
+      { label: "Value (KES)", align: "right", bold: true, value: (r) => fmtAmt(r.totalValue), sum: (r) => Number(r.totalValue || 0), format: fmtAmt },
+    ],
+    rows,
+    groupBy: (r) => r.location?.name || "Unknown location",
+    noun: ["product", "products"],
+    groupNoun: ["location", "locations"],
   });
 
-  const rows = valuationData?.rows ?? EMPTY_ROWS;
-  // a location change empties `rows` while it loads: the last location's rows stay on screen, faded
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(rows, loading);
-  const grandTotal = valuationData?.grandTotal ?? 0;
-
-  const grouped = useMemo(() => displayRows.reduce((acc, row) => {
-    const key = row.location?._id || "unknown";
-    if (!acc[key]) acc[key] = { name: row.location?.name || "Unknown", rows: [], subtotal: 0 };
-    acc[key].rows.push(row);
-    acc[key].subtotal += row.totalValue || 0;
-    return acc;
-  }, {}), [displayRows]);
-
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Filter + action strip */}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-          <div className="flex items-baseline gap-4 text-[11px] font-bold uppercase tracking-wide text-slate-600">
-            <span>SKUs on Hand: <strong className="text-[#0B3B2E]">{rows.length}</strong></span>
-            <span>Stock Value: <strong className="text-[#0B3B2E]">{formatMoney(grandTotal)}</strong></span>
-          </div>
-          <AppSelect value={locFilter} onChange={(v) => setLocFilter(v ?? "")} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="All Locations" clearable size="sm" />
-          <div className="ml-auto flex items-center gap-1.5">
-            <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-              <FaRedoAlt className={loading ? "animate-spin" : ""} />
-            </button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[700px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
-              <tr>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Product</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">SKU</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Unit</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Balance</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Unit Cost</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Total Value</th>
-              </tr>
-              {stale && <TableProgressBar colSpan={6} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={6} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={6} className="px-3 py-14 text-center">
-                    <FaBoxes className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">No stock on hand</p>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      Receive stock via Purchase Orders or opening entries to see valuation here.
-                    </p>
-                  </td>
-                </tr>
-              ) : Object.values(grouped).map((group) => (
-                <React.Fragment key={group.name}>
-                  <tr className="bg-slate-100">
-                    <td colSpan={5} className="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
-                      {group.name}
-                    </td>
-                    <td className="px-3 py-1.5 text-right text-[10px] font-extrabold text-slate-600">
-                      {formatMoney(group.subtotal)}
-                    </td>
-                  </tr>
-                  {group.rows.map((row, i) => (
-                    <tr key={row.product?._id || i} className="border-b border-slate-100 hover:bg-slate-50">
-                      <td className="px-3 py-2 font-semibold text-slate-800">{row.product?.name || "—"}</td>
-                      <td className="px-3 py-2 font-mono text-[10px] text-slate-400">{row.product?.sku || "—"}</td>
-                      <td className="px-3 py-2 text-slate-500">{row.product?.unitOfMeasure || "—"}</td>
-                      <td className="px-3 py-2 text-right font-bold text-slate-800">{row.balance}</td>
-                      <td className="px-3 py-2 text-right text-slate-600">{formatMoney(row.unitCost)}</td>
-                      <td className="px-3 py-2 text-right font-extrabold text-[#0B3B2E]">{formatMoney(row.totalValue)}</td>
-                    </tr>
-                  ))}
-                </React.Fragment>
-              ))}
-            </tbody>
-            {rows.length > 0 && !loading && (
-              <tfoot>
-                <tr className="border-t-2 border-[#0B3B2E] bg-[#EDF5F1]">
-                  <td colSpan={5} className="px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-[#0B3B2E]">
-                    Grand Total
-                  </td>
-                  <td className="px-3 py-2 text-right text-sm font-extrabold text-[#0B3B2E]">
-                    {formatMoney(grandTotal)}
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Stock value" value={`KES ${fmtAmt(totalValue)}`} />
+        <ListToolbar.Stat label="Products" value={productCount} />
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[180px]" placeholder="Product or SKU…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <AppSelect value={location} onChange={(v) => setLocation(v ?? "")} options={locationOptions} placeholder="All locations" clearable compact />
+        {(search || location) && <ListToolbar.Button onClick={() => { setSearch(""); setLocation(""); }} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => refetch()} icon={FaRedoAlt} variant="outline" iconClassName={isFetching ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button onClick={print} icon={FaPrint} variant="outline" disabled={!rows.length}>Print</ListToolbar.Button>
+      </ListToolbar>
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={isFetching && !data}
+          refreshing={isFetching && !!data}
+          tableFixed
+          minWidth="720px"
+          groupBy={(r) => r.location?.name || "Unknown location"}
+          renderGroup={renderGroup}
+          empty={search ? "No products match your search." : "No stock on hand."}
+          renderRow={renderRow}
+          renderFooter={renderFooter}
+        />
       </div>
     </InventoryShell>
   );

@@ -63,7 +63,7 @@ export const generateManagementFeeInvoicePdf = async (statement) => {
     details: { heading: "Reference", rows: [["Statement ref", statement.sourceStatementNumber || "—"], ["Fee basis", basisLabel]] },
     table: {
       columns: [
-        { label: "Description", value: (r) => r.label },
+        { label: "Description", value: (r) => r.label, sub: () => periodRange },
         { label: `Amount (${currency})`, align: "right", value: (r) => r.amount },
       ],
       rows: [{ label: feeDescription, amount: fmtMoney(commissionNet) }],
@@ -72,7 +72,8 @@ export const generateManagementFeeInvoicePdf = async (statement) => {
       ...(commissionTax > 0
         ? [{ label: "Subtotal", value: money(commissionNet) }, { label: displayTaxRate ? `VAT (${displayTaxRate}%)` : "VAT", value: money(commissionTax) }]
         : []),
-      { label: "Total due", value: money(commissionGross), hero: true },
+      // already taken from the landlord payout, so nothing is "due"
+      { label: `Total fee, deducted (${currency})`, value: fmtMoney(commissionGross), hero: true },
     ],
     amountWords: { amount: commissionGross, currency },
     notes: [{ heading: "Note", text: "This management fee has been deducted from the landlord disbursement for the period shown above. No separate payment is required." }],

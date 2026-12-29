@@ -83,8 +83,15 @@ export default function HRPayrollRegister() {
     const ded = (label, fn, bold) => ({ label, align: 'right', value: (r) => fmtKES(fn(r)), tone: () => 'neg', bold });
     const printed = printTabularList({
       title: `Payroll Register — ${period?.label || ''}`,
-      subtitle: `Human Resource · Status: ${period?.status || ''} · ${rows.length} employees`,
+      subtitle: `Status: ${period?.status || '—'}`,
       company,
+      summaryItems: [
+        ['Employees', String(rows.length)],
+        ['Gross pay', fmtKES(totals.grossSalary)],
+        ['Deductions', fmtKES(totals.totalDeductions)],
+        ['PAYE', fmtKES(totals.paye)],
+        ['Net pay', fmtKES(totals.netSalary)],
+      ],
       columns: [
         { label: 'Emp No.', key: 'employeeNumber' },
         { label: 'Employee', bold: true, value: (r) => (r.designation ? `${r.name} (${r.designation})` : r.name) },

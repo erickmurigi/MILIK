@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import Spinner from "./Spinner";
+import MilikLoader from "./MilikLoader";
 import { FaChevronDown, FaChevronRight, FaSort, FaSortUp, FaSortDown } from "react-icons/fa";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "./TableProgressBar";
@@ -236,9 +236,8 @@ const MilikTable = React.memo(React.forwardRef(function MilikTable({
             <tr>
               <td colSpan={colCount} className="px-4 py-10 text-center">
                 {/* same height either way, so the delayed spinner doesn't shift the layout */}
-                <div className={`flex items-center justify-center gap-2 text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>
-                  <Spinner size="sm" />
-                  <span className="text-xs font-semibold">Loading…</span>
+                <div className={`flex items-center justify-center ${spinnerVisible ? "" : "invisible"}`}>
+                  <MilikLoader size="md" />
                 </div>
               </td>
             </tr>

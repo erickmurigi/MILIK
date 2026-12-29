@@ -128,7 +128,7 @@ const NoteModal = ({ invoiceId, type = 'credit', onClose, onDone }) => {
       )}
     >
       {!invoice ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-slate-400"><Spinner size="sm" /><span className="text-xs font-semibold">Loading invoice…</span></div>
+        <div className="flex items-center justify-center gap-2 py-8 text-slate-400"><Spinner size="md" /></div>
       ) : (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">

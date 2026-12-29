@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { essRequests } from '../../utils/essRequests';
 import { useESS } from '../../context/ESSContext';
 import './ESS.css';
+import MilikLoader from "../../components/common/MilikLoader";
 const fmtTime = (d) => d ? new Date(d).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : '—';
 
 export default function ESSDashboard() {
@@ -31,7 +32,7 @@ export default function ESSDashboard() {
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading) return <div className="ess-loading">Loading...</div>;
+  if (loading) return <div className="ess-loading"><MilikLoader size="md" /></div>;
 
   return (
     <div>

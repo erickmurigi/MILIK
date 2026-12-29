@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import InvCategory from "../models/InvCategory.js";
 import InvProduct from "../models/InvProduct.js";
 import { createError } from "../../../utils/error.js";
@@ -15,6 +16,14 @@ export const listCategories = async (req, res, next) => {
     }
 
     const categories = await InvCategory.find(filter).sort({ name: 1 }).lean();
+    if (req.query.withCounts === "1" && categories.length) {
+      const counts = await InvProduct.aggregate([
+        { $match: { business: new mongoose.Types.ObjectId(String(business)), category: { $in: categories.map((c) => c._id) } } },
+        { $group: { _id: "$category", products: { $sum: 1 } } },
+      ]);
+      const byId = new Map(counts.map((c) => [String(c._id), c.products]));
+      for (const c of categories) c.productCount = byId.get(String(c._id)) || 0;
+    }
     res.json({ success: true, data: categories });
   } catch (err) {
     next(err);

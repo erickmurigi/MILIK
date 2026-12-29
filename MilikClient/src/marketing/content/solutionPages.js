@@ -100,8 +100,64 @@ export const SOLUTION_PAGES = {
       "Empty units can be listed on Milik Listings at no extra cost, so they fill faster.",
     ],
     relevantProducts: ["property-management", "financial-accounting"],
+    // ── Ad landing page: landlords who run their own buildings (the ones who buy Milik) ──
+    landing: {
+      app: "property_management",
+      formHint: "e.g. 2 buildings, 40 units, a caretaker collects some rent",
+      heroHeadline: "Know who has paid, who hasn't, and what your building really earned.",
+      heroSubhead: "Milik matches every M-Pesa and bank payment to the right tenant, sends receipts and rent reminders for you, and shows what each building earned after repairs and bills.",
+      heroPoints: ["Payments matched to tenants for you", "Receipts and rent reminders sent by SMS", "Every building in one place, on your phone too"],
+      problemsTitle: "Sound familiar?",
+      problemsLead: "What landlords who run their own buildings tell us. Each one has a fix in Milik.",
+      problems: [
+        {
+          pain: "“I can't tell who has paid until I scroll through my M-Pesa messages.”",
+          fix: "Payments to your paybill or bank account find the right tenant on their own, and the tenant gets a receipt straight away. You see who has paid and who hasn't at a glance.",
+        },
+        {
+          pain: "“Tenants fall behind and I only notice months later.”",
+          fix: "Milik shows who owes what and for how long. Send SMS or email reminders to many tenants at once, and add late penalties by your own rules.",
+        },
+        {
+          pain: "“My caretaker collects some rent and I never know the real figure.”",
+          fix: "Give your caretaker their own login with only the permissions you choose. Every payment they record gets a receipt, and every change is kept in the audit log with their name on it.",
+        },
+        {
+          pain: "“I don't know what the building earned after repairs and bills.”",
+          fix: "Each property's statement shows rent collected, expenses and what is left for you, month by month, from the same records you work in every day.",
+        },
+        {
+          pain: "“When a tenant leaves, nobody agrees on what the deposit covers.”",
+          fix: "Every deposit is recorded per tenant, and what is refunded or used for unpaid rent or damages is written down at move-out.",
+        },
+        {
+          pain: "“Rental income tax time means adding up a year of M-Pesa statements.”",
+          fix: "Milik's MRI report shows the rent you received each month, so the figures are ready when you file.",
+        },
+      ],
+      snapshotsTitle: "See it working",
+      snapshotsLead: "What you see every day. Sample figures.",
+      switchTitle: "Getting started is simple",
+      switchLead: "Most of the setting up is ours, not yours.",
+      switchSteps: [
+        { title: "We bring your records in", text: "Send us your tenants, rents and balances in any spreadsheet. We load your buildings, units and tenants and what each one owes." },
+        { title: "We connect your payments", text: "Your M-Pesa paybill and bank account are connected, so payments start matching from the first day." },
+        { title: "We show you and your caretaker", text: "We walk you through it, set up your caretaker's login, and stay close while you settle in." },
+      ],
+      faqs: [
+        { question: "I only have one building. Is Milik for me?", answer: "Yes. Property Management is priced by the number of units, so a single building pays a small amount, and you can add more buildings later without changing systems." },
+        { question: "An agent manages my property. Can I still use Milik?", answer: "Yes. If your agent runs Milik, they can give you a landlord portal login, where you sign in and see your own statements. If they don't use Milik yet, tell them about it." },
+        { question: "Can my caretaker use it?", answer: "Yes. Your caretaker gets their own login with only the permissions you give, and can record payments from the Milik phone app." },
+        { question: "Can I check everything from my phone?", answer: "Yes. The Milik app for Android is free on Google Play. See collections, tenants, arrears and reports wherever you are." },
+        { question: "How do I move my existing records in?", answer: "Send us what you have, in any spreadsheet. We load your tenants and their balances for you, so you start with your real numbers, not an empty system." },
+        { question: "Can I see it before I decide?", answer: "Yes. Book a free demo and we show you Milik on a setup like yours. There is no commitment." },
+        { question: "Is my data safe?", answer: "Your records are kept separate from every other business, every user has their own login with only the permissions you give them, and every change is recorded in the audit log." },
+      ],
+      closingTitle: "See your buildings in one place.",
+      closingText: "Book a free demo. We'll show you Milik working with buildings and tenants like yours.",
+    },
     faqs: [
-      { question: "Do I get my own login?", answer: "Milik is run by your property manager, who can share your statement straight from the system. Ask them about landlord access." },
+      { question: "Do I get my own login?", answer: "Yes. If your property manager runs Milik, they can give you a landlord portal login, where you sign in and see your own statements." },
       { question: "How is the management fee worked out?", answer: "At the rate you agreed with your property manager, applied automatically to the rent collected that month." },
     ],
   },
@@ -146,6 +202,64 @@ export const SOLUTION_PAGES = {
       "Commission payouts that take off staff savings and damages automatically.",
     ],
     relevantProducts: ["car-wash-management", "financial-accounting"],
+    // ── Ad landing page ──
+    landing: {
+      app: "car_wash",
+      formHint: "e.g. 2 branches, 12 washers, paybill already set up",
+      heroHeadline: "Every car, every shilling, every washer's commission. Recorded.",
+      heroSubhead: "Log each car by number plate, see M-Pesa payments arrive with an SMS to the customer, and pay your team from the jobs they actually did.",
+      heroPoints: ["Jobs by number plate, linked to the washer", "M-Pesa payments with an instant SMS to the customer", "See every branch, even from your phone"],
+      problemsTitle: "Sound familiar?",
+      problemsLead: "What car wash owners tell us. Each one has a fix in Milik.",
+      problems: [
+        {
+          pain: "“We write jobs in a book and count the money at night.”",
+          fix: "Every car is logged with its number plate, service and washer, and every payment is recorded against its job. The day's sales are on screen as they happen.",
+        },
+        {
+          pain: "“Washers argue about commission every payday.”",
+          fix: "Set commission rules per service or role. Milik works out what each washer earned from their own jobs, and takes off savings and damages at payout.",
+        },
+        {
+          pain: "“M-Pesa payments come in and nobody knows which car they were for.”",
+          fix: "Every M-Pesa payment shows up in Milik as it arrives, and the customer gets an SMS straight away, so the money and the job always meet.",
+        },
+        {
+          pain: "“Loyalty cards get lost, and regulars don't feel rewarded.”",
+          fix: "Each wash adds a stamp on its own. When a customer reaches your target, the reward applies and they get an SMS.",
+        },
+        {
+          pain: "“I can't see what is happening when I'm not at the shop.”",
+          fix: "See the day's jobs, sales and each washer's earnings from the Milik phone app, and put the live queue display on a TV at the shop, so customers can see where their car is.",
+        },
+        {
+          pain: "“With more than one branch, the books never add up.”",
+          fix: "Each branch has its own cashbook, expenses and reports, and you see the whole business together, with proper accounts underneath.",
+        },
+      ],
+      snapshotsTitle: "See it working",
+      snapshotsLead: "What your cashier, your customers and you see every day. Sample figures.",
+      proofQuote: "lex",
+      proofTitle: "From a car wash owner using Milik",
+      switchTitle: "Getting started is simple",
+      switchLead: "Most of the setting up is ours, not yours.",
+      switchSteps: [
+        { title: "We set up your car wash", text: "Your services and prices, your staff and their commission rules, and every branch, ready before your first day." },
+        { title: "We connect M-Pesa", text: "Your paybill or till is connected, so payments show up in Milik and customers get their SMS." },
+        { title: "We train your team", text: "Cashiers learn to log jobs and take payments in minutes, and we stay close while you settle in." },
+      ],
+      faqs: [
+        { question: "Can I run several branches?", answer: "Yes. Each branch has its own cashbook, staff and reports, all under one business account, and you see them together." },
+        { question: "How are commissions worked out?", answer: "Using the rules you set per service or staff role, applied to every finished job, with savings and damages taken off at payout." },
+        { question: "How does the loyalty program work?", answer: "Each wash adds a stamp automatically. When a customer reaches the number you choose, the reward applies on its own and they get an SMS." },
+        { question: "Can I see the business from my phone?", answer: "Yes. The Milik app for Android is free on Google Play. Check jobs, payments and staff earnings wherever you are." },
+        { question: "How is it priced?", answer: "A monthly subscription per business. Book a demo and we will quote for your number of branches." },
+        { question: "Can I see it before I decide?", answer: "Yes. Book a free demo and we show you Milik set up like your car wash. There is no commitment." },
+        { question: "Is my data safe?", answer: "Your records are kept separate from every other business, every staff member has their own login with only the permissions you give them, and every change is recorded in the audit log." },
+      ],
+      closingTitle: "See your car wash run itself.",
+      closingText: "Book a free demo. We'll show you Milik set up with services, staff and branches like yours.",
+    },
     faqs: [
       { question: "Can I run several branches?", answer: "Yes. Each branch has its own cashbook, staff and reports, all under one business account." },
       { question: "How are commissions worked out?", answer: "Using the rules you set, applied to every finished job, with savings and damages taken off at payout." },

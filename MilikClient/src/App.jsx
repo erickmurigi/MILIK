@@ -18,28 +18,13 @@ import { ConfirmProvider } from "./context/ConfirmContext";
 import { ESSContextProvider } from "./context/ESSContext";
 import { LandlordPortalContextProvider } from "./context/LandlordPortalContext";
 import ErrorBoundary from "./components/common/ErrorBoundary";
+import MilikLoader from "./components/common/MilikLoader";
 import StepUpPrompt from "./components/common/StepUpPrompt";
 import ViewAsBanner from "./components/common/ViewAsBanner";
 import { hadSignedInSessionThisPageLoad } from "./utils/sessionMemory";
 
 // ─── Page loader shown while lazy chunks are downloading ─────────────────────
-const PageLoader = () => (
-  <div className="flex h-screen items-center justify-center bg-slate-50">
-    <div className="flex flex-col items-center gap-4">
-      <div className="relative h-10 w-10">
-        <div
-          className="absolute inset-0 animate-spin"
-          style={{ border: "3px solid #e2e8f0", borderTopColor: "#0A3127", borderRightColor: "#0B3B2E", animationDuration: "0.9s" }}
-        />
-        <div
-          className="absolute inset-[9px] animate-spin"
-          style={{ border: "2px solid #e2e8f0", borderBottomColor: "#0A3127", borderLeftColor: "#0B3B2E", animationDuration: "0.6s", animationDirection: "reverse" }}
-        />
-      </div>
-      <span className="text-[10px] font-black uppercase tracking-[0.3em] text-slate-400">MILIK</span>
-    </div>
-  </div>
-);
+const PageLoader = () => <MilikLoader size="lg" fullscreen />;
 
 // ─── Lazy page imports ────────────────────────────────────────────────────────
 // Persistent chrome for in-app routes (see components/Layout/AppShell.jsx)

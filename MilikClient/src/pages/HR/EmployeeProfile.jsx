@@ -250,24 +250,24 @@ export default function EmployeeProfile() {
 
     const pic = /^(https?:\/\/|data:image\/)/i.test(emp.profilePicture || '') ? emp.profilePicture : '';
     const css = `
-      .emp-hero { display: flex; align-items: flex-start; gap: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px 14px; margin-bottom: 12px; }
-      .emp-avatar { width: 64px; height: 64px; border-radius: 6px; object-fit: cover; flex: none; background: ${BRAND.green}; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 800; }
-      .emp-name { font-size: 16px; font-weight: 800; line-height: 1.15; }
-      .emp-num { font-family: Consolas, monospace; font-size: 10.5px; color: ${BRAND.muted}; margin-top: 2px; }
-      .badge { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 9px; font-weight: 800; margin: 5px 4px 0 0; background: #e2e8f0; color: #334155; }
-      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-      .pcard { border: 1px solid #e2e8f0; border-radius: 4px; padding: 10px 12px; page-break-inside: avoid; }
-      .card-head { font-size: 8.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .16em; color: ${BRAND.gold}; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px; margin-bottom: 7px; }
+      .emp-hero { display: flex; align-items: flex-start; gap: 14px; border-bottom: 1px solid ${BRAND.line}; padding: 0 0 12px; margin-bottom: 14px; }
+      .emp-avatar { width: 64px; height: 64px; object-fit: cover; flex: none; background: ${BRAND.green}; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
+      .emp-name { font-size: 16px; font-weight: 700; line-height: 1.15; }
+      .emp-num { font-variant-numeric: tabular-nums; font-size: 10.5px; color: ${BRAND.muted}; margin-top: 2px; }
+      .badge { display: inline-block; padding: 1px 7px; font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; margin: 6px 4px 0 0; border: 1px solid #9ca3af; color: #374151; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 28px; margin-bottom: 14px; }
+      .pcard { page-break-inside: avoid; }
+      .card-head { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .14em; color: ${BRAND.green}; border-bottom: 1.5px solid ${BRAND.green}; padding-bottom: 4px; margin-bottom: 7px; }
       .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
-      .fl { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: #94a3b8; }
-      .fv { font-size: 11px; font-weight: 700; margin-top: 1px; word-break: break-word; }
-      .fv.mono { font-family: Consolas, monospace; }
+      .fl { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: ${BRAND.muted}; }
+      .fv { font-size: 10.5px; font-weight: 600; margin-top: 1px; word-break: break-word; }
+      .fv.mono { font-variant-numeric: tabular-nums; }
       table.comp { width: 100%; border-collapse: collapse; margin-top: 8px; }
-      table.comp th { text-align: left; font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; color: #94a3b8; padding: 3px 0; border-bottom: 1px solid #e2e8f0; }
-      table.comp td { padding: 3px 0; font-size: 10.5px; border-bottom: 1px solid #f1f5f9; }
-      table.comp tfoot td { font-weight: 800; border-top: 1.5px solid #cfe3d9; border-bottom: 0; padding-top: 5px; color: ${BRAND.green}; }`;
+      table.comp th { text-align: left; font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: ${BRAND.muted}; padding: 3px 0; border-bottom: 1px solid ${BRAND.line}; }
+      table.comp td { padding: 4px 0; font-size: 10px; border-bottom: 1px solid ${BRAND.line}; }
+      table.comp tfoot td { font-weight: 700; border-top: 1.5px solid ${BRAND.ink}; border-bottom: 3px double ${BRAND.ink}; padding: 5px 0; }`;
     const body = `
-      ${letterheadHtml(company, { kicker: 'Human Resource · Employee Record', title: fullName })}
+      ${letterheadHtml(company, { title: 'Employee Record', meta: [['Employee', fullName], ['Employee no.', emp.employeeNumber || '—']] })}
       <div class="emp-hero">
         ${pic ? `<img src="${e(pic)}" class="emp-avatar" alt="" />` : `<div class="emp-avatar">${e(`${emp.surname?.charAt(0) || ''}${emp.otherNames?.charAt(0) || ''}`)}</div>`}
         <div>

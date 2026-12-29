@@ -1,5 +1,6 @@
 import { createPage, resetBrowser } from "./browserService.js";
 import { MILIK_STAMP_LOGO } from "../utils/printKitLogo.js";
+import { BASE_CSS, BRAND, letterheadHtml } from "../utils/printKitCore.js";
 
 let activeRenders = 0;
 const MAX_CONCURRENT = 2;
@@ -78,10 +79,7 @@ const buildHtml = (lease) => {
   const landlord  = lease.landlord  || {};
 
   const businessName   = esc(business.companyName || business.name || "Milik");
-  const businessSlogan = esc(business.slogan || "");
-  const businessLogo   = business.logo || "";
   const businessAddr   = esc(buildAddress(business));
-  const businessPostal = esc(business.postalAddress || business.POBOX || "");
   const businessPhone  = esc(business.phoneNo || business.phone || "");
   const businessEmail  = esc(business.email || "");
 
@@ -113,7 +111,9 @@ const buildHtml = (lease) => {
   const lateFee     = Number(lease.lateFee || 0);
   const terms       = esc(lease.terms || "");
   const generatedDate = fmtDate(new Date());
-  const statusText  = String(lease.status || "active").replace(/_/g, " ").toUpperCase();
+  const statusKey   = String(lease.status || "active").toLowerCase();
+  const statusLabel = statusKey.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const statusTone  = statusKey === "active" ? "success" : /draft|pending/.test(statusKey) ? "warning" : /terminat|cancel/.test(statusKey) ? "danger" : "neutral";
 
   const propertyLine = propertyCode
     ? `${propertyCode} — ${propertyName}${propertyAddr ? `, ${propertyAddr}` : ""}`
@@ -125,184 +125,74 @@ const buildHtml = (lease) => {
 <meta charset="utf-8"/>
 <title>Tenancy Agreement — ${agreementNo}</title>
 <style>
-  @page {
-    size: A4 portrait;
-    margin: 16mm 15mm 18mm 15mm;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-    font-size: 8.8pt;
-    color: #1a1a2e;
-    background: #fff;
-    line-height: 1.55;
-  }
+${BASE_CSS}
+  @page { size: A4 portrait; margin: 16mm 15mm 18mm 15mm; }
+  body { padding: 0; font-size: 9.5px; line-height: 1.55; }
+  .lh-rule { margin: 14px 0 12px; }
+  .title-sub { font-size: 9px; color: #4b5563; margin-bottom: 4px; }
 
-  /* ── ACCENT BAR ── */
-  .accent { height: 4px; background: linear-gradient(90deg, #0B3B2E 0%, #16855e 65%, #c9a227 100%); margin-bottom: 9px; }
+  /* section headers */
+  .sec-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 7px; page-break-after: avoid; }
+  .sec-label { font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .14em; color: ${BRAND.green}; white-space: nowrap; }
+  .sec-rule { flex: 1; height: 1px; background: ${BRAND.green}; opacity: .35; }
 
-  /* ── HEADER ── */
-  .hdr {
-    display: flex; align-items: flex-start; justify-content: space-between;
-    padding-bottom: 9px; border-bottom: 2px solid #0B3B2E; margin-bottom: 9px;
-  }
-  .brand { display: flex; align-items: center; gap: 10px; }
-  .logo-img { width: 52px; height: 52px; object-fit: contain; border-radius: 3px; }
-  .logo-fb {
-    width: 52px; height: 52px; border-radius: 4px;
-    background: #0B3B2E; color: #fff;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 23px; font-weight: 900; letter-spacing: -1px;
-  }
-  .bname   { font-size: 15.5pt; font-weight: 900; color: #0B3B2E; line-height: 1.1; }
-  .bslogan { font-size: 6.5pt; text-transform: uppercase; letter-spacing: 0.08em; color: #6b7280; margin-top: 2px; }
-  .bcontact{ font-size: 7.5pt; color: #374151; margin-top: 3px; }
-  .hdr-meta { text-align: right; }
-  .doc-badge {
-    display: inline-block; background: #0B3B2E; color: #fff;
-    font-size: 8pt; font-weight: 900; padding: 3px 9px; border-radius: 3px;
-    letter-spacing: 0.04em; margin-bottom: 5px;
-  }
-  .meta-row { font-size: 7.5pt; color: #374151; margin-top: 2px; }
-  .meta-row strong { color: #111; }
-
-  /* ── TITLE ── */
-  .title-block {
-    text-align: center; padding: 8px 0; margin-bottom: 8px;
-    border-top: 1px solid #e5e7eb; border-bottom: 1px solid #e5e7eb;
-  }
-  .title-block h1 {
-    font-size: 13.5pt; font-weight: 900; text-transform: uppercase;
-    letter-spacing: 0.13em; color: #0B3B2E;
-  }
-  .title-sub { font-size: 7pt; color: #6b7280; margin-top: 3px; line-height: 1.4; max-width: 420px; margin-left: auto; margin-right: auto; }
-
-  /* ── SECTION HEADERS ── */
-  .sec-head { display: flex; align-items: center; gap: 6px; margin: 9px 0 4px; page-break-after: avoid; }
-  .sec-label {
-    font-size: 6.5pt; font-weight: 900; text-transform: uppercase;
-    letter-spacing: 0.14em; color: #0B3B2E; white-space: nowrap;
-    border-left: 3px solid #0B3B2E; padding-left: 6px;
-  }
-  .sec-rule { flex: 1; height: 1px; background: #d1d5db; }
-
-  /* ── PARTY GRID ── */
-  .party-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 2px; }
-  .party-box {
-    border: 1px solid #d1fae5; border-top: 2.5px solid #0B3B2E;
-    border-radius: 3px; padding: 7px 9px; background: #f9fffd;
-  }
-  .p-role { font-size: 6.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.12em; color: #059669; margin-bottom: 3px; }
-  .p-name { font-size: 10pt; font-weight: 900; color: #111827; margin-bottom: 4px; line-height: 1.2; }
+  /* parties */
+  .party-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .p-role { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: #6b7280; margin-bottom: 3px; }
+  .p-name { font-size: 11.5px; font-weight: 700; color: #111827; margin-bottom: 3px; }
   .ptab { width: 100%; border-collapse: collapse; }
-  .ptab td { font-size: 7.8pt; padding: 1.5px 0; vertical-align: top; }
-  .ptab td:first-child { color: #6b7280; width: 78px; font-size: 7.2pt; }
+  .ptab td { font-size: 9.5px; padding: 1.5px 0; vertical-align: top; color: #374151; }
+  .ptab td:first-child { color: #6b7280; width: 92px; }
 
-  /* ── DETAILS TABLE ── */
-  .dtab { width: 100%; border-collapse: collapse; border: 1px solid #e5e7eb; margin-bottom: 2px; }
-  .dtab tr { border-bottom: 1px solid #f3f4f6; }
-  .dtab tr:last-child { border-bottom: none; }
-  .dtab td { padding: 3.5px 7px; font-size: 8.3pt; vertical-align: top; }
-  .dtab .lbl { width: 155px; font-weight: 700; color: #374151; background: #f8fafc; border-right: 1px solid #e5e7eb; }
+  /* key facts */
+  .dtab { width: 100%; border-collapse: collapse; }
+  .dtab td { padding: 5px 0; font-size: 9.5px; vertical-align: top; border-bottom: 1px solid #e5e7eb; }
+  .dtab .lbl { width: 160px; color: #6b7280; }
+  .dtab td:last-child { font-weight: 600; color: #111827; }
 
-  /* ── FINANCIAL BOXES ── */
-  .fin-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin: 3px 0 2px; }
-  .fin-box { border: 1px solid #e5e7eb; border-radius: 4px; padding: 7px 8px; text-align: center; background: #fafafa; }
-  .fin-box.hi { background: #f0fdf4; border-color: #6ee7b7; border-top: 2px solid #0B3B2E; }
-  .fb-label { font-size: 6.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #6b7280; }
-  .fb-val { font-size: 12.5pt; font-weight: 900; color: #0B3B2E; margin: 3px 0 2px; line-height: 1; }
-  .fb-sub { font-size: 7pt; color: #9ca3af; }
+  /* money */
+  .fin-grid { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid #e5e7eb; }
+  .fin-box { padding: 9px 12px; border-right: 1px solid #e5e7eb; }
+  .fin-box:last-child { border-right: 0; }
+  .fin-box.hi { background: ${BRAND.green}; color: #fff; }
+  .fb-label { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .12em; color: #6b7280; }
+  .fin-box.hi .fb-label, .fin-box.hi .fb-sub { color: rgba(255,255,255,.78); }
+  .fb-val { font-size: 15px; font-weight: 700; color: #111827; margin: 3px 0 1px; font-variant-numeric: tabular-nums; }
+  .fin-box.hi .fb-val { color: #fff; }
+  .fb-sub { font-size: 8.5px; color: #9ca3af; }
 
-  /* ── CLAUSES ── */
-  .clause {
-    display: flex; gap: 7px; margin-bottom: 5.5px;
-    page-break-inside: avoid;
-  }
-  .cn { flex-shrink: 0; width: 17px; font-size: 8pt; font-weight: 900; color: #0B3B2E; padding-top: 0.5px; }
-  .ct { font-size: 8pt; color: #374151; line-height: 1.52; }
+  /* clauses */
+  .clause { display: flex; gap: 8px; margin-bottom: 6px; page-break-inside: avoid; }
+  .cn { flex-shrink: 0; width: 18px; font-size: 9.5px; font-weight: 700; color: ${BRAND.green}; }
+  .ct { font-size: 9.5px; color: #374151; line-height: 1.55; text-align: justify; }
   .ct strong { color: #111827; }
 
-  /* ── SPECIAL TERMS BOX ── */
-  .terms-box {
-    border: 1px solid #e5e7eb; border-left: 3px solid #d97706;
-    border-radius: 3px; padding: 7px 9px;
-    font-size: 8pt; color: #374151; white-space: pre-wrap; line-height: 1.5;
-    background: #fffbeb; margin-bottom: 4px;
-    page-break-inside: avoid;
-  }
+  .terms-box { border: 1px solid #e5e7eb; border-left: 3px solid ${BRAND.green}; padding: 8px 12px; font-size: 9.5px; color: #374151; white-space: pre-wrap; line-height: 1.55; margin-bottom: 4px; page-break-inside: avoid; }
+  .declaration { font-size: 9.5px; color: #374151; margin-bottom: 18px; page-break-inside: avoid; line-height: 1.55; }
 
-  /* ── DECLARATION ── */
-  .declaration {
-    border: 1px solid #e5e7eb; border-radius: 3px; padding: 7px 9px;
-    font-size: 8pt; color: #374151; background: #f9fafb;
-    margin-bottom: 10px; page-break-inside: avoid;
-    line-height: 1.5;
-  }
+  /* signatures */
+  .sig-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 26px; page-break-inside: avoid; }
+  .sig-role { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: #6b7280; margin-bottom: 34px; }
+  .sig-line { border-bottom: 1px solid #374151; margin-bottom: 4px; }
+  .sig-name { font-size: 10px; font-weight: 700; color: #111827; }
+  .sig-sub { font-size: 8.5px; color: #6b7280; margin-top: 1px; }
+  .sig-field { border-bottom: 1px solid #9ca3af; margin-top: 14px; min-height: 12px; }
+  .sig-flabel { font-size: 7.5px; letter-spacing: .1em; text-transform: uppercase; color: #9ca3af; margin-top: 2px; }
+  .stamp { width: 110px; height: 60px; border: 1px dashed #c4ccc8; display: flex; align-items: center; justify-content: center; font-size: 7px; letter-spacing: .12em; text-transform: uppercase; color: #b4beb9; text-align: center; line-height: 1.4; margin-top: 14px; }
 
-  /* ── SIGNATURES ── */
-  .sig-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
-  .sig-block { page-break-inside: avoid; }
-  .sig-role {
-    font-size: 6.5pt; font-weight: 900; text-transform: uppercase;
-    letter-spacing: 0.12em; color: #059669; margin-bottom: 22px;
-  }
-  .sig-line   { border-bottom: 1.5px solid #374151; margin-bottom: 4px; }
-  .sig-name   { font-size: 8.5pt; font-weight: 700; color: #111827; }
-  .sig-sub    { font-size: 7.5pt; color: #6b7280; margin-top: 1px; }
-  .sig-field  { border-bottom: 1px solid #9ca3af; margin-top: 9px; padding-bottom: 1px; min-height: 14px; }
-  .sig-flabel { font-size: 6.5pt; color: #9ca3af; margin-top: 2px; }
-
-  /* ── STAMP CIRCLE ── */
-  .stamp {
-    width: 66px; height: 66px; border-radius: 50%;
-    border: 1.5px dashed #d1d5db;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 5.5pt; color: #d1d5db; text-align: center; line-height: 1.4;
-    margin: 10px auto 0;
-  }
-
-  /* ── HELPERS ── */
   .no-break { page-break-inside: avoid; }
 </style>
 </head>
 <body>
 
-<div class="accent"></div>
+${letterheadHtml(business, {
+  title: "Tenancy Agreement",
+  meta: [["Agreement no.", lease.agreementNumber || "—"], ["Date issued", generatedDate], ["Lease type", leaseType], ["Term", lease.leaseType === "at_will" ? `From ${startDate}` : `${startDate} – ${endDate}`]],
+  status: { label: statusLabel, tone: statusTone },
+  printed: false,
+})}
 
-<!-- HEADER -->
-<div class="hdr">
-  <div class="brand">
-    ${businessLogo
-      ? `<img src="${esc(businessLogo)}" alt="${businessName}" class="logo-img"/>`
-      : `<div class="logo-fb">${esc((business.companyName || business.name || "M").charAt(0).toUpperCase())}</div>`
-    }
-    <div>
-      <div class="bname">${businessName}</div>
-      ${businessSlogan ? `<div class="bslogan">${businessSlogan}</div>` : ""}
-      <div class="bcontact">
-        ${businessPostal ? `P.O. Box ${businessPostal}` : ""}
-        ${businessAddr   ? (businessPostal ? " &bull; " : "") + businessAddr : ""}
-      </div>
-      <div class="bcontact">
-        ${businessPhone ? `Tel: ${businessPhone}` : ""}
-        ${businessPhone && businessEmail ? " &bull; " : ""}
-        ${businessEmail ? businessEmail : ""}
-      </div>
-    </div>
-  </div>
-  <div class="hdr-meta">
-    <div class="doc-badge">AGREEMENT NO: ${agreementNo}</div>
-    <div class="meta-row">Date Issued: <strong>${generatedDate}</strong></div>
-    <div class="meta-row">Lease Type: <strong>${leaseType}</strong></div>
-    <div class="meta-row">Status: <strong>${statusText}</strong></div>
-  </div>
-</div>
-
-<!-- TITLE -->
-<div class="title-block">
-  <h1>Tenancy Agreement</h1>
-  <div class="title-sub">This agreement is made between the parties named below and shall be legally binding upon execution by all signatories hereto.</div>
-</div>
+<div class="title-sub">This agreement is made between the parties named below and shall be legally binding upon execution by all signatories hereto.</div>
 
 <!-- PARTIES -->
 ${sec("Parties to this Agreement")}
@@ -311,22 +201,22 @@ ${sec("Parties to this Agreement")}
     <div class="p-role">Landlord / Letting Agent</div>
     <div class="p-name">${businessName}</div>
     <table class="ptab">
-      ${landlordName !== "—" ? `<tr><td>Landlord:</td><td>${landlordName}</td></tr>` : ""}
-      ${landlordPhone !== "—" ? `<tr><td>Phone:</td><td>${landlordPhone}</td></tr>` : ""}
-      ${landlordEmail !== "—" ? `<tr><td>Email:</td><td>${landlordEmail}</td></tr>` : ""}
-      ${businessPhone ? `<tr><td>Office Tel:</td><td>${businessPhone}</td></tr>` : ""}
-      ${businessEmail ? `<tr><td>Office Email:</td><td>${businessEmail}</td></tr>` : ""}
-      ${businessAddr  ? `<tr><td>Address:</td><td>${businessAddr}</td></tr>` : ""}
+      ${landlordName !== "—" ? `<tr><td>Landlord</td><td>${landlordName}</td></tr>` : ""}
+      ${landlordPhone !== "—" ? `<tr><td>Phone</td><td>${landlordPhone}</td></tr>` : ""}
+      ${landlordEmail !== "—" ? `<tr><td>Email</td><td>${landlordEmail}</td></tr>` : ""}
+      ${businessPhone ? `<tr><td>Office Tel</td><td>${businessPhone}</td></tr>` : ""}
+      ${businessEmail ? `<tr><td>Office Email</td><td>${businessEmail}</td></tr>` : ""}
+      ${businessAddr  ? `<tr><td>Address</td><td>${businessAddr}</td></tr>` : ""}
     </table>
   </div>
   <div class="party-box">
     <div class="p-role">Tenant</div>
     <div class="p-name">${tenantName}</div>
     <table class="ptab">
-      ${tenantCode ? `<tr><td>Account No:</td><td>${tenantCode}</td></tr>` : ""}
-      <tr><td>ID / Passport:</td><td>${tenantId}</td></tr>
-      <tr><td>Phone:</td><td>${tenantPhone}</td></tr>
-      ${tenantEmail !== "—" ? `<tr><td>Email:</td><td>${tenantEmail}</td></tr>` : ""}
+      ${tenantCode ? `<tr><td>Account No</td><td>${tenantCode}</td></tr>` : ""}
+      <tr><td>ID / Passport</td><td>${tenantId}</td></tr>
+      <tr><td>Phone</td><td>${tenantPhone}</td></tr>
+      ${tenantEmail !== "—" ? `<tr><td>Email</td><td>${tenantEmail}</td></tr>` : ""}
     </table>
   </div>
 </div>
@@ -498,7 +388,7 @@ export const generateLeasePdf = async (lease) => {
   const businessName  = String((lease.business || {}).companyName || (lease.business || {}).name || "Milik").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const generatedDate = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" });
 
-  const footerTemplate = `<div style="font-family:Helvetica,Arial,sans-serif;font-size:7px;color:#9ca3af;width:100%;padding:0 15mm;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #e5e7eb;">
+  const footerTemplate = `<div style="font-family:'Segoe UI',Arial,sans-serif;font-size:7px;color:#9ca3af;width:100%;padding:0 15mm;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;border-top:1px solid #e5e7eb;">
     <span>Agreement No: ${agreementNo}</span>
     <span>Page <span class="pageNumber"></span> of <span class="totalPages"></span> &bull; Confidential</span>
     <span style="display:inline-flex;align-items:center;gap:4px;">${businessName} &bull; ${generatedDate} &bull; Powered by <img src="${MILIK_STAMP_LOGO}" style="height:9px;width:auto;" alt="Milik"/></span>

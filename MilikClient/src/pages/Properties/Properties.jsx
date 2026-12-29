@@ -25,6 +25,7 @@ import {
 import { toast } from "react-toastify";
 import { deleteProperty, archiveProperty, restoreProperty } from "../../redux/propertyRedux";
 import { usePagedList } from "../../hooks/usePagedList";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import { getLandlords } from "../../redux/apiCalls";
 import { useEntityCache } from "../../hooks/useEntityCache";
 import { selectCurrentCompany, selectCurrentUser, selectAllLandlords } from "../../redux/selectors";
@@ -340,29 +341,61 @@ const Properties = () => {
     return response.data?.data || { successful: [], failed: [] };
   };
 
-  const handlePrintList = () => {
-    if (!Array.isArray(properties) || properties.length === 0) {
+  // prints every property that matches the filters, not just the page on screen
+  const handlePrintList = async () => {
+    let rows;
+    try {
+      const pages = await fetchAllPages(async (page, limit) => {
+        const res = await fetchPropertyPage({ ...propertyListParams, page, limit });
+        return { ...res, pages: Math.ceil((res.total || 0) / limit) };
+      }, 500);
+      rows = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error(`Could not load the ${termProperties.toLowerCase()} to print`);
+      return;
+    }
+    if (rows.length === 0) {
       toast.warning(`No ${termProperties.toLowerCase()} to print`);
       return;
     }
+    const printedBy = [currentUser?.otherNames, currentUser?.surname].filter(Boolean).join(" ") || currentUser?.email || "";
+    const units = (r) => Number(r?.totalUnits || 0);
+    const occupied = (r) => Math.min(units(r), Number(r?.occupiedUnits || 0));
+    const totalUnits = rows.reduce((s, r) => s + units(r), 0);
+    const totalOccupied = rows.reduce((s, r) => s + occupied(r), 0);
+    const f = appliedFilters || {};
 
     printTabularList({
       title: `${termProperties} List`,
-      subtitle: `Current visible ${termProperties.toLowerCase()} register`,
       company: currentCompany || {},
-      summary: `Records: ${properties.length} • Printed on ${new Date().toLocaleString()}`,
-      columns: [
-        { label: `${termProperty} Code`, value: (row) => row?.propertyCode || row?.code || "-" },
-        { label: `${termProperty} Name`, value: (row) => row?.propertyName || row?.name || "-" },
-        { label: termLandlord, value: (row) => row?.landlord?.name || row?.landlordName || row?.landlords?.[0]?.name || row?.landlords?.[0]?.landlordId?.landlordName || row?.landlords?.[0]?.landlordId?.fullName || "-" },
-        { label: "Category", value: (row) => row?.propertyType || "-" },
-        { label: "Address", value: (row) => getFullAddress(row) || "-" },
-        { label: "Mode", value: (row) => row?.letManage || "-" },
-        { label: `Total ${termUnits}`, value: (row) => row?.totalUnits || 0, align: "right" },
-        { label: "Occupancy", value: (row) => `${row?.occupiedUnits || 0} / ${row?.totalUnits || 0}`, align: "right" },
-        { label: "Status", value: (row) => row?.status || "active" },
+      filters: [
+        ["Status", f.status ? String(f.status).charAt(0).toUpperCase() + String(f.status).slice(1) : "All"],
+        ["Category", f.category || ""], ["Zone", f.zone || ""], [termLandlord, f.landlord || ""],
+        ["Code", f.code || ""], ["Name", f.name || ""], ["Location", f.location || ""], ["LR no.", f.lr || ""],
       ],
-      rows: properties,
+      printedBy,
+      summaryItems: [
+        [termProperties, rows.length.toLocaleString()],
+        [termUnits, totalUnits.toLocaleString()],
+        ["Occupied", totalOccupied.toLocaleString()],
+        ["Vacant", (totalUnits - totalOccupied).toLocaleString(), totalUnits - totalOccupied > 0 ? "neg" : ""],
+        ["Occupancy", totalUnits ? `${Math.round((totalOccupied / totalUnits) * 100)}%` : "—"],
+      ],
+      noun: [termProperty.toLowerCase(), termProperties.toLowerCase()],
+      columns: [
+        { label: "#", value: (r, i) => i + 1 },
+        { label: "Code", value: (row) => row?.propertyCode || row?.code || "-", narrow: true },
+        { label: `${termProperty} name`, value: (row) => row?.propertyName || row?.name || "-", bold: true },
+        { label: termLandlord, value: (row) => row?.landlord?.name || row?.landlordName || row?.landlords?.[0]?.name || row?.landlords?.[0]?.landlordId?.landlordName || row?.landlords?.[0]?.landlordId?.fullName || "-" },
+        { label: "Category", value: (row) => row?.propertyType || "-", narrow: true },
+        { label: "Address", value: (row) => getFullAddress(row) || "-" },
+        { label: "Mode", value: (row) => row?.letManage || "-", narrow: true },
+        { label: termUnits, align: "right", value: (row) => units(row), sum: units, format: (n) => n.toLocaleString() },
+        { label: "Occupied", align: "right", value: (row) => occupied(row), sum: occupied, format: (n) => n.toLocaleString() },
+        { label: "Vacant", align: "right", value: (row) => units(row) - occupied(row), sum: (row) => units(row) - occupied(row), format: (n) => n.toLocaleString() },
+        { label: "Status", value: (row) => { const s = row?.status || "active"; return s.charAt(0).toUpperCase() + s.slice(1); }, narrow: true },
+      ],
+      rows,
     });
   };
 

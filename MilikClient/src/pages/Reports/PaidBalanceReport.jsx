@@ -18,6 +18,7 @@ import useDebounce from '../../hooks/useDebounce';
 import printTabularList from '../../utils/printList';
 import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const POPUP_BLOCKED = 'Pop-up blocked — allow pop-ups for this site to print';
 // Builds the YYYY-MM-DD string from local date components, not toISOString() (which converts to
@@ -434,15 +435,8 @@ const PaidBalanceReport = () => {
         ["Outstanding", formatMoney(summ.totalOutstanding)],
         ["Unapplied Credit", formatMoney(summ.totalUnappliedCredit)],
         ["Net Balance", formatMoney(summ.netBalance)],
-        ["Arrears", String(summ.owingCount || 0)],
-        ["Overpaid", String(summ.creditCount || 0)],
-        ["Settled", String(summ.settledCount || 0)],
-        ["Settlement Rate", formatPercent(balanceInsights.settlementRate)],
-        ["Largest Debtor", balanceInsights.largestOwing ? `${balanceInsights.largestOwing.tenantName} (${formatMoney(balanceInsights.largestOwing.netBalance)})` : "—"],
-        ["Largest Credit", balanceInsights.largestCredit ? `${balanceInsights.largestCredit.tenantName} (${formatMoney(Math.abs(Number(balanceInsights.largestCredit.netBalance || 0)))})` : "—"],
-        [`${termProperty}s`, String(enrichedPropertyGroups.length)],
-        [`${termTenants}`, String(searchFilteredRows.length)],
-        ["Oldest Due", balanceInsights.earliestArrear?.tenantName ? `${balanceInsights.earliestArrear.tenantName} (${fmtDate(balanceInsights.earliestArrear.oldestDueDate)})` : "—"],
+        ["In arrears", String(summ.owingCount || 0), summ.owingCount ? "neg" : ""],
+        ["Settlement rate", formatPercent(balanceInsights.settlementRate)],
       ],
       totalsRow: ["GRAND TOTAL", `${allRows.length} tenants`, bfText(grandBF), formatMoney(grandRent), dash(grandOther), formatMoney(grandAmtPaid), dash(grandOtherPaid), formatMoney(grandTotalPaid), formatMoney(grandBalance), "", ""],
     });
@@ -492,7 +486,7 @@ const PaidBalanceReport = () => {
                       {enrichedPropertyGroups.length === 0 ? (
                         <tr>
                           <td colSpan={COLS.length} className="px-3 py-6 text-center text-slate-400 text-[11px]">
-                            {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}>Loading...</span> : 'No tenants matched the selected filters.'}
+                            {showSpinner ? <span className={spinnerVisible ? '' : 'invisible'}><MilikLoader size="md" /></span> : 'No tenants matched the selected filters.'}
                           </td>
                         </tr>
                       ) : enrichedPropertyGroups.map((group) => {

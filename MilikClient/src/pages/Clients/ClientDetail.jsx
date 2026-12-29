@@ -24,6 +24,7 @@ import ClientTimelineTab, { SendSmsModal } from '../../components/Clients/Client
 import ClientContractsPanel from '../../components/Clients/Billing/ClientContractsPanel';
 import ClientInvoicesPanel from '../../components/Clients/Billing/ClientInvoicesPanel';
 import { describePaymentTerms } from '../../utils/paymentTerms';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const detailCache = createListCache(); // clientId -> { client, summary }
 
@@ -218,7 +219,7 @@ const OverviewTab = ({ client, summary }) => {
           <KV label="Tags">{(client.tags || []).join(', ')}</KV>
         </Section>
         <Section title="Recent activity" bodyClass="p-0">
-          {activity === null && <EmptyNote>Loading…</EmptyNote>}
+          {activity === null && <EmptyNote><MilikLoader size="md" /></EmptyNote>}
           {activity?.length === 0 && <EmptyNote>No activity yet</EmptyNote>}
           {(activity || []).map((a) => (
             <div key={a._id} className="border-b border-slate-100 px-3 py-1.5 text-xs last:border-b-0">

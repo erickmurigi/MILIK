@@ -1,463 +1,454 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaCheck, FaExchangeAlt, FaPlus, FaRedoAlt, FaTimes, FaTrash } from "react-icons/fa";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { useSelector } from "react-redux";
+import { FaBan, FaCheck, FaChevronDown, FaEdit, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTruck } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { useConfirm } from "../../context/ConfirmContext";
+import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
-import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
-import TableProgressBar from "../../components/common/TableProgressBar";
-import { inventoryApi } from "../../services/inventoryApi";
-import AppSelect from "../../components/common/AppSelect";
+import ListToolbar from "../../components/common/ListToolbar";
+import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
+import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
-import StatusBadge from "../../components/common/StatusBadge";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { useConfirm } from "../../context/ConfirmContext";
+import { useTabState } from "../../hooks/useTabState";
+import { usePagedList } from "../../hooks/usePagedList";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
+import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
+import {
+  NS_PAGE_SIZE, Section, Field, Pill, inputClass, tableInputClass, cell, cellLast,
+  actionBtn, actionBtnDanger, actionBtnOk, footerBtn, footerPrimary,
+} from "./invUi";
+import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
+import { useStockPickers } from "./invStockPickers";
+import PdfPreviewModal from "../../components/common/PdfPreviewModal";
 
-const EMPTY_ROWS = [];
-
-const STATUSES = ["draft", "in_transit", "partially_received", "received", "cancelled"];
-
-const STATUS_BADGE = {
-  draft:              "border-slate-200  bg-slate-50  text-slate-600",
-  in_transit:         "border-blue-200   bg-blue-50   text-blue-700",
-  partially_received: "border-amber-200  bg-amber-50  text-amber-700",
-  received:           "border-emerald-200 bg-emerald-50 text-emerald-700",
-  cancelled:          "border-red-200    bg-red-50    text-red-700",
+const NS = "/inventory/transfers";
+const STATUS = {
+  draft:              { label: "Draft", tone: "slate" },
+  in_transit:         { label: "In transit", tone: "blue" },
+  partially_received: { label: "Part received", tone: "amber" },
+  received:           { label: "Received", tone: "green" },
+  cancelled:          { label: "Cancelled", tone: "red" },
 };
+const STATUS_OPTIONS = Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }));
+const CANCELLABLE = ["draft", "in_transit", "partially_received"];
+const defaultFilters = () => ({ search: "", status: "", fromLocation: "", toLocation: "", from: "", to: "" });
+const emptyLine = () => ({ product: "", qty: "" });
 
-const emptyLine = () => ({ product: "", qtyDispatched: "", unitCost: "" });
+const lineValue = (l) => Number(l.qtyDispatched || 0) * Number(l.unitCost || 0);
+const transferValue = (t) => (t.lines || []).reduce((s, l) => s + lineValue(l), 0);
 
-const InvStockTransfers = () => {
-  const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [statusFilter, setStatusFilter] = useTabState("/inventory/transfers:statusFilter", "");
-  const [page, setPage] = useTabState("/inventory/transfers:page", 1);
-  const [pageSize, setPageSize] = useTabState("/inventory/transfers:pageSize", 30);
+const COLUMNS = [
+  { label: "Transfer", width: "11%" },
+  { label: "From → To" },
+  { label: "Items", align: "right", width: "6%" },
+  { label: "Value", align: "right", width: "11%" },
+  { label: "Dispatched", width: "15%" },
+  { label: "Received", width: "15%" },
+  { label: "Status", width: "11%" },
+];
 
-  const [showCreate, setShowCreate] = useState(false);
-  const [createForm, setCreateForm] = useState({ fromLocation: "", toLocation: "", notes: "", lines: [emptyLine()] });
-  const [creating, setCreating] = useState(false);
+// ── Create / edit (drafts only) ──────────────────────────────────────────────
+const TransferFormModal = ({ editing, onClose, onSaved }) => {
+  const { locationOptions, trackedOptions } = useStockPickers();
+  const blank = () => ({ fromLocation: "", toLocation: "", notes: "", lines: [emptyLine()] });
+  const [form, setForm] = useState(() => (editing ? {
+    fromLocation: editing.fromLocation?._id || editing.fromLocation || "",
+    toLocation: editing.toLocation?._id || editing.toLocation || "",
+    notes: editing.notes || "",
+    lines: (editing.lines || []).map((l) => ({ product: l.product?._id || l.product, qty: String(l.qtyDispatched) })),
+  } : blank()));
+  const [saving, setSaving] = useState(false);
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setLine = (i, k, v) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
 
-  const [showReceive, setShowReceive] = useState(false);
-  const [selected, setSelected] = useState(null);
-  const [receiveLines, setReceiveLines] = useState([]);
-  const [receiving, setReceiving] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
-
-  const { data: locations = [] } = useQuery({
-    queryKey: ['inv-locations-ref'],
-    queryFn: async () => { const d = await inventoryApi.listLocations({ active: true }); return Array.isArray(d) ? d : (d?.data ?? []); },
-    staleTime: 5 * 60_000,
-  });
-  const { data: products = [] } = useQuery({
-    queryKey: ['inv-products-ref'],
-    queryFn: async () => { const d = await inventoryApi.listProducts({ active: true, limit: 200 }); return Array.isArray(d) ? d : (d?.data ?? []); },
-    staleTime: 5 * 60_000,
-  });
-  const { data: transData, isLoading: loading, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['inv-transfers', statusFilter, page, pageSize],
-    queryFn: async () => {
-      const res = await inventoryApi.listTransfers({ status: statusFilter || undefined, page, limit: pageSize });
-      const list = Array.isArray(res) ? res : (res?.data ?? []);
-      return { transfers: list, total: res?.total ?? list.length };
-    },
-    placeholderData: (prev) => prev,
-  });
-
-  useEffect(() => { if (error) toast.error("Failed to load transfers"); }, [error]);
-
-  const transfers = transData?.transfers ?? EMPTY_ROWS;
-  const { displayRows, stale, showSpinner, spinnerVisible } = useStaleRows(transfers, loading, isPlaceholderData);
-  const total = transData?.total ?? 0;
-  const pages = Math.ceil(total / pageSize) || 1;
-
-  const addLine = () => setCreateForm((f) => ({ ...f, lines: [...f.lines, emptyLine()] }));
-  const removeLine = (idx) => setCreateForm((f) => ({ ...f, lines: f.lines.filter((_, i) => i !== idx) }));
-  const setLineField = (idx, field, value) =>
-    setCreateForm((f) => ({ ...f, lines: f.lines.map((l, i) => i === idx ? { ...l, [field]: value } : l) }));
-
-  const openCreate = () => {
-    setCreateForm({ fromLocation: "", toLocation: "", notes: "", lines: [emptyLine()] });
-    setShowCreate(true);
-  };
-
-  const handleCreate = async (e) => {
+  const save = async (e) => {
     e.preventDefault();
-    if (createForm.fromLocation === createForm.toLocation) {
-      toast.error("From and To locations must be different");
-      return;
-    }
-    if (!createForm.lines.every((l) => l.product && Number(l.qtyDispatched) > 0)) {
-      toast.error("All lines need a product and a positive quantity");
-      return;
-    }
-    setCreating(true);
+    if (saving) return;
+    if (!form.fromLocation || !form.toLocation) { toast.error("Pick both locations"); return; }
+    if (form.fromLocation === form.toLocation) { toast.error("From and To must be different locations"); return; }
+    const lines = form.lines.filter((l) => l.product || l.qty);
+    if (!lines.length) { toast.error("Add at least one item"); return; }
+    if (!lines.every((l) => l.product && Number(l.qty) > 0)) { toast.error("Each line needs a product and a quantity above zero"); return; }
+    if (new Set(lines.map((l) => l.product)).size !== lines.length) { toast.error("A product is listed twice: combine the quantities"); return; }
+    setSaving(true);
+    const payload = {
+      fromLocation: form.fromLocation,
+      toLocation: form.toLocation,
+      notes: form.notes.trim(),
+      lines: lines.map((l) => ({ product: l.product, qtyDispatched: Number(l.qty) })),
+    };
     try {
-      await inventoryApi.createTransfer({
-        fromLocation: createForm.fromLocation,
-        toLocation: createForm.toLocation,
-        notes: createForm.notes,
-        lines: createForm.lines.map((l) => ({
-          product: l.product,
-          qtyDispatched: Number(l.qtyDispatched),
-          unitCost: Number(l.unitCost || 0),
-        })),
-      });
-      setShowCreate(false);
-      queryClient.invalidateQueries({ queryKey: ['inv-transfers'] });
-      toast.success("Transfer created as draft");
+      if (editing) await inventoryApi.updateTransfer(editing._id, payload);
+      else await inventoryApi.createTransfer(payload);
+      toast.success(editing ? "Transfer updated" : "Transfer saved as draft");
+      onSaved();
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Create failed");
-    } finally {
-      setCreating(false);
+      toast.error(apiError(err, "Could not save the transfer"));
+      setSaving(false);
     }
-  };
-
-  const handleDispatch = async (t) => {
-    const ok = await confirm({ title: "Dispatch Transfer", message: `Dispatch ${t.transferNumber}? This will deduct stock from "${t.fromLocation?.name}".`, confirmText: "Dispatch", isDangerous: false });
-    if (!ok) return;
-    try {
-      await inventoryApi.dispatchTransfer(t._id);
-      queryClient.invalidateQueries({ queryKey: ['inv-transfers'] });
-      toast.success("Transfer dispatched — stock deducted");
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Dispatch failed");
-    }
-  };
-
-  const openReceive = async (t) => {
-    try {
-      const detail = await inventoryApi.getTransfer(t._id);
-      setSelected(detail);
-      setReceiveLines(detail.lines.map((l) => ({
-        lineId: l._id,
-        productName: l.product?.name || "",
-        sku: l.product?.sku || "",
-        qtyDispatched: l.qtyDispatched,
-        qtyReceived: l.qtyReceived,
-        pending: l.qtyDispatched - l.qtyReceived,
-        toReceive: l.qtyDispatched - l.qtyReceived,
-      })));
-      setShowReceive(true);
-    } catch {
-      toast.error("Failed to load transfer details");
-    }
-  };
-
-  const handleReceive = async () => {
-    setReceiving(true);
-    try {
-      await inventoryApi.receiveTransfer(selected._id, {
-        lines: receiveLines.map((l) => ({ lineId: l.lineId, qtyReceived: Number(l.toReceive || 0) })),
-      });
-      setShowReceive(false);
-      queryClient.invalidateQueries({ queryKey: ['inv-transfers'] });
-      toast.success("Transfer received — stock updated");
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Receive failed");
-    } finally {
-      setReceiving(false);
-    }
-  };
-
-  const handleCancel = async (t) => {
-    const ok = await confirm({ title: "Cancel Transfer", message: `Cancel transfer ${t.transferNumber}?`, confirmText: "Cancel Transfer", isDangerous: true });
-    if (!ok) return;
-    try {
-      await inventoryApi.cancelTransfer(t._id);
-      queryClient.invalidateQueries({ queryKey: ['inv-transfers'] });
-      toast.success("Transfer cancelled");
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Cancel failed");
-    }
-  };
-
-  const inTransitCount = transfers.filter((t) => t.status === "in_transit").length;
-
-  // Selection
-  const allPageIds     = useMemo(() => transfers.map((t) => t._id), [transfers]);
-  const cancellableIds = useMemo(() => transfers.filter((t) => ["draft", "in_transit"].includes(t.status)).map((t) => t._id), [transfers]);
-  const allSelected    = allPageIds.length > 0 && allPageIds.every((id) => selectedIds.has(id));
-  const someSelected   = allPageIds.some((id) => selectedIds.has(id));
-  const selCount       = selectedIds.size;
-  const selCancellable = useMemo(() => [...selectedIds].filter((id) => cancellableIds.includes(id)).length, [selectedIds, cancellableIds]);
-
-  const toggleAll = useCallback(() => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allSelected) allPageIds.forEach((id) => next.delete(id));
-      else allPageIds.forEach((id) => next.add(id));
-      return next;
-    });
-  }, [allSelected, allPageIds]);
-
-  const toggleOne = useCallback((id) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const clearSelection = () => setSelectedIds(new Set());
-  const [bulkWorking, setBulkWorking] = useState(false);
-
-  const handleBulkCancel = async () => {
-    const ids = [...selectedIds].filter((id) => cancellableIds.includes(id));
-    if (!ids.length) { toast.warn("No cancellable transfers selected"); return; }
-    const ok = await confirm({ title: "Cancel Transfers", message: `Cancel ${ids.length} transfer(s)?`, confirmText: "Cancel All", isDangerous: true });
-    if (!ok) return;
-    setBulkWorking(true);
-    let failed = 0;
-    await Promise.all(ids.map((id) => inventoryApi.cancelTransfer(id).catch(() => { failed++; })));
-    if (failed) toast.error(`${failed} transfer(s) could not be cancelled`);
-    else toast.success(`${ids.length} transfer(s) cancelled`);
-    clearSelection();
-    queryClient.invalidateQueries({ queryKey: ['inv-transfers'] });
-    setBulkWorking(false);
   };
 
   return (
-    <InventoryShell lockScroll>
-      <div className="flex h-full flex-col overflow-hidden border border-slate-200 bg-white shadow-sm">
-        {/* Toolbar */}
-        {selCount > 0 ? (
-          <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-amber-700">{selCount} selected</span>
-            {selCancellable > 0 && (
-              <>
-                <span className="h-3.5 w-px bg-amber-300" />
-                <button type="button" disabled={bulkWorking} onClick={handleBulkCancel}
-                  className="inline-flex items-center gap-1 border border-red-300 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
-                  <FaTrash className="text-[9px]" /> Cancel {selCancellable}
-                </button>
-              </>
-            )}
-            <button type="button" onClick={clearSelection}
-              className="ml-auto inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 hover:text-slate-800">
-              <FaTimes className="text-[9px]" /> Clear selection
-            </button>
+    <Modal
+      title={editing ? `Edit transfer · ${editing.transferNumber}` : "New transfer"}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          {!editing && <button type="button" onClick={() => setForm(blank())} className={footerBtn}>Reset</button>}
+          <button type="submit" form="inv-transfer-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save draft"}</button>
+        </>
+      }
+    >
+      <form id="inv-transfer-form" onSubmit={save} className="space-y-2">
+        <Section title="Transfer">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+            <Field label="From" required>
+              <AppSelect value={form.fromLocation} onChange={(v) => set("fromLocation", v ?? "")} options={locationOptions} placeholder="Select…" searchable size="sm" />
+            </Field>
+            <Field label="To" required>
+              <AppSelect value={form.toLocation} onChange={(v) => set("toLocation", v ?? "")} options={locationOptions.filter((o) => o.value !== form.fromLocation)} placeholder="Select…" searchable size="sm" />
+            </Field>
+            <Field label="Notes" className="col-span-2">
+              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional reason or reference" />
+            </Field>
           </div>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-[#EDF5F1] px-3 py-1.5">
-            <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={STATUSES.map((s) => ({ value: s, label: s.replace(/_/g, " ") }))} placeholder="All Statuses" clearable size="sm" />
-            {inTransitCount > 0 && (
-              <span className="text-[11px] font-bold uppercase tracking-wide text-blue-600">
-                In Transit: <strong>{inTransitCount}</strong>
-              </span>
-            )}
-            <div className="ml-auto flex items-center gap-1.5">
-              <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2 text-[10px] font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
-                <FaRedoAlt className={loading ? "animate-spin" : ""} />
-              </button>
-              <button type="button" onClick={openCreate} className="inline-flex h-7 items-center gap-1 bg-[#F85A00] px-2.5 text-[10px] font-bold text-white hover:bg-[#D94E00]">
-                <FaPlus /> New Transfer
-              </button>
-            </div>
-          </div>
-        )}
+        </Section>
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[740px] text-xs">
-            <thead className="sticky top-0 z-10 bg-[#0B3B2E] text-white">
+        <Section title="Items" bodyClass="p-0">
+          <table className="w-full table-fixed text-xs">
+            <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600">
               <tr>
-                <th className="w-8 px-2 py-2">
-                  <input type="checkbox" checked={allSelected}
-                    ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                    onChange={toggleAll} className="h-3.5 w-3.5 cursor-pointer accent-emerald-400" />
-                </th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">TRF #</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">From</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">To</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Status</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Dispatched</th>
-                <th className="px-3 py-2 text-left text-[10px] font-extrabold uppercase tracking-widest">Received By</th>
-                <th className="px-3 py-2 text-right text-[10px] font-extrabold uppercase tracking-widest">Action</th>
-              </tr>
-              {stale && <TableProgressBar colSpan={8} />}
-            </thead>
-            <tbody className={stale ? STALE_BODY_CLASS : undefined}>
-              {showSpinner ? (
-                <tr><td colSpan={8} className={`px-3 py-12 text-center text-slate-400 ${spinnerVisible ? "" : "invisible"}`}>Loading…</td></tr>
-              ) : !displayRows.length ? (
-                <tr>
-                  <td colSpan={8} className="px-3 py-14 text-center">
-                    <FaExchangeAlt className="mx-auto mb-2 text-3xl text-slate-300" />
-                    <p className="text-sm font-semibold text-slate-500">
-                      {statusFilter ? "No transfers match this status" : "No stock transfers yet"}
-                    </p>
-                    {!statusFilter && (
-                      <p className="mt-0.5 text-xs text-slate-400">Create a transfer to move stock between locations.</p>
-                    )}
-                  </td>
-                </tr>
-              ) : displayRows.map((t) => {
-                const isSelected = selectedIds.has(t._id);
-                return (
-                  <tr key={t._id}
-                    onClick={() => toggleOne(t._id)}
-                    className={`cursor-pointer border-b border-slate-100 transition-colors ${isSelected ? "bg-emerald-50/70" : "hover:bg-slate-50"}`}>
-                    <td className="w-8 px-2 py-2" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected} onChange={() => toggleOne(t._id)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#0B3B2E]" />
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className="flex items-center gap-1.5 font-mono font-bold text-[#0B3B2E]">
-                        <FaExchangeAlt className="shrink-0 text-[10px]" /> {t.transferNumber}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 text-slate-700">{t.fromLocation?.name || "—"}</td>
-                    <td className="px-3 py-2 text-slate-700">{t.toLocation?.name || "—"}</td>
-                    <td className="px-3 py-2"><StatusBadge status={t.status} map={STATUS_BADGE} /></td>
-                    <td className="px-3 py-2 text-slate-400">{t.dispatchedAt ? new Date(t.dispatchedAt).toLocaleDateString("en-KE") : "—"}</td>
-                    <td className="px-3 py-2 text-slate-400">{t.receivedBy?.name || "—"}</td>
-                    <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex items-center justify-end gap-1">
-                        {t.status === "draft" && (
-                          <button type="button" onClick={() => handleDispatch(t)} className="inline-flex items-center gap-1 border border-blue-200 bg-white px-2 py-0.5 text-[11px] font-bold text-blue-600 hover:bg-blue-50">
-                            Dispatch
-                          </button>
-                        )}
-                        {["in_transit", "partially_received"].includes(t.status) && (
-                          <button type="button" onClick={() => openReceive(t)} className="inline-flex items-center gap-1 border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50">
-                            <FaCheck className="text-[9px]" /> Receive
-                          </button>
-                        )}
-                        {["draft", "in_transit"].includes(t.status) && (
-                          <button type="button" onClick={() => handleCancel(t)} className="inline-flex items-center gap-1 border border-red-200 bg-white px-2 py-0.5 text-[11px] font-bold text-red-600 hover:bg-red-50">
-                            Cancel
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        <PaginationBar
-          page={page} pages={pages} total={total} pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
-          loading={loading}
-        />
-      </div>
-
-      {showCreate && (
-        <Modal title="New Stock Transfer" onClose={() => setShowCreate(false)} wide footer={
-          <>
-            <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-            <button type="submit" form="create-transfer-form" disabled={creating} className="rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-              {creating ? "Creating…" : "Create Transfer"}
-            </button>
-          </>
-        }>
-          <form id="create-transfer-form" onSubmit={handleCreate} className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <AppSelect label="From Location" required value={createForm.fromLocation} onChange={(v) => setCreateForm((f) => ({ ...f, fromLocation: v ?? "" }))} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="— Select —" size="md" searchable />
-              </div>
-              <div>
-                <AppSelect label="To Location" required value={createForm.toLocation} onChange={(v) => setCreateForm((f) => ({ ...f, toLocation: v ?? "" }))} options={locations.map((l) => ({ value: l._id, label: l.name }))} placeholder="— Select —" size="md" searchable />
-              </div>
-              <div className="col-span-2">
-                <label className={labelClass}>Notes</label>
-                <input className={inputClass} value={createForm.notes} onChange={(e) => setCreateForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Optional reason or reference" />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-extrabold uppercase tracking-widest text-[#0B3B2E]">Items to Transfer</span>
-                <button type="button" onClick={addLine} className="inline-flex items-center gap-1 border border-[#0B3B2E] px-2 py-0.5 text-[11px] font-bold text-[#0B3B2E] hover:bg-[#EDF5F1]">
-                  <FaPlus className="text-[9px]" /> Add Item
-                </button>
-              </div>
-              <div className="border border-slate-200">
-                <table className="w-full text-xs">
-                  <thead className="bg-[#0B3B2E]">
-                    <tr>
-                      <th className="px-2 py-1.5 text-left text-[10px] font-extrabold uppercase tracking-wide text-white">Product</th>
-                      <th className="px-2 py-1.5 text-right text-[10px] font-extrabold uppercase tracking-wide text-white w-24">Qty</th>
-                      <th className="px-2 py-1.5 text-right text-[10px] font-extrabold uppercase tracking-wide text-white w-28">Unit Cost</th>
-                      <th className="w-8" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {createForm.lines.map((line, idx) => (
-                      <tr key={idx} className="border-b border-slate-100">
-                        <td className="px-2 py-1.5">
-                          <AppSelect required value={line.product} onChange={(v) => setLineField(idx, "product", v ?? "")} options={products.map((p) => ({ value: p._id, label: p.name + (p.sku ? ` · ${p.sku}` : "") }))} placeholder="— Select product —" size="sm" searchable />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input type="number" required min="0.001" step="0.001" placeholder="0" value={line.qtyDispatched}
-                            onChange={(e) => setLineField(idx, "qtyDispatched", e.target.value)}
-                            className="h-8 w-full border border-slate-300 px-1.5 text-right text-xs outline-none focus:border-[#0B3B2E]" />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input type="number" min="0" step="0.01" placeholder="0.00" value={line.unitCost}
-                            onChange={(e) => setLineField(idx, "unitCost", e.target.value)}
-                            className="h-8 w-full border border-slate-300 px-1.5 text-right text-xs outline-none focus:border-[#0B3B2E]" />
-                        </td>
-                        <td className="px-2 py-1.5 text-center">
-                          {createForm.lines.length > 1 && (
-                            <button type="button" onClick={() => removeLine(idx)} className="text-red-400 hover:text-red-600">
-                              <FaTrash className="text-[10px]" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </form>
-        </Modal>
-      )}
-
-      {showReceive && selected && (
-        <Modal title={`Receive Transfer — ${selected.transferNumber}`} onClose={() => setShowReceive(false)} wide footer={
-          <>
-            <button type="button" onClick={() => setShowReceive(false)} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-            <button type="button" onClick={handleReceive} disabled={receiving} className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B3B2E] px-4 py-2 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-60">
-              <FaCheck className="text-[9px]" /> {receiving ? "Posting…" : "Confirm Receipt"}
-            </button>
-          </>
-        }>
-          <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-700">
-            From: <strong>{selected.fromLocation?.name}</strong> → To: <strong>{selected.toLocation?.name}</strong>
-          </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-[#0B3B2E]">
-                {["Product", "SKU", "Dispatched", "Received", "Pending", "Receiving Now"].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-left text-[10px] font-extrabold uppercase tracking-wide text-white">{h}</th>
-                ))}
+                <th className="px-2 py-1.5 text-left">Product</th>
+                <th className="w-32 px-2 py-1.5 text-right">Qty</th>
+                <th className="w-9" />
               </tr>
             </thead>
             <tbody>
-              {receiveLines.map((line, idx) => (
-                <tr key={line.lineId} className="border-b border-slate-100">
-                  <td className="px-2 py-1.5 font-semibold text-slate-800">{line.productName}</td>
-                  <td className="px-2 py-1.5 font-mono text-slate-400">{line.sku || "—"}</td>
-                  <td className="px-2 py-1.5 text-slate-600">{line.qtyDispatched}</td>
-                  <td className="px-2 py-1.5 font-bold text-emerald-600">{line.qtyReceived}</td>
-                  <td className="px-2 py-1.5 font-bold text-amber-600">{line.pending}</td>
-                  <td className="px-2 py-1.5">
-                    <input type="number" min="0" max={line.pending} step="0.001" value={line.toReceive}
-                      onChange={(e) => setReceiveLines((prev) => prev.map((l, i) => i === idx ? { ...l, toReceive: e.target.value } : l))}
-                      className="h-8 w-24 border border-slate-300 px-1.5 text-right text-xs outline-none focus:border-[#0B3B2E]" />
+              {form.lines.map((l, i) => (
+                <tr key={i} className="border-t border-slate-100">
+                  <td className="px-2 py-1">
+                    <AppSelect value={l.product} onChange={(v) => setLine(i, "product", v ?? "")} options={trackedOptions} placeholder="Search products…" searchable size="sm" />
+                  </td>
+                  <td className="px-2 py-1">
+                    <input type="number" min="0" step="any" className={`${tableInputClass} text-right tabular-nums`} value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} placeholder="0" />
+                  </td>
+                  <td className="px-1 py-1 text-center">
+                    {form.lines.length > 1 && (
+                      <button type="button" title="Remove line" onClick={() => set("lines", form.lines.filter((_, j) => j !== i))} className={actionBtnDanger}><FaTimes size={11} /></button>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </Modal>
-      )}
+          <div className="flex items-center justify-between border-t border-slate-100 px-2 py-1.5">
+            <button type="button" onClick={() => set("lines", [...form.lines, emptyLine()])} className="text-xs font-bold text-[#0B3B2E] hover:underline">+ Add line</button>
+            <span className="text-[11px] text-slate-600">Stock moves at the average cost when you dispatch.</span>
+          </div>
+        </Section>
+      </form>
+    </Modal>
+  );
+};
+
+// ── Receive ──────────────────────────────────────────────────────────────────
+const ReceiveTransferModal = ({ transfer, onClose, onSaved }) => {
+  const start = () => (transfer.lines || []).map((l) => {
+    const pending = Math.max(0, Number(l.qtyDispatched || 0) - Number(l.qtyReceived || 0));
+    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", sent: Number(l.qtyDispatched || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending) };
+  });
+  const [lines, setLines] = useState(start);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (saving) return;
+    const bad = lines.find((l) => Number(l.now || 0) < 0 || Number(l.now || 0) > l.pending);
+    if (bad) { toast.error(`${bad.name}: receive between 0 and ${fmtQty(bad.pending)}`); return; }
+    if (!lines.some((l) => Number(l.now || 0) > 0)) { toast.error("Enter a quantity for at least one line"); return; }
+    setSaving(true);
+    try {
+      await inventoryApi.receiveTransfer(transfer._id, { lines: lines.map((l) => ({ lineId: l.lineId, qtyReceived: Number(l.now || 0) })) });
+      toast.success("Transfer received");
+      onSaved();
+    } catch (err) {
+      toast.error(apiError(err, "Could not receive the transfer"));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Receive · ${transfer.transferNumber}`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          <button type="button" onClick={() => setLines(start())} className={footerBtn}>Reset</button>
+          <button type="button" onClick={save} disabled={saving} className={footerPrimary}><FaCheck size={10} /> {saving ? "Posting…" : "Receive"}</button>
+        </>
+      }
+    >
+      <Section title={`${transfer.fromLocation?.name || "-"} → ${transfer.toLocation?.name || "-"}`} bodyClass="p-0">
+        <table className="w-full table-fixed text-xs">
+          <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600">
+            <tr>
+              <th className="px-2 py-1.5 text-left">Product</th>
+              <th className="w-20 px-2 py-1.5 text-right">Sent</th>
+              <th className="w-20 px-2 py-1.5 text-right">Received</th>
+              <th className="w-20 px-2 py-1.5 text-right">Pending</th>
+              <th className="w-28 px-2 py-1.5 text-right">Receive now</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={l.lineId} className="border-t border-slate-100">
+                <td className="truncate px-2 py-1" title={l.sku}><span className="font-semibold text-slate-900">{l.name}</span>{l.sku && <span className="ml-1.5 text-slate-500">· {l.sku}</span>}</td>
+                <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.sent)}</td>
+                <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.got)}</td>
+                <td className="px-2 py-1 text-right font-bold tabular-nums text-slate-900">{fmtQty(l.pending)}</td>
+                <td className="px-2 py-1">
+                  <input type="number" min="0" max={l.pending} step="any" disabled={!l.pending} className={`${tableInputClass} text-right tabular-nums`}
+                    value={l.now} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, now: e.target.value } : x)))} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+    </Modal>
+  );
+};
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+const InvStockTransfers = () => {
+  const currentCompany = useSelector(selectCurrentCompany);
+  const business = activeBusinessId(currentCompany);
+  const confirm = useConfirm();
+  const { locationOptions } = useStockPickers();
+
+  const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
+  const [page, setPage] = useTabState(`${NS}:page`, 1);
+  const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
+  const [selected, setSelected] = useState(() => new Set());
+  const [form, setForm] = useState(null); // null | { editing }
+  const [pdfTr, setPdfTr] = useState(null);
+  const [receiving, setReceiving] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [working, setWorking] = useState(false);
+  const bulkRef = useRef(null);
+
+  const search = useDebounce(filters.search, 350);
+  const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
+  useChangeEffect(() => { setPage(1); setSelected(new Set()); }, [search, filters.status, filters.fromLocation, filters.toLocation, filters.from, filters.to, pageSize]);
+
+  const params = useMemo(() => (business ? {
+    business,
+    search: search || undefined,
+    status: filters.status || undefined,
+    fromLocation: filters.fromLocation || undefined,
+    toLocation: filters.toLocation || undefined,
+    from: filters.from || undefined,
+    to: filters.to || undefined,
+    page,
+    limit: pageSize,
+  } : null), [business, search, filters.status, filters.fromLocation, filters.toLocation, filters.from, filters.to, page, pageSize]);
+  const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.transfers(p, opts).then(toPage), []);
+  const onError = useCallback(() => toast.error("Could not load transfers"), []);
+  const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+
+  // ── row actions ──
+  const dispatch = useCallback(async (t) => {
+    if (!(await confirm({ title: "Dispatch transfer", message: `Dispatch ${t.transferNumber}? The stock leaves ${t.fromLocation?.name || "the source location"} now.`, confirmText: "Dispatch" }))) return;
+    try {
+      await inventoryApi.dispatchTransfer(t._id);
+      toast.success("Transfer dispatched");
+      reload();
+    } catch (err) { toast.error(apiError(err, "Could not dispatch the transfer")); }
+  }, [confirm, reload]);
+
+  const cancelOne = useCallback(async (t) => {
+    const moved = t.status !== "draft";
+    if (!(await confirm({
+      title: "Cancel transfer",
+      message: moved ? `Cancel ${t.transferNumber}? Stock not yet received goes back to ${t.fromLocation?.name || "the source location"}.` : `Cancel ${t.transferNumber}?`,
+      confirmText: "Cancel transfer",
+      isDangerous: true,
+    }))) return;
+    try {
+      await inventoryApi.cancelTransfer(t._id);
+      toast.success("Transfer cancelled");
+      reload();
+    } catch (err) { toast.error(apiError(err, "Could not cancel the transfer")); }
+  }, [confirm, reload]);
+
+  const bulkCancel = async () => {
+    setBulkOpen(false);
+    const ids = rows.filter((r) => selected.has(r._id) && CANCELLABLE.includes(r.status)).map((r) => r._id);
+    if (!ids.length) { toast.info("None of the selected transfers can be cancelled"); return; }
+    if (!(await confirm({ title: "Cancel transfers", message: `Cancel ${ids.length} transfer(s)? Stock not yet received goes back to where it came from.`, confirmText: "Cancel transfers", isDangerous: true }))) return;
+    setWorking(true);
+    const results = await Promise.allSettled(ids.map((id) => inventoryApi.cancelTransfer(id)));
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (ids.length - failed) toast.success(`${ids.length - failed} transfer(s) cancelled`);
+    if (failed) toast.error(`${failed} transfer(s) could not be cancelled`);
+    setSelected(new Set());
+    setWorking(false);
+    reload();
+  };
+
+  // ── selection ──
+  const allChecked = rows.length > 0 && rows.every((r) => selected.has(r._id));
+  const someChecked = rows.some((r) => selected.has(r._id));
+  const toggleRow = useCallback((row) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(row._id)) next.delete(row._id); else next.add(row._id);
+    return next;
+  }), []);
+  const toggleAll = useCallback(() => setSelected((prev) => {
+    const next = new Set(prev);
+    if (rows.every((r) => next.has(r._id))) rows.forEach((r) => next.delete(r._id));
+    else rows.forEach((r) => next.add(r._id));
+    return next;
+  }), [rows]);
+
+  // ── table ──
+  const renderRow = useCallback((t) => {
+    const s = STATUS[t.status] || { label: t.status, tone: "slate" };
+    return (
+      <>
+        <td className={`${cell} truncate font-bold text-slate-900`} title={`Created ${fmtDateShort(t.createdAt)}`}>{t.transferNumber}</td>
+        <td className={`${cell} truncate normal-case`} title={t.notes || undefined}>
+          <span className="font-semibold text-slate-900">{t.fromLocation?.name || "-"}</span>
+          <span className="mx-1.5 text-slate-400">→</span>
+          <span className="font-semibold text-slate-900">{t.toLocation?.name || "-"}</span>
+          {t.notes && <span className="ml-1.5 font-normal text-slate-500">· {t.notes}</span>}
+        </td>
+        <td className={`${cell} text-right tabular-nums text-slate-700`}>{(t.lines || []).length}</td>
+        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{t.status === "draft" ? <span className="font-normal text-slate-400">-</span> : fmtAmt(transferValue(t))}</td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>
+          {t.dispatchedAt ? <>{fmtDateShort(t.dispatchedAt)}{personName(t.dispatchedBy) !== "-" && <span className="ml-1.5 text-slate-500">· {personName(t.dispatchedBy)}</span>}</> : "-"}
+        </td>
+        <td className={`${cell} truncate normal-case text-slate-700`}>
+          {t.receivedAt ? <>{fmtDateShort(t.receivedAt)}{personName(t.receivedBy) !== "-" && <span className="ml-1.5 text-slate-500">· {personName(t.receivedBy)}</span>}</> : "-"}
+        </td>
+        <td className={cellLast}><Pill tone={s.tone}>{s.label}</Pill></td>
+      </>
+    );
+  }, []);
+
+  const renderActions = useCallback((t) => (
+    <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Print transfer note" onClick={() => setPdfTr(t)} className={actionBtn}><FaPrint size={11} /></button>
+      {t.status === "draft" && <button type="button" title="Dispatch" onClick={() => dispatch(t)} className={actionBtnOk}><FaTruck size={12} /></button>}
+      {t.status === "draft" && <button type="button" title="Edit" onClick={() => setForm({ editing: t })} className={actionBtn}><FaEdit size={12} /></button>}
+      {["in_transit", "partially_received"].includes(t.status) && <button type="button" title="Receive" onClick={() => setReceiving(t)} className={actionBtnOk}><FaCheck size={12} /></button>}
+      {CANCELLABLE.includes(t.status) && <button type="button" title="Cancel" onClick={() => cancelOne(t)} className={actionBtnDanger}><FaBan size={11} /></button>}
+    </div>
+  ), [dispatch, cancelOne]);
+
+  const renderExpanded = useCallback((t) => (
+    <table className="w-full max-w-3xl table-fixed border border-slate-200 bg-white text-[11px]">
+      <thead className="bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600">
+        <tr>
+          <th className="px-2 py-1 text-left">Product</th>
+          <th className="w-24 px-2 py-1 text-right">Sent</th>
+          <th className="w-20 px-2 py-1 text-right">Received</th>
+          <th className="w-24 px-2 py-1 text-right">Unit cost</th>
+          <th className="w-28 px-2 py-1 text-right">Value</th>
+        </tr>
+      </thead>
+      <tbody className="normal-case">
+        {(t.lines || []).map((l) => (
+          <tr key={l._id} className="border-t border-slate-100">
+            <td className="truncate px-2 py-1"><span className="font-semibold text-slate-900">{l.product?.name || "-"}</span>{l.product?.sku && <span className="ml-1.5 text-slate-500">· {l.product.sku}</span>}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtQty(l.qtyDispatched)} <span className="text-slate-500">{l.product?.unitOfMeasure}</span></td>
+            <td className="px-2 py-1 text-right tabular-nums">{fmtQty(l.qtyReceived)}</td>
+            <td className="px-2 py-1 text-right tabular-nums">{t.status === "draft" ? "-" : fmtAmt(l.unitCost)}</td>
+            <td className="px-2 py-1 text-right font-semibold tabular-nums">{t.status === "draft" ? "-" : fmtAmt(lineValue(l))}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  ), []);
+
+  const hasFilters = Object.values(filters).some(Boolean);
+  const selCount = selected.size;
+
+  return (
+    <InventoryShell>
+      <ListToolbar className="mb-1">
+        <ListToolbar.Stat label="Transfers" value={total.toLocaleString()} />
+        {summary && <ListToolbar.Stat label="Drafts" value={summary.draft} title="Saved but not yet dispatched" />}
+        {summary && <ListToolbar.Stat label="In transit" value={summary.inTransit} tone={summary.inTransit > 0 ? "warn" : "neutral"} title="Dispatched, not yet fully received" />}
+        <ListToolbar.Divider />
+        <ListToolbar.Input width="w-[120px]" placeholder="Transfer no…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
+        <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
+        <AppSelect value={filters.fromLocation} onChange={(v) => setF("fromLocation", v ?? "")} options={locationOptions} placeholder="Any from" searchable clearable compact />
+        <AppSelect value={filters.toLocation} onChange={(v) => setF("toLocation", v ?? "")} options={locationOptions} placeholder="Any to" searchable clearable compact />
+        <ListToolbar.DateRange from={filters.from} to={filters.to} onChange={({ from, to }) => setFilters((p) => ({ ...p, from, to }))} />
+        {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>
+        <ListToolbar.Button ref={bulkRef} onClick={() => setBulkOpen((o) => !o)} icon={FaChevronDown} variant="outline" disabled={!selCount || working}>Actions</ListToolbar.Button>
+        <ListToolbar.Menu open={bulkOpen} onClose={() => setBulkOpen(false)} anchorRef={bulkRef}>
+          <ListToolbar.MenuItem icon={FaBan} className="text-red-700" onClick={bulkCancel}>Cancel</ListToolbar.MenuItem>
+        </ListToolbar.Menu>
+        <ListToolbar.Divider />
+        <ListToolbar.Button onClick={() => setForm({ editing: null })} icon={FaPlus}>New Transfer</ListToolbar.Button>
+      </ListToolbar>
+
+      <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">
+        <MilikTable
+          columns={COLUMNS}
+          rows={rows}
+          loading={loading && rows.length === 0}
+          refreshing={loading && rows.length > 0}
+          tableFixed
+          minWidth="960px"
+          actionsWidth="136px"
+          empty={hasFilters ? "No transfers match these filters." : "No transfers yet. Click New Transfer to move stock between locations."}
+          renderRow={renderRow}
+          renderActions={renderActions}
+          renderExpanded={renderExpanded}
+          checkboxes
+          allChecked={allChecked}
+          someChecked={someChecked && !allChecked}
+          onCheckAll={toggleAll}
+          isChecked={(r) => selected.has(r._id)}
+          onCheckRow={toggleRow}
+          onRowClick={toggleRow}
+          isSelected={(r) => selected.has(r._id)}
+        />
+        <PaginationBar
+          page={page}
+          pages={pages}
+          total={total}
+          label="transfers"
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          loading={loading}
+          onPrefetch={prefetchPage}
+          leftExtra={selCount ? <ListToolbar.Stat label="Selected" value={selCount} /> : null}
+        />
+      </div>
+
+      {form && <TransferFormModal editing={form.editing} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
+      {receiving && <ReceiveTransferModal transfer={receiving} onClose={() => setReceiving(null)} onSaved={() => { setReceiving(null); reload(); }} />}
+      <PdfPreviewModal
+        open={!!pdfTr}
+        path={pdfTr ? `/inventory/transfers/${pdfTr._id}/pdf` : ""}
+        title="Stock Transfer"
+        subtitle={pdfTr ? `${pdfTr.transferNumber} · ${pdfTr.fromLocation?.name || ""} → ${pdfTr.toLocation?.name || ""}` : ""}
+        fallbackFilename={pdfTr ? `Stock Transfer ${pdfTr.transferNumber}.pdf` : "Stock Transfer.pdf"}
+        errorMessage="Could not load the transfer note PDF"
+        onClose={() => setPdfTr(null)}
+      />
     </InventoryShell>
   );
 };

@@ -1,6 +1,5 @@
-import mongoose from "mongoose";
-import InvStockEntry from "../models/InvStockEntry.js";
 import InvProduct from "../models/InvProduct.js";
+import { getProductTotals } from "./stockLedger.js";
 import Company from "../../../models/Company.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../../utils/pushNotify.js";
 
@@ -13,21 +12,17 @@ export const processLowStockPushDigest = async () => {
 
   for (const { _id: businessId } of companies) {
     try {
-      const balances = await InvStockEntry.aggregate([
-        { $match: { business: new mongoose.Types.ObjectId(String(businessId)) } },
-        { $group: { _id: "$product", balance: { $sum: "$qty" } } },
-      ]);
-      if (!balances.length) continue;
-
-      const balanceMap = new Map(balances.map((b) => [String(b._id), b.balance]));
+      // Only companies that actually set reorder levels — and the same rule as the Low Stock page.
       const products = await InvProduct.find({
-        _id: { $in: balances.map((b) => b._id) },
         business: businessId,
+        active: true,
         trackStock: true,
         reorderLevel: { $gt: 0 },
       }).select("name reorderLevel").lean();
+      if (!products.length) continue;
 
-      const lowItems = products.filter((p) => (balanceMap.get(String(p._id)) ?? 0) <= p.reorderLevel);
+      const totals = await getProductTotals(businessId, { productIds: products.map((p) => String(p._id)) });
+      const lowItems = products.filter((p) => (totals.get(String(p._id)) ?? 0) <= p.reorderLevel);
       if (!lowItems.length) continue;
 
       const userIds = await resolveUsersWithModuleAccess(businessId, "inventory");

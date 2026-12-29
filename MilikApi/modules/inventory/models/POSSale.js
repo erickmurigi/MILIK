@@ -13,8 +13,10 @@ const saleLineSchema = new mongoose.Schema(
     discount:     { type: Number, default: 0, min: 0 },       // amount, not %
     vatRate:      { type: Number, default: 0 },
     vatAmount:    { type: Number, default: 0 },
-    lineTotal:    { type: Number, default: 0 },               // (unitPrice - discount) * qty
-    costPrice:    { type: Number, default: 0 },               // snapshot for COGS
+    netAmount:    { type: Number, default: 0 },               // line amount excluding VAT
+    lineTotal:    { type: Number, default: 0 },               // what the customer pays for the line, VAT included (services/posPricing.js)
+    costPrice:    { type: Number, default: 0 },               // weighted average cost at the moment of sale (COGS)
+    priceOverridden: { type: Boolean, default: false },       // price changed or discount above the limit (needed pos-terminal.override)
   },
   { _id: true }
 );
@@ -22,7 +24,7 @@ const saleLineSchema = new mongoose.Schema(
 const paymentLineSchema = new mongoose.Schema(
   {
     method: { type: String, required: true, trim: true, lowercase: true },
-    amount: { type: Number, required: true, min: 0 },
+    amount: { type: Number, required: true, min: 0 },   // what this method actually covers — cash is stored net of change
     ref:    { type: String, trim: true, default: "" },  // M-Pesa ref, card auth
   },
   { _id: false }
@@ -41,7 +43,8 @@ const posSaleSchema = new mongoose.Schema(
     totalDiscount: { type: Number, default: 0 },
     totalVat:      { type: Number, default: 0 },
     grandTotal:    { type: Number, default: 0 },
-    amountTendered:{ type: Number, default: 0 },
+    pricesIncludeVat: { type: Boolean, default: false },      // how this sale was priced, for the receipt
+    amountTendered:{ type: Number, default: 0 },              // everything handed over, before change
     change:        { type: Number, default: 0 },
     customerName:  { type: String, trim: true, default: "" },
     customerPhone: { type: String, trim: true, default: "" },

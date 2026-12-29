@@ -12,6 +12,7 @@ import MilikTable from "../../components/common/MilikTable";
 import { getTrialBalanceExceptions, getTrialBalanceReport } from "../../redux/apiCalls";
 import { printTabularList } from "../../utils/printList";
 import { formatMoney } from "../../utils/money";
+import { fmtDate } from "../../utils/dates";
 
 const MILIK_GREEN = "#0B3B2E";
 const MILIK_ORANGE = "#F85A00";
@@ -187,13 +188,13 @@ const TrialBalanceReport = () => {
     const totals = report.totals || {};
     const printed = printTabularList({
       title: "Trial Balance",
-      subtitle: `As at ${filters.asOfDate}`,
+      subtitle: `As at ${fmtDate(filters.asOfDate)}`,
       company: currentCompany,
       summaryItems: [
         ["Total debits", `KES ${formatMoney(totals.debit)}`],
         ["Total credits", `KES ${formatMoney(totals.credit)}`],
         ["Difference", `KES ${formatMoney(totals.difference)}`],
-        ["Status", totals.balanced ? "Balanced" : "Out of balance"],
+        ["Status", totals.balanced ? "Balanced" : "Out of balance", totals.balanced ? "pos" : "neg"],
         ["Accounts", String(report.count || 0)],
       ],
       columns: [

@@ -38,6 +38,7 @@ import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
+import MilikLoader from "../../components/common/MilikLoader";
 
 const money = (value) => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const displayMoney = (value) => `KSh ${money(value)}`;
@@ -1020,7 +1021,7 @@ const ProcessedStatements = () => {
             <div className="px-6 pb-5 flex justify-end gap-3">
               <button onClick={() => setReversalModal({ open: false, statement: null, reason: "", loading: false })} disabled={reversalModal.loading} className=" border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50">Cancel</button>
               <button onClick={handleReversalConfirm} disabled={reversalModal.loading} className=" bg-red-600 hover:bg-red-700 px-5 py-2 text-sm font-semibold text-white transition-colors disabled:opacity-60 flex items-center gap-2">
-                {reversalModal.loading ? <><svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" /></svg>Reversing…</> : <><FaUndo className="text-xs" />Confirm Reversal</>}
+                {reversalModal.loading ? <><MilikLoader size="xs" />Reversing…</> : <><FaUndo className="text-xs" />Confirm Reversal</>}
               </button>
             </div>
           </div>
