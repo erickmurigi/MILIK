@@ -16,7 +16,7 @@ import useDebounce from "../../hooks/useDebounce";
 import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
-import { ENTRY_TYPES, ENTRY_TYPE_OPTIONS, MANUAL_TYPE_CSV, useStockPickers } from "./invStockPickers";
+import { ENTRY_TYPES, ENTRY_TYPE_OPTIONS, MANUAL_TYPE_CSV, useLocationOptions } from "./invStockPickers";
 
 const NS = "/inventory/adjustments";
 const TYPE_TONES = { adjustment: "amber", writeoff: "red", opening: "slate", return: "blue" };
@@ -35,7 +35,7 @@ const COLUMNS = [
 const InvStockAdjustments = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const business = activeBusinessId(currentCompany);
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
 
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);

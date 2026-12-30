@@ -27,6 +27,7 @@ import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import SharedStatusBadge from "../../components/common/StatusBadge";
+import TextArea from "../../components/common/TextArea";
 
 // ── constants ────────────────────────────────────────────────────────────────
 const GRN    = "#0B3B2E";
@@ -485,11 +486,9 @@ export default function VatRemittance() {
             </Field>
 
             <Field label="Notes">
-              <textarea
-                rows={2}
+              <TextArea
                 value={form.notes}
                 onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                className="w-full border border-slate-300 px-2 py-1.5 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none resize-none"
                 placeholder="Optional notes…"
               />
             </Field>

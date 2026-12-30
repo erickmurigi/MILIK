@@ -8,6 +8,7 @@ import SaleListing  from "../models/SaleListing.js";
 import { currentUserId, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { ownDealIds, ownLeadIds } from "../middleware/agentScope.js";
 import { ownAdvocateDealIds, ownAdvocateBuyerIds, ownListingIds } from "../middleware/advocateScope.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // The scoped advocate's own deal/listing/buyer ids, each resolved once (the helpers would otherwise
 // re-derive ownListingIds three times and the deal ids twice).
@@ -52,11 +53,7 @@ export const listActivities = async (req, res, next) => {
     if (relatedDeal)  filter.relatedDeal  = relatedDeal;
     if (type)    filter.type    = type;
     if (outcome) filter.outcome = outcome;
-    if (from || to) {
-      filter.date = {};
-      if (from) filter.date.$gte = new Date(from);
-      if (to)   filter.date.$lte = new Date(new Date(to).setHours(23, 59, 59, 999));
-    }
+    withSaleDateRange(filter, "date", from || req.query.dateFrom, to || req.query.dateTo);
     if (search.trim()) {
       const re = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       filter.$or = [{ subject: re }, { notes: re }];

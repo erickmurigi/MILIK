@@ -27,6 +27,7 @@ import {
 import StatusBadge from '../common/StatusBadge';
 import { MAX_RECIPIENTS_PER_SEND, RECIPIENT_LIMIT_MESSAGE } from './sendLimits';
 import { countSmsInfo, smsSegmentProgress } from '../../utils/smsSegments';
+import TextArea from "../common/TextArea";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -470,8 +471,7 @@ const CommunicationComposerModal = ({
                     </span>
                   )}
                 </div>
-                <textarea
-                  rows={activeChannel === 'sms' ? 5 : 4}
+                <TextArea
                   value={customBody}
                   onChange={(e) => setCustomBody(e.target.value)}
                   placeholder={
@@ -479,7 +479,8 @@ const CommunicationComposerModal = ({
                       ? 'Type your message… {tenantName}, {amount} etc. are resolved per recipient.'
                       : 'Type your email body…'
                   }
-                  className="w-full resize-none border border-slate-200 bg-white px-2.5 py-2 text-[11px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                  minRows={4}
+                  maxRows={12}
                 />
                 {activeChannel === 'sms' && customBody && (
                   <div className="mt-1.5 space-y-1">
@@ -541,12 +542,10 @@ const CommunicationComposerModal = ({
                         onChange={(e) => setTestPhone(e.target.value)}
                         className="w-full border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
-                      <textarea
-                        rows={2}
+                      <TextArea
                         placeholder="Custom test message (optional)"
                         value={testMessage}
                         onChange={(e) => setTestMessage(e.target.value)}
-                        className="w-full resize-none border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                       <button
                         type="button"

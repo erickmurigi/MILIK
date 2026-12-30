@@ -65,5 +65,6 @@ const clientCreditNoteSchema = new mongoose.Schema(
 clientCreditNoteSchema.index({ business: 1, noteNumber: 1 }, { unique: true });
 clientCreditNoteSchema.index({ business: 1, invoice: 1, status: 1 });
 clientCreditNoteSchema.index({ business: 1, client: 1, noteDate: -1 });
+clientCreditNoteSchema.index({ business: 1, noteDate: -1 }); // the list's sort + date range
 
 export default mongoose.model("ClientCreditNote", clientCreditNoteSchema);

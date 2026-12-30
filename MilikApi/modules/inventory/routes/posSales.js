@@ -6,6 +6,7 @@ import {
 import { requirePosRight } from "../services/posPins.js";
 import { smsReceipt } from "../controllers/posReceiptSmsController.js";
 import { getSaleEtims, resendSaleEtims } from "../controllers/posEtimsController.js";
+import { serialsInStockAt } from "../controllers/serialsController.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -21,6 +22,8 @@ const canViewOrSell = (req, res, next) => canView(req, res, (err) => (err ? canS
 
 router.get("/",           canView, listSales);
 router.get("/summary",    canView, salesSummary);
+// serial-tracked products: the units on the shelf at the till's branch, for the cashier to pick
+router.get("/serials",    canViewOrSell, serialsInStockAt);
 router.get("/:id",        canView, getSale);
 router.post("/",          canSell, createSale);
 router.post("/:id/sms",   canSell, smsReceipt);

@@ -39,6 +39,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
 import { fetchAllPages } from "../../utils/fetchAllPages";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -138,10 +139,11 @@ const Maintenances = () => {
   const { propertiesLoaded, unitsLoaded, tenantsLoaded } = useEntityCache(currentCompany?._id);
 
   const [submitting, setSubmitting] = useState(false);
-  useArrivalFilters("/maintenances", useLocation().state?.listFilters, (f) => ({ searchTerm: "", priorityFilter: "", statusFilter: f.status || "" }));
+  useArrivalFilters("/maintenances", useLocation().state?.listFilters, (f) => ({ searchTerm: "", priorityFilter: "", statusFilter: f.status || "", range: { from: "", to: "" } }));
   const [searchTerm, setSearchTerm] = useTabState("/maintenances:searchTerm", "");
   const [statusFilter, setStatusFilter] = useTabState("/maintenances:statusFilter", "");
   const [priorityFilter, setPriorityFilter] = useTabState("/maintenances:priorityFilter", "");
+  const [range, setRange] = useTabState("/maintenances:range", { from: "", to: "" });
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRequest, setEditingRequest] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -181,8 +183,10 @@ const Maintenances = () => {
     if (statusFilter) params.status = statusFilter;
     if (priorityFilter) params.priority = priorityFilter;
     if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    if (range.from) params.from = range.from; // date raised
+    if (range.to) params.to = range.to;
     return params;
-  }, [currentCompany?._id, currentPage, pageSize, statusFilter, priorityFilter, debouncedSearch]);
+  }, [currentCompany?._id, currentPage, pageSize, statusFilter, priorityFilter, debouncedSearch, range.from, range.to]);
   const fetchListPage = useCallback(
     (params, { signal } = {}) => adminRequests.get(`/maintenances?${new URLSearchParams(params)}`, { signal }).then((res) => ({
       data: toList(res.data?.data ?? res.data),
@@ -206,7 +210,7 @@ const Maintenances = () => {
     if (!tenantsLoaded) dispatch(getTenants({ business: currentCompany._id }));
   }, [currentCompany?._id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, priorityFilter, debouncedSearch, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, priorityFilter, debouncedSearch, range.from, range.to, pageSize]);
 
   const availableTenants = useMemo(() => {
     if (!form.unit) return tenants;
@@ -229,19 +233,6 @@ const Maintenances = () => {
       setForm((prev) => ({ ...prev, tenant: "" }));
     }
   }, [availableTenants, form.tenant, form.unit]);
-
-  const filteredRequests = useMemo(() => {
-    // Server-side filtering is active; client-side pass-through for display only.
-    const query = ""; // search already sent to server
-    return requests.filter((item) => {
-      if (query) {
-        const haystack = [item?.title, item?.description, item?.assignedTo, item?.tenant?.name, item?.unit?.unitNumber, getRequestPropertyName(item)]
-          .filter(Boolean).join(" ").toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      return true;
-    });
-  }, [priorityFilter, requests, searchTerm, statusFilter]);
 
   const propertySelectOptions = useMemo(
     () => properties.map((p) => ({ value: p._id, label: getPropertyName(p) })),
@@ -385,8 +376,18 @@ const Maintenances = () => {
     }
   }, [canDelete, confirm, loadRequests]);
 
-  const exportCsv = () => {
-    const rows = filteredRequests.map((item) => [
+  // exports every request that matches the filters (same as Print), not just the page on screen
+  const exportCsv = async () => {
+    let all;
+    try {
+      const pages = await fetchAllPages((page, limit) => fetchListPage({ ...listParams, page, limit }), 200);
+      all = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error("Could not load the maintenance requests to export");
+      return;
+    }
+    if (all.length === 0) { toast.info("There are no maintenance requests to export."); return; }
+    const rows = all.map((item) => [
       item?.title || "", getRequestPropertyName(item), item?.unit?.unitNumber || "",
       item?.tenant?.name || "", item?.priority || "", item?.status || "",
       item?.assignedTo || "", item?.scheduledDate ? fmtDate(item.scheduledDate) : "",
@@ -563,7 +564,10 @@ const Maintenances = () => {
           <ListToolbar.Input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search requests…" width="w-40" />
           <AppSelect value={statusFilter} onChange={(v) => setStatusFilter(v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
           <AppSelect value={priorityFilter} onChange={(v) => setPriorityFilter(v ?? "")} options={PRIORITY_OPTIONS} placeholder="All priorities" clearable compact />
-          <ListToolbar.Button icon={FaFilter} variant="outline" onClick={() => { setSearchTerm(""); setStatusFilter(""); setPriorityFilter(""); }}>Reset</ListToolbar.Button>
+          <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
+          {(searchTerm || statusFilter || priorityFilter || range.from || range.to) && (
+            <ListToolbar.Button icon={FaFilter} variant="outline" onClick={() => { setSearchTerm(""); setStatusFilter(""); setPriorityFilter(""); setRange({ from: "", to: "" }); }}>Reset</ListToolbar.Button>
+          )}
           <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={loadRequests}>Refresh</ListToolbar.Button>
           <ListToolbar.Divider />
           <ListToolbar.Button icon={FaDownload} variant="outline" onClick={exportCsv}>Export</ListToolbar.Button>
@@ -695,12 +699,10 @@ const Maintenances = () => {
 
               <label className="block">
                 <span className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Description <span className="text-red-500">*</span></span>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={form.description}
                   onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                   placeholder="Describe the issue clearly so a technician can act on it."
-                  className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                 />
               </label>
 
@@ -769,10 +771,9 @@ const Maintenances = () => {
               />
               <label className="block">
                 <span className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Invoice description</span>
-                <input
+                <TextArea
                   value={rechargeJob.description}
                   onChange={(e) => setRechargeJob((prev) => ({ ...prev, description: e.target.value }))}
-                  className="h-7 w-full border border-slate-200 bg-white px-2 text-xs text-slate-900 outline-none focus:border-[#0B3B2E]"
                 />
               </label>
             </div>

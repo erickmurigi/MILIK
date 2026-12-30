@@ -41,6 +41,7 @@ import { toListingCaps } from "../../utils/listingPageUtils";
 import { hasCompanyPermission } from "../../utils/permissions";
 import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from '../../components/PaginationBar';
+import { fetchAllPages } from '../../utils/fetchAllPages';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 
@@ -447,12 +448,10 @@ const Landlords = () => {
     }
   };
 
+  // every page of the filtered list (the server caps a page at 500, so one limit: 5000 request cut it short)
   const fetchAllForExport = async () => {
-    const exportParams = { ...buildLandlordParams(), limit: 5000, page: 1 };
-    const qs = new URLSearchParams(exportParams).toString();
-    const res = await adminRequests.get(`/landlords?${qs}`);
-    const raw = res.data;
-    return Array.isArray(raw) ? raw : (Array.isArray(raw?.data) ? raw.data : landlords);
+    const bodies = await fetchAllPages((page, limit) => fetchLandlordPage({ ...buildLandlordParams(page), limit }), 500);
+    return bodies.flatMap((b) => b.data);
   };
 
   const handleExport = async () => {

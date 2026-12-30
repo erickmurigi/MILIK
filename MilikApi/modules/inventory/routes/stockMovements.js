@@ -4,6 +4,7 @@ import {
   listStockMovements, getProductBalance, createManualEntry, stockValuation, getLowStock,
 } from "../controllers/stockMovementsController.js";
 import { listBatches, expiringBatches } from "../controllers/batchesController.js";
+import { listSerials, serialHistory, serialsInStockAt } from "../controllers/serialsController.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -18,6 +19,9 @@ router.get("/balance",    can("view"), getProductBalance);
 router.get("/valuation",  can("view"), stockValuation);
 router.get("/batches",    can("view"), listBatches);
 router.get("/expiring",   can("view"), expiringBatches);
+router.get("/serials",    can("view"), listSerials);
+router.get("/serials/history",  can("view"), serialHistory);
+router.get("/serials/in-stock", can("view"), serialsInStockAt);
 router.post("/",          can(manualEntryAction), createManualEntry);
 
 export default router;

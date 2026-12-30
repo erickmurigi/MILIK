@@ -44,6 +44,7 @@ import {
   requestPettyCashReplenishment,
   voidPettyCashDisbursement,
 } from "../../redux/pettyCashApi";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
@@ -699,7 +700,7 @@ const PettyCash = () => {
               </div>
               <div>
                 <label className={labelClass}>Description<Required /></label>
-                <input className={inputClass} value={disbForm.description} onChange={(e) => setDisbForm((p) => ({ ...p, description: e.target.value }))} placeholder="What was this expense for?" />
+                <TextArea value={disbForm.description} onChange={(e) => setDisbForm((p) => ({ ...p, description: e.target.value }))} placeholder="What was this expense for?" maxLength={500} />
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
@@ -752,7 +753,7 @@ const PettyCash = () => {
               {!disbForm.receiptAttached && (
                 <div>
                   <label className={labelClass}>Reason (no receipt)</label>
-                  <input className={inputClass} value={disbForm.receiptNote} onChange={(e) => setDisbForm((p) => ({ ...p, receiptNote: e.target.value }))} placeholder="e.g. Receipt lost, purchase below KES 200" />
+                  <TextArea value={disbForm.receiptNote} onChange={(e) => setDisbForm((p) => ({ ...p, receiptNote: e.target.value }))} placeholder="e.g. Receipt lost, purchase below KES 200" maxLength={300} />
                 </div>
               )}
             </div>
@@ -796,7 +797,7 @@ const PettyCash = () => {
               </div>
               <div>
                 <label className={labelClass}>Notes</label>
-                <textarea className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} rows={2} value={repForm.notes} onChange={(e) => setRepForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional notes for approver" />
+                <TextArea value={repForm.notes} onChange={(e) => setRepForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional notes for approver" maxLength={500} />
               </div>
             </div>
           </Section>
@@ -819,7 +820,7 @@ const PettyCash = () => {
             </div>
             <div>
               <label className={labelClass}>Void Reason</label>
-              <input className={inputClass} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Reason for voiding" />
+              <TextArea value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Reason for voiding" maxLength={500} />
             </div>
           </form>
         )}
@@ -839,7 +840,7 @@ const PettyCash = () => {
             </div>
             <div>
               <label className={labelClass}>Rejection Reason</label>
-              <input className={inputClass} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="Why is this being rejected?" />
+              <TextArea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="Why is this being rejected?" maxLength={500} />
             </div>
           </form>
         )}

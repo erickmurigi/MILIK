@@ -28,6 +28,7 @@ import { buildInvoiceNarration } from "../../utils/invoiceNarrationUtils";
 import { getUnitLabel } from "../../utils/tenantUtils";
 import { fmtDate } from "../../utils/dates";
 import AppSelect from "../common/AppSelect";
+import TextArea from "../common/TextArea";
 
 const EMPTY_RULES = { appendOnlyUnappliedForConfirmed: false, lockedUnappliedForConfirmed: false, lockedAllocatedTotal: 0, currentUnapplied: 0 };
 const DEFAULT_PREPAY = [{ billItemKey: "rent", label: "Rent Prepayment" }];
@@ -812,13 +813,12 @@ export default function ReceiptAllocationWorkspace({
 
               <div className="border border-slate-200 bg-white p-3">
                 <label htmlFor="allocation-reason" className="mb-1 block text-xs font-bold text-slate-900">Reason <span className="font-normal text-slate-500">(optional)</span></label>
-                <textarea
+                <TextArea
                   id="allocation-reason"
-                  rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  className="w-full border border-slate-300 bg-white px-2.5 py-2 text-[11px] text-slate-800 outline-none focus:border-[#0B3B2E]"
                   placeholder={changeSummary || "Why is this allocation changing?"}
+                  maxLength={500}
                 />
                 <p className="mt-1 text-[10px] text-slate-500">Left empty, the change summary is saved to the receipt's history.</p>
               </div>

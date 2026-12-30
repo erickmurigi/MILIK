@@ -34,6 +34,7 @@ import { round2 } from "../../../utils/math.js";
 
 const INV_ACCOUNT_TEMPLATES = {
   "1280": { name: "POS Trade Debtors",               type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
+  "1290": { name: "VAT Input Tax — Claimable",       type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "1300": { name: "Inventory / Stock on Hand",       type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "1310": { name: "POS Receipts Control",            type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "2000": { name: "Accounts Payable — Suppliers",    type: "liability", group: "liabilities", subGroup: "Payables",              isHeader: true,  isPosting: false },
@@ -61,15 +62,38 @@ const dayRange = (value = new Date()) => {
 
 const ids = (...accounts) => accounts.filter(Boolean).map((a) => String(a._id || a));
 
+// Each refresh re-sums every journal line ever posted to those accounts (Sales, Cash, COGS…), so with
+// several tills selling at once the same big sums ran side by side for every sale. Refreshes are queued
+// per company instead: at most one runs at a time, and everything asked for while it runs is merged into
+// ONE follow-up run. A caller still waits until a run that started after its own posting committed has
+// finished, so the chart balances are just as current when its response goes out.
+const refreshQueues = new Map(); // businessId -> { tail: Promise, queued: { ids: Set, promise } | null }
+
 /** Refreshes chart balances for accounts a committed posting touched. Never throws. */
 export const refreshInvBalances = async (businessId, accountIds = []) => {
   const unique = [...new Set(accountIds.filter(Boolean).map(String))];
   if (!unique.length) return;
-  try {
-    await aggregateChartOfAccountBalances(businessId, unique);
-  } catch (err) {
-    console.error("[INV GL] balance refresh failed:", err?.message || err);
+  const key = String(businessId);
+  let q = refreshQueues.get(key);
+  if (!q) { q = { tail: Promise.resolve(), queued: null }; refreshQueues.set(key, q); }
+  if (q.queued) { // a run is already waiting to start: ride on it
+    for (const id of unique) q.queued.ids.add(id);
+    return q.queued.promise;
   }
+  const job = { ids: new Set(unique), promise: null };
+  job.promise = q.tail.then(async () => {
+    if (q.queued === job) q.queued = null; // from here on, new requests queue a fresh run
+    try {
+      await aggregateChartOfAccountBalances(businessId, [...job.ids]);
+    } catch (err) {
+      console.error("[INV GL] balance refresh failed:", err?.message || err);
+    } finally {
+      if (q.tail === job.promise && !q.queued) refreshQueues.delete(key);
+    }
+  });
+  q.queued = job;
+  q.tail = job.promise;
+  return job.promise;
 };
 
 // ─── Account resolution ───────────────────────────────────────────────────────
@@ -209,6 +233,9 @@ const alreadyPosted = (businessId, type, sourceId, session) =>
     sourceTransactionId: String(sourceId),
     status: { $ne: "reversed" },
   }).session(session || null);
+
+/** Reverses every live journal of `type` for the given source ids (exported for landed costs). */
+export const reverseInvJournals = (args) => reverseAll(args);
 
 const reverseAll = async ({ businessId, type, sourceIds, reason, userId, session, reversalDate = null }) => {
   const entries = await FinancialLedgerEntry.find({
@@ -440,15 +467,18 @@ export const postTillMovementLedger = async ({ businessId, movement, sessionNumb
 };
 
 // ─── Purchase receipt — Dr Inventory / Cr Accounts Payable ───────────────────
-/** One journal per goods-received stock entry, qty × unitCost. */
-export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumber, supplierId, userId, session = null }) => {
+/** One journal per goods-received stock entry: stock at cost (qty × unitCost, excl. VAT), the VAT you can
+ *  claim back on 1290, and the supplier owed both. */
+export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumber, supplierId, userId, vatAmount = 0, session = null }) => {
   const amount = round2(Number(stockEntry.totalCost || 0));
-  if (amount <= 0) return [];
+  const vat = Math.max(0, round2(Number(vatAmount) || 0));
+  if (amount <= 0 && vat <= 0) return [];
   if ((await alreadyPosted(businessId, "pos_purchase_receipt", stockEntry._id, session)) > 0) return [];
 
-  const [inventoryAcc, payableAcc] = await Promise.all([
+  const [inventoryAcc, payableAcc, vatAcc] = await Promise.all([
     resolveInvAccount(businessId, "1300"),
     supplierId ? resolveSupplierApAccount(businessId, String(supplierId)) : resolveInvAccount(businessId, "2000"),
+    vat > 0 ? resolveInvAccount(businessId, "1290") : null,
   ]);
   const { start, end } = dayRange(stockEntry.createdAt);
   const base = {
@@ -464,10 +494,11 @@ export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumb
     allowUnscoped: true,
   };
   await postEntries([
-    { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Goods received PO ${poNumber} — stock in` },
-    { ...base, accountId: payableAcc._id,   direction: "credit", amount, notes: `Goods received PO ${poNumber} — supplier payable` },
+    ...(amount > 0 ? [{ ...base, accountId: inventoryAcc._id, direction: "debit", amount, notes: `Goods received PO ${poNumber} — stock in` }] : []),
+    ...(vat > 0 ? [{ ...base, accountId: vatAcc._id, direction: "debit", amount: vat, notes: `Goods received PO ${poNumber} — VAT to claim` }] : []),
+    { ...base, accountId: payableAcc._id,   direction: "credit", amount: round2(amount + vat), notes: `Goods received PO ${poNumber} — supplier payable` },
   ], { session });
-  return ids(inventoryAcc, payableAcc);
+  return vatAcc ? ids(inventoryAcc, payableAcc, vatAcc) : ids(inventoryAcc, payableAcc);
 };
 
 /** Reverses the journals posted for the given goods-received stock entries. */

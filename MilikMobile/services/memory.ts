@@ -47,4 +47,7 @@ export const remember = <T>(name: string, load: () => Promise<T>): Promise<T> =>
   return value;
 };
 
+/** Drops one remembered answer (settings that may have changed), so the next ask loads it again. */
+export const forget = (name: string) => { lookups.delete(`${scope()}|${name}`); };
+
 export const forgetEverything = () => { lists.clear(); lookups.clear(); };

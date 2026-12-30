@@ -17,7 +17,8 @@ router.get("/active",        can("view"), getActiveSession);
 router.get("/movement-accounts", can("open"), listMovementAccounts);
 router.get("/:id",           can("view"), getSession);
 router.post("/",             can("open"), openSession);
-router.post("/:id/close",    can("close"), closeSession);
+// the person at the till (PIN cashier when signed in) needs the right, not just the device account
+router.post("/:id/close",    requirePosRight("pos-sessions", "close"), closeSession);
 router.post("/:id/cash-in",  can("open"), cashIn);
 // same guard as tillMovements.js: own right (pos-sessions.cashout), or a manager PIN approval
 router.post("/:id/cash-out", requirePosRight("pos-sessions", "cashout", "cashout"), cashOut);

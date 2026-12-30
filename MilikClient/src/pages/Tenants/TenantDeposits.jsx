@@ -48,6 +48,7 @@ import { safeId } from "../../utils/idUtils";
 import MilikTable from "../../components/common/MilikTable";
 import { useTerms } from "../../hooks/useTerm";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const STALE_MS = 30_000;
 const depositInvoicesCache = new Map();
@@ -1225,11 +1226,9 @@ const TenantDeposits = () => {
                 </div>
                 <div className="md:col-span-2">
                   <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Description</label>
-                  <textarea
+                  <TextArea
                     value={depositForm.description}
                     onChange={(e) => setDepositForm((prev) => ({ ...prev, description: e.target.value }))}
-                    rows="3"
-                    className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                   />
                 </div>
               </div>

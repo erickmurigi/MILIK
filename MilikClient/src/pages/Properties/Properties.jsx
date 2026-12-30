@@ -399,12 +399,24 @@ const Properties = () => {
     });
   };
 
-  const handleExport = () => {
-    if (!properties || properties.length === 0) {
+  // exports every property that matches the filters (same as Print), not just the page on screen
+  const handleExport = async () => {
+    let rows;
+    try {
+      const pages = await fetchAllPages(async (page, limit) => {
+        const res = await fetchPropertyPage({ ...propertyListParams, page, limit });
+        return { ...res, pages: Math.ceil((res.total || 0) / limit) };
+      }, 500);
+      rows = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error(`Could not load the ${termProperties.toLowerCase()} to export`);
+      return;
+    }
+    if (rows.length === 0) {
       toast.warning(`No ${termProperties.toLowerCase()} to export`);
       return;
     }
-    exportPropertiesToExcel(properties);
+    exportPropertiesToExcel(rows);
     toast.success(`${termProperties} exported successfully`);
   };
 

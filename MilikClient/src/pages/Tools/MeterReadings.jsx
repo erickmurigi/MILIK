@@ -58,6 +58,7 @@ import {
 } from "../../redux/apiCalls";
 import { useTerms } from "../../hooks/useTerm";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 
@@ -1551,12 +1552,10 @@ const MeterReadings = () => {
 
                       <div className="col-span-2 md:col-span-4">
                         <label className={formLabelClass} htmlFor="mr-notes">Notes</label>
-                        <textarea
+                        <TextArea
                           id="mr-notes"
-                          rows={3}
                           value={form.notes}
                           onChange={(e) => handleFormChange("notes", e.target.value)}
-                          className="w-full border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                         />
                       </div>
                     </div>

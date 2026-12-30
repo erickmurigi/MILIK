@@ -15,6 +15,7 @@ import {
   type Cashbook, type PayMethod,
 } from '../../../../utils/carwash';
 import { milikAlert } from '../../../../components/milik/dialog';
+import { refreshSettings, useSettingsOnFocus, useSettingsVersion } from '../../../../utils/settingsSync';
 
 type Job = {
   _id:             string;
@@ -161,7 +162,10 @@ export default function JobDetailScreen() {
     setDefaults(defs);
   }, []);
 
-  useEffect(() => { loadCashbooks(); }, [loadCashbooks]);
+  // the default cashbooks come from Car Wash settings (changed on the web): read again when they may have changed
+  const cwVer = useSettingsVersion('carWash');
+  useSettingsOnFocus('carWash');
+  useEffect(() => { loadCashbooks(); }, [loadCashbooks, cwVer]);
 
   // Pick the default cashbook for the method whenever the list, the defaults or the method change
   // (a cashbook the cashier picked by hand is kept while it is still valid for the list).
@@ -369,7 +373,7 @@ export default function JobDetailScreen() {
           contentContainerStyle={styles.scroll}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { refreshSettings(['carWash'], { force: true }); load('refresh'); }} tintColor={theme.color.primary} />}
           showsVerticalScrollIndicator={false}
         >
           {error ? <ErrorBanner message={error.message} onRetry={() => load('silent')} /> : null}

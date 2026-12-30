@@ -2738,23 +2738,25 @@ export const downloadProductsTemplate = () => {
     ["1. Fill in the 'Products' sheet — do not rename or delete columns."],
     ["2. Name and Selling Price are required. All other columns are optional."],
     ["3. VAT Rate must be 0, 8, or 16 (percent). Defaults to 16 if blank."],
-    ["4. Track Stock: enter TRUE or FALSE. Defaults to TRUE."],
-    ["5. Serialized: enter TRUE only for items tracked by serial/IMEI number."],
-    ["6. Delete these instruction rows before saving if you prefer, they are ignored."],
+    ["4. Item Type: Stock, Batch, Serial or Service. Defaults to Stock."],
+    ["   Stock = counted by quantity. Batch = batch numbers and expiry dates."],
+    ["   Serial = one serial / IMEI number per unit (phones, laptops). Service = no stock (delivery, labour)."],
+    ["5. Delete these instruction rows before saving if you prefer, they are ignored."],
   ];
   const wsInstr = XLSX.utils.aoa_to_sheet(instructions);
   wsInstr["!cols"] = [{ wch: 70 }];
   XLSX.utils.book_append_sheet(wb, wsInstr, "Instructions");
 
   // Data sheet
-  const headers = [["Name *", "SKU", "Barcode", "Category", "Unit of Measure", "Cost Price", "Selling Price *", "VAT Rate (0/8/16)", "Track Stock (TRUE/FALSE)", "Serialized (TRUE/FALSE)", "Reorder Level", "Description"]];
+  const headers = [["Name *", "SKU", "Barcode", "Category", "Unit of Measure", "Cost Price", "Selling Price *", "VAT Rate (0/8/16)", "Item Type (Stock/Batch/Serial/Service)", "Reorder Level", "Description"]];
   const sample = [
-    ["Monster Energy Drink", "MNSTR-500", "4533235465784", "Beverages", "pcs", "200", "400", "16", "TRUE", "FALSE", "10", "500ml can"],
-    ["Samsung Galaxy A15", "SAM-GA15", "", "Smartphones", "pcs", "25000", "32800", "16", "TRUE", "TRUE", "2", ""],
-    ["Bottled Water 500ml", "", "", "Beverages", "pcs", "30", "50", "0", "TRUE", "FALSE", "50", ""],
+    ["Monster Energy Drink", "MNSTR-500", "4533235465784", "Beverages", "pcs", "200", "400", "16", "Stock", "10", "500ml can"],
+    ["Samsung Galaxy A15", "SAM-GA15", "", "Smartphones", "pcs", "25000", "32800", "16", "Serial", "2", ""],
+    ["Bottled Water 500ml", "", "", "Beverages", "pcs", "30", "50", "0", "Stock", "50", ""],
+    ["Delivery", "DLV", "", "Services", "trip", "0", "300", "16", "Service", "0", "Delivery to the customer"],
   ];
   const wsData = XLSX.utils.aoa_to_sheet([...headers, ...sample]);
-  wsData["!cols"] = [22,14,18,16,16,12,16,18,22,22,14,30].map((w) => ({ wch: w }));
+  wsData["!cols"] = [22,14,18,16,16,12,16,18,30,14,30].map((w) => ({ wch: w }));
   // Style header row green
   const range = XLSX.utils.decode_range(wsData["!ref"]);
   for (let c = range.s.c; c <= range.e.c; c++) {
@@ -2776,6 +2778,7 @@ export const downloadProductsTemplate = () => {
   window.URL.revokeObjectURL(url);
 };
 
+const PRODUCT_ITEM_TYPES = ["stock", "batch", "serial", "service"];
 export const parseProductsExcel = (file) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -2806,8 +2809,12 @@ export const parseProductsExcel = (file) =>
 
           const vatRaw = parseInt(row["VAT Rate (0/8/16)"] || row["VAT Rate"] || row["vatRate"] || row["vat"] || "16", 10);
           const vatRate = [0, 8, 16].includes(vatRaw) ? vatRaw : 16;
+          // Item Type column (Stock / Batch / Serial / Service); older files with Track Stock + Serialized still read
+          const typeRaw = (row["Item Type (Stock/Batch/Serial/Service)"] || row["Item Type"] || row["itemType"] || "").toString().trim().toLowerCase();
+          if (typeRaw && !PRODUCT_ITEM_TYPES.includes(typeRaw)) { errors.push({ row: rowNum, name, errors: ["Item Type must be Stock, Batch, Serial or Service"] }); return; }
           const trackStockRaw = (row["Track Stock (TRUE/FALSE)"] || row["Track Stock"] || row["trackStock"] || "TRUE").toString().toUpperCase();
           const serializedRaw = (row["Serialized (TRUE/FALSE)"] || row["Serialized"] || row["serialized"] || "FALSE").toString().toUpperCase();
+          const itemType = typeRaw || (trackStockRaw === "FALSE" ? "service" : serializedRaw === "TRUE" ? "serial" : "stock");
 
           valid.push({
             name,
@@ -2818,8 +2825,7 @@ export const parseProductsExcel = (file) =>
             costPrice: parseFloat(String(row["Cost Price"] || row["costPrice"] || "0").replace(/,/g, "")) || 0,
             sellingPrice,
             vatRate,
-            trackStock: trackStockRaw !== "FALSE",
-            serialized: serializedRaw === "TRUE",
+            itemType,
             reorderLevel: parseInt(row["Reorder Level"] || row["reorderLevel"] || "0", 10) || 0,
             description: (row["Description"] || row["description"] || "").toString().trim(),
           });

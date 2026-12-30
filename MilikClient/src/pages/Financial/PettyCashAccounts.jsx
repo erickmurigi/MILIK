@@ -17,6 +17,7 @@ import {
   getPettyCashAccounts,
   updatePettyCashAccount,
 } from "../../redux/pettyCashApi";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
@@ -282,7 +283,7 @@ const PettyCashAccounts = () => {
               </div>
               <div>
                 <label className={labelClass}>Notes</label>
-                <textarea className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} rows={2} value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional notes" />
+                <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional notes" maxLength={1000} />
               </div>
             </Section>
           </form>

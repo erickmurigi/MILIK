@@ -27,6 +27,7 @@ export const inventoryApi = {
   // Suppliers
   listSuppliers:    (p = {}, o = {}) => adminRequests.get("/inventory/suppliers", { params: p, signal: o.signal }).then(unwrap),
   getSupplier:      (id)     => adminRequests.get(`/inventory/suppliers/${id}`).then(unwrap),
+  getSupplierStatement: (id, p = {}) => adminRequests.get(`/inventory/suppliers/${id}/statement`, { params: p }).then(unwrap),
   // { data, summary: { owed, accountCode, openOrders, lastOrder } } for the supplier page
   getSupplierWithSummary: (id) => adminRequests.get(`/inventory/suppliers/${id}`).then((r) => r?.data),
   createSupplier:   (b)      => adminRequests.post("/inventory/suppliers", b).then(unwrap),
@@ -40,6 +41,9 @@ export const inventoryApi = {
   getLowStock:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/low-stock", { params: p, signal: o.signal }).then(unwrap),
   createManualEntry:(b)      => adminRequests.post("/inventory/stock-movements", b).then(unwrap),
   listBatches:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/batches", { params: p, signal: o.signal }).then(unwrap),
+  // Serial numbers / IMEIs (serial-tracked products)
+  serialHistory:    (serial, p = {}) => adminRequests.get("/inventory/stock-movements/serials/history", { params: { serial, ...p } }).then(unwrap),
+  serialsInStock:   (p, o = {}) => adminRequests.get("/inventory/stock-movements/serials/in-stock", { params: p, signal: o.signal }).then(unwrap), // { product, location } → ["SN", …]
 
   // Stock transfers
   listTransfers:    (p = {}, o = {}) => adminRequests.get("/inventory/transfers", { params: p, signal: o.signal }).then(unwrap),
@@ -59,6 +63,9 @@ export const inventoryApi = {
   cancelPurchaseOrder: (id)     => adminRequests.post(`/inventory/purchase-orders/${id}/cancel`).then(unwrap),
   cancelReceipt:        (poId, receiptId, b) => adminRequests.post(`/inventory/purchase-orders/${poId}/receipts/${receiptId}/cancel`, b).then(unwrap),
   cancelAllReceiving:   (poId)              => adminRequests.post(`/inventory/purchase-orders/${poId}/cancel-all-receiving`).then(unwrap),
+  // extra costs (transport, clearing, duty) on a delivery: a bill that came later, or remove one. Both return the PO.
+  addExtraCosts:        (poId, receiptId, extraCosts) => adminRequests.post(`/inventory/purchase-orders/${poId}/receipts/${receiptId}/extra-costs`, { extraCosts }).then(unwrap),
+  removeExtraCost:      (poId, receiptId, costId)     => adminRequests.post(`/inventory/purchase-orders/${poId}/receipts/${receiptId}/extra-costs/${costId}/remove`).then(unwrap),
   repairReceiptGL:      ()                  => adminRequests.post("/inventory/purchase-orders/repair-gl").then((r) => r?.data),
 
   backfillSupplierApAccounts: () => adminRequests.post("/inventory/suppliers/backfill-ap-accounts").then(unwrap),
@@ -95,6 +102,11 @@ export const inventoryApi = {
   smsReceipt:       (id, b = {}) => adminRequests.post(`/pos/sales/${id}/sms`, b).then(unwrap),
   listTillAccounts: (type) => adminRequests.get("/pos/sessions/movement-accounts", { params: { type } }).then(unwrap),
   createSale:       (b)      => adminRequests.post("/pos/sales", b).then(unwrap),
+  // till: the units of a serial product on the shelf here ({ product, location } → ["SN", …]),
+  // or a scanned serial / IMEI ({ serial, location } → { serial, product }); cashier-permitted
+  posSerials:       (p, o = {}) => adminRequests.get("/pos/sales/serials", {
+    params: p, signal: o.signal, headers: o.cashierToken ? { "x-pos-cashier": o.cashierToken } : undefined,
+  }).then(unwrap),
   voidSale:         (id, b)  => adminRequests.post(`/pos/sales/${id}/void`, b).then(unwrap),
   getSaleEtims:     (id)     => adminRequests.get(`/pos/sales/${id}/etims`).then(unwrap),          // KRA eTIMS details + QR (SVG) for the receipt
   resendSaleEtims:  (id)     => adminRequests.post(`/pos/sales/${id}/etims/resend`).then((r) => r.data),
@@ -113,6 +125,12 @@ export const inventoryApi = {
   createUnit:       (b)      => adminRequests.post("/inventory/units", b).then(unwrap),
   updateUnit:       (id, b)  => adminRequests.put(`/inventory/units/${id}`, b).then(unwrap),
   deleteUnit:       (id)     => adminRequests.delete(`/inventory/units/${id}`).then(unwrap),
+
+  // Extra cost types (landed costs on Receive goods)
+  listCostTypes:    (p = {}, o = {}) => adminRequests.get("/inventory/cost-types", { params: p, signal: o.signal }).then(unwrap),
+  createCostType:   (b)      => adminRequests.post("/inventory/cost-types", b).then(unwrap),
+  updateCostType:   (id, b)  => adminRequests.put(`/inventory/cost-types/${id}`, b).then(unwrap),
+  deleteCostType:   (id)     => adminRequests.delete(`/inventory/cost-types/${id}`).then(unwrap),
 
   // Payment Methods
   listPaymentMethods:    (p = {}, o = {}) => adminRequests.get("/inventory/payment-methods", { params: p, signal: o.signal }).then(unwrap),
@@ -158,6 +176,7 @@ export const inventoryPages = {
   returns:         pageOf("/pos/returns"),
   sessions:        pageOf("/pos/sessions"),
   stockTakes:      pageOf("/inventory/stock-takes"),
+  serials:         pageOf("/inventory/stock-movements/serials"),
 };
 /** usePagedList fetchPage result from a paged body. */
 export const toPage = (body) => ({

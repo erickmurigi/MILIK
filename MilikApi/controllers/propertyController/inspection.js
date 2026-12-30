@@ -6,6 +6,7 @@ import { emitToCompany } from "../../utils/socketManager.js";
 import { getPropertyScope, propertyScopeMatch } from "../../utils/propertyScope.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { createError } from "../../utils/error.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 import { uploadBufferToCloudinary, destroyCloudinaryAsset, publicIdFromCloudinaryUrl } from "../../utils/cloudinaryUpload.js";
 
 const MAX_INSPECTION_IMAGES = 10;
@@ -64,13 +65,16 @@ export const getInspections = async (req, res, next) => {
       return next(createError(400, "Business context is required"));
     }
 
-    const { status, type, property, unit, tenant, search, page = 1, limit = 50 } = req.query;
+    const { status, type, property, unit, tenant, search, from, to, page = 1, limit = 50 } = req.query;
     const filter = { business };
     if (status && status !== "all") filter.status = status;
     if (type && type !== "all") filter.type = type;
     if (property && property !== "all") filter.property = property;
     if (unit) filter.unit = unit;
     if (tenant) filter.tenant = tenant;
+    // scheduled between two East Africa business days
+    const scheduled = dayRangeFilter({ from, to });
+    if (scheduled) filter.scheduledDate = scheduled;
     if (search && search.trim()) {
       const term = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       filter.$or = [

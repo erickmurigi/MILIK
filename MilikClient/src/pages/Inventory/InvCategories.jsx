@@ -10,8 +10,9 @@ import Modal from "../../components/common/Modal";
 import { useConfirm } from "../../context/ConfirmContext";
 import { inventoryApi } from "../../services/inventoryApi";
 import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
+import TextArea from "../../components/common/TextArea";
 import {
-  Field, ActivePill, inputClass, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+  Field, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
 } from "./invUi";
 
 const NS = "/inventory/categories";
@@ -25,7 +26,8 @@ const COLUMNS = [
   { label: "Status", width: "10%" },
 ];
 
-const CategoryModal = ({ editing, onClose, onSave }) => {
+// also opened by "+ Add new category" from other forms (invQuickCreate.jsx)
+export const CategoryModal = ({ editing, onClose, onSave }) => {
   const [form, setForm] = useState(() => ({ name: editing?.name || "", description: editing?.description || "" }));
   const [saving, setSaving] = useState(false);
   const submit = async (e) => {
@@ -52,7 +54,7 @@ const CategoryModal = ({ editing, onClose, onSave }) => {
           <input autoFocus className={inputClass} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Beverages" />
         </Field>
         <Field label="Description">
-          <textarea rows={2} className={textareaClass} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="Optional" />
+          <TextArea maxLength={500} value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="Optional" />
         </Field>
       </form>
     </Modal>

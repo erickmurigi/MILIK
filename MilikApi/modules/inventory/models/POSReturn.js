@@ -23,6 +23,7 @@ const returnLineSchema = new mongoose.Schema(
       expiryDate:  { type: Date, default: null },
       qty:         { type: Number, default: 0 },
     }],
+    serials:     { type: [String], default: undefined }, // serial-tracked: the units that came back
   },
   { _id: true }
 );

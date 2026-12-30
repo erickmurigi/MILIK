@@ -8,7 +8,7 @@ import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
 import {
   FaFileInvoice, FaReceipt, FaCoins, FaBook, FaChartBar, FaUndoAlt,
   FaCreditCard, FaExchangeAlt, FaMoneyBillWave, FaHandHolding,
-  FaCalendarAlt, FaWallet, FaUniversity, FaCog,
+  FaCalendarAlt, FaWallet, FaUniversity, FaCog, FaBarcode,
   FaExclamationTriangle, FaCalculator, FaPhone,
   FaFile, FaSave, FaFileExport, FaPrint, FaSignOutAlt,
   FaHome, FaPlus, FaInfo, FaSquare, FaCheck, FaCheckCircle,
@@ -20,6 +20,7 @@ import {
   FaBoxes, FaWarehouse, FaCashRegister, FaEnvelope, FaSms, FaUserClock, FaUserFriends,
   FaArchive, FaShieldAlt, FaRulerCombined, FaPercent, FaMoneyCheckAlt,
   FaUserShield, FaGavel, FaUserTie, FaFileContract, FaSearchLocation,
+  FaTruckLoading,
 } from "react-icons/fa";
 import "./dashboard.css";
 import TabManager from "../../components/Layout/TabManager";
@@ -144,8 +145,10 @@ const MENU_PERMISSION_MAP = {
   "inv-stock-takes":       { resource: "inv-stock-takes", action: "view",  moduleKey: "inventory" },
   "inv-valuation":         { resource: "inv-reports",     action: "view",   moduleKey: "inventory" },
   "inv-expiring":          { resource: "inv-stock",       action: "view",   moduleKey: "inventory" },
+  "inv-serials":           { resource: "inv-stock",       action: "view",   moduleKey: "inventory" },
   "inv-tax-groups":        { resource: "inv-locations",   action: "view",   moduleKey: "inventory" },
   "inv-units":             { resource: "inv-locations",   action: "view",   moduleKey: "inventory" },
+  "inv-cost-types":        { resource: "inv-categories",  action: "view",   moduleKey: "inventory" },
   "inv-payment-methods":   { resource: "inv-locations",   action: "view",   moduleKey: "inventory" },
   "inv-pos-settings":      { resource: "inv-locations",   action: "view",   moduleKey: "inventory" },
   "acc-chart-of-accounts": { resource: "chartOfAccounts", action: "view", moduleKey: "accounts" },
@@ -863,8 +866,10 @@ const TopToolbar = React.memo(({
         "inv-stock-takes":       "/inventory/stock-takes",
         "inv-valuation":         "/inventory/valuation",
         "inv-expiring":          "/inventory/expiring",
+        "inv-serials":           "/inventory/serials",
         "inv-tax-groups":        "/inventory/setup/tax-groups",
         "inv-units":             "/inventory/setup/units",
+        "inv-cost-types":        "/inventory/setup/cost-types",
         "inv-payment-methods":   "/inventory/setup/payment-methods",
         "inv-pos-settings":      "/settings?tab=invPOSSettings",
         "pos-terminal":        "/pos/terminal",
@@ -1119,7 +1124,7 @@ const TopToolbar = React.memo(({
       support: "/help/support",
       about: "/help/about",
     };
-  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace]);
+  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isInventoryWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace]);
 
   const mainMenuItems = useMemo(() => {
     if (isSystemAdminWorkspace) {
@@ -1835,6 +1840,7 @@ const TopToolbar = React.memo(({
             { type: "separator" },
             { id: "inv-valuation",       label: "Stock Valuation",   icon: FaChartPie },
             { id: "inv-expiring",        label: "Expiring Stock",    icon: FaCalendarAlt },
+            { id: "inv-serials",         label: "Serial Numbers",    icon: FaBarcode },
           ],
         },
         {
@@ -1866,6 +1872,7 @@ const TopToolbar = React.memo(({
             { type: "separator" },
             { id: "inv-tax-groups",      label: "Tax Groups",           icon: FaPercent },
             { id: "inv-units",           label: "Units of Measure",     icon: FaRulerCombined },
+            { id: "inv-cost-types",      label: "Extra Cost Types",     icon: FaTruckLoading },
             { id: "inv-payment-methods", label: "Payment Methods",      icon: FaMoneyCheckAlt },
             { type: "separator" },
             { id: "inv-pos-settings",    label: "Receipt Settings",     icon: FaCog },
@@ -2050,7 +2057,7 @@ const TopToolbar = React.memo(({
       });
 
     return filterMenuByPermissions(items, currentUser, activeCompanyContext);
-  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termTenants, termUnit, termUnits, termProperty, termProperties, termLandlord, termLandlords, termRent, termLease, saleT, saleUsesProjects, saleUsesOwners, saleUsesAdvocates]);
+  }, [activeCompanyContext, currentUser, isAccountsWorkspace, isCarWashWorkspace, isClientsWorkspace, isLegalWorkspace, isCommunicationsWorkspace, isCompanySetupWorkspace, isHumanResourceWorkspace, isInventoryWorkspace, isLandlordMode, isPropertySaleWorkspace, isSystemAdminWorkspace, termTenant, termTenants, termUnit, termUnits, termProperty, termProperties, termLandlord, termLandlords, termRent, termLease, saleT, saleUsesProjects, saleUsesOwners, saleUsesAdvocates]);
 
   const nestedSubmenus = useMemo(() => {
     if (isSystemAdminWorkspace || isCompanySetupWorkspace || isAccountsWorkspace || isCarWashWorkspace || isClientsWorkspace || isLegalWorkspace || isPropertySaleWorkspace || isHumanResourceWorkspace || isCommunicationsWorkspace) {

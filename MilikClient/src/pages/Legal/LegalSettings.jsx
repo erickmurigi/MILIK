@@ -1,6 +1,7 @@
 // Milik Legal settings: matter numbers, practice areas and matter types, time and fee note rules,
 // client account approvals and diary reminders. One compact page (house rule for settings).
 import React, { useEffect, useMemo, useState } from 'react';
+import { tellOtherTabs } from '../../utils/settingsSync';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
@@ -107,6 +108,7 @@ const LegalSettings = () => {
       setLoaded(data);
       setForm(toForm(data));
       invalidateLegalSettingsCache(data);
+      tellOtherTabs("legal");
       toast.success('Legal settings saved');
     } catch (err) {
       toast.error(apiError(err, 'Could not save Legal settings'));

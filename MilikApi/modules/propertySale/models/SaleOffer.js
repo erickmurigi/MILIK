@@ -79,6 +79,7 @@ saleOfferSchema.index({ business: 1, offerNumber: 1 }, { unique: true });
 saleOfferSchema.index({ business: 1, listing: 1, status: 1 });
 saleOfferSchema.index({ business: 1, buyer: 1 });
 saleOfferSchema.index({ business: 1, createdAt: -1 });
+saleOfferSchema.index({ business: 1, offerDate: -1 }); // Offers list / funnel date range
 // Daily expiry job (services/offerExpiryService.js): accepted offers by reservation expiry; pending ones by status
 saleOfferSchema.index({ business: 1, status: 1, reservationExpiryDate: 1 });
 // Agent-scoped offer list: filter by agent, newest first

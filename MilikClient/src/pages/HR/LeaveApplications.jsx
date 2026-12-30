@@ -32,6 +32,7 @@ const STATUS_TABS = [
 import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import useDebounce from "../../hooks/useDebounce";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
 
 // ── Apply Leave Modal ─────────────────────────────────────────────────────────
@@ -140,15 +141,23 @@ export default function LeaveApplications() {
   const [pageSize, setPageSize] = useTabState('/hr/leave:pageSize', 50);
   const [statusFilter, setStatusFilter] = useTabState('/hr/leave:statusFilter', '');
   const [typeFilter, setTypeFilter]     = useTabState('/hr/leave:typeFilter', '');
+  const [search, setSearch]             = useTabState('/hr/leave:search', '');
+  const [range, setRange]               = useTabState('/hr/leave:range', { from: '', to: '' });
+  const debouncedSearch = useDebounce(search, 350);
+  const filtersSet = Boolean(statusFilter || typeFilter || search || range.from || range.to);
+  const resetFilters = () => { setStatusFilter(''); setTypeFilter(''); setSearch(''); setRange({ from: '', to: '' }); };
   const [showApply, setShowApply] = useState(false);
   const [confirm, setConfirm]   = useState({ isOpen: false });
 
   const { data: appData, isLoading: loading, isPlaceholderData, error, refetch } = useQuery({
-    queryKey: ['hr-leave-applications', page, pageSize, statusFilter, typeFilter],
+    queryKey: ['hr-leave-applications', page, pageSize, statusFilter, typeFilter, debouncedSearch, range.from, range.to],
     queryFn: async () => {
       const params = { page, limit: pageSize };
       if (statusFilter) params.status = statusFilter;
       if (typeFilter)   params.leaveType = typeFilter;
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+      if (range.from) params.from = range.from; // leave overlapping these days
+      if (range.to)   params.to = range.to;
       const res = await adminRequests.get('/hr/leave-applications', { params });
       return res.data;
     },
@@ -169,7 +178,7 @@ export default function LeaveApplications() {
   const employeesList = employeesData ?? [];
 
   useEffect(() => { if (error) toast.error('Failed to load leave applications'); }, [error]);
-  useChangeEffect(() => { setPage(1); }, [statusFilter, typeFilter]);
+  useChangeEffect(() => { setPage(1); }, [statusFilter, typeFilter, debouncedSearch, range.from, range.to]);
 
   const applications = appData?.applications ?? [];
   const total = appData?.total ?? 0;
@@ -274,6 +283,9 @@ export default function LeaveApplications() {
             clearable
             compact
           />
+          <ListToolbar.Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Employee name, number…" width="w-40" />
+          <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
+          {filtersSet && <ListToolbar.Button icon={FaTimes} variant="outline" onClick={resetFilters}>Reset</ListToolbar.Button>}
 
           <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-[9px] font-semibold text-slate-400">{total} result{total !== 1 ? 's' : ''}</span>
         </ListToolbar>

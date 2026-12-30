@@ -7,6 +7,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
 import { useConfirm } from "../../context/ConfirmContext";
 import { getCostCentres, createCostCentre, updateCostCentre, deleteCostCentre } from "../../redux/apiCalls";
+import TextArea from "../../components/common/TextArea";
 
 const EMPTY_FORM = { name: "", code: "", notes: "" };
 
@@ -75,12 +76,10 @@ const CostCentreFormModal = ({ costCentre, onClose, onSaved }) => {
             </div>
             <div>
               <label className="block text-xs font-black uppercase tracking-wide text-slate-600 mb-1">Notes</label>
-              <textarea
+              <TextArea
                 value={form.notes}
                 onChange={(e) => set("notes", e.target.value)}
-                rows={2}
                 placeholder="Optional notes…"
-                className="w-full border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-[#0B3B2E] resize-none"
               />
             </div>
           </div>

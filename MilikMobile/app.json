@@ -2,7 +2,7 @@
   "expo": {
     "name": "Milik",
     "slug": "milik-mobile",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,7 @@
     "android": {
       "package": "com.milik.mobile",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 21,
+      "versionCode": 22,
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
@@ -36,6 +36,14 @@
     "plugins": [
       "expo-router",
       "expo-image-picker",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Milik to use the camera to scan product barcodes at the till.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
       [
         "expo-local-authentication",
         {

@@ -26,6 +26,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import AppSelect from "../../components/common/AppSelect";
 import HoverCard from "../../components/common/HoverCard";
 import Modal from "../../components/common/Modal";
+import TextArea from "../../components/common/TextArea";
 
 const _KES_FMT = new Intl.NumberFormat("en-KE", {
   style: "currency",
@@ -2478,12 +2479,10 @@ const Statements = () => {
                       <h4 className="mb-2 border-l-2 border-slate-400 pl-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-800">
                         Notes to Landlord
                       </h4>
-                      <textarea
+                      <TextArea
                         value={statementNotes}
                         onChange={(e) => setStatementNotes(e.target.value)}
                         placeholder="Add notes for the landlord — these will appear on the printed statement..."
-                        rows={3}
-                        className="w-full resize-y border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 placeholder-slate-400 focus:border-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                       <div className="mt-1.5 flex items-center justify-between">
                         <span className="text-[9px] text-slate-400">

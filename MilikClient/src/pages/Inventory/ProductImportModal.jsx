@@ -2,7 +2,7 @@ import React from "react";
 import ImportModal from "../../components/Modals/ImportModal";
 import { parseProductsExcel, downloadProductsTemplate } from "../../utils/excelTemplates";
 import { inventoryApi } from "../../services/inventoryApi";
-import { fmtAmt } from "./invHelpers";
+import { fmtAmt, ITEM_TYPES } from "./invHelpers";
 
 const PREVIEW_COLS = [
   { header: "Name", render: (r) => <span className="font-semibold">{r.name}</span> },
@@ -11,8 +11,7 @@ const PREVIEW_COLS = [
   { header: "Selling price", render: (r) => <span className="tabular-nums">{fmtAmt(r.sellingPrice)}</span> },
   { header: "Cost", render: (r) => <span className="tabular-nums">{fmtAmt(r.costPrice)}</span> },
   { header: "VAT", render: (r) => `${r.vatRate}%` },
-  { header: "Track stock", render: (r) => (r.trackStock ? "Yes" : "No") },
-  { header: "Serial", render: (r) => (r.serialized ? "Yes" : "") },
+  { header: "Item type", render: (r) => ITEM_TYPES[r.itemType]?.short || "Stock" },
 ];
 
 /** The one product import, used by the Products page and the till. onImported runs after any rows are saved. */

@@ -12,6 +12,7 @@
 import React, { useCallback } from "react";
 import { FaLock } from "react-icons/fa";
 import PinPad from "./PinPad";
+import { usePinLength } from "./usePinLength";
 import { posPinsApi } from "../../services/inventoryApi";
 
 /**
@@ -19,6 +20,7 @@ import { posPinsApi } from "../../services/inventoryApi";
  * Optional: tillName (shown under the title), onExit (a "Leave the till" link, e.g. back to the dashboard).
  */
 const CashierLock = ({ open, onUnlocked, tillName = "", onExit }) => {
+  const pinLength = usePinLength();
   const verify = useCallback(async (pin) => {
     const result = await posPinsApi.verifyPin({ pin, purpose: "cashier" });
     onUnlocked(result);
@@ -33,7 +35,7 @@ const CashierLock = ({ open, onUnlocked, tillName = "", onExit }) => {
           <h2 className="text-sm font-black uppercase tracking-wide text-slate-900">Enter your PIN to start selling</h2>
           {tillName && <p className="mt-0.5 text-[11px] text-slate-500">{tillName}</p>}
         </div>
-        <PinPad onSubmit={verify} />
+        <PinPad onSubmit={verify} length={pinLength} />
         {onExit && (
           <button type="button" onClick={onExit} className="mt-3 w-full text-center text-[11px] font-bold text-slate-500 hover:text-slate-800">
             Leave the till

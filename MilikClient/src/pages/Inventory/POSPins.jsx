@@ -1,10 +1,8 @@
 // Till staff: who can sign in at a till with a PIN, who can approve with one, and which branches each
 // person works at. One line per person · PIN · branches · what they can do at the till.
 import React, { useCallback, useMemo, useState } from "react";
-import { FaKey, FaRedoAlt, FaStore, FaTrashAlt, FaUserLock } from "react-icons/fa";
-import { useQuery } from "@tanstack/react-query";
-import { useSelector } from "react-redux";
-import { selectCurrentCompany } from "../../redux/selectors";
+import { FaCheck, FaEdit, FaKey, FaRedoAlt, FaTimes, FaTrashAlt, FaUserLock } from "react-icons/fa";
+import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
 import ListToolbar from "../../components/common/ListToolbar";
@@ -13,12 +11,13 @@ import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import { useConfirm } from "../../context/ConfirmContext";
-import { posPinsApi, inventoryApi, normalizeList } from "../../services/inventoryApi";
-import { activeBusinessId } from "./invHelpers";
+import { posPinsApi } from "../../services/inventoryApi";
+import { useInvLocations } from "./invStockPickers";
 import { useInvSetupList } from "./useInvSetupList";
 import { Pill, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary } from "./invUi";
 import { PinFields } from "../../components/pos/PinFields";
 import { pinFieldsError, APPROVAL_LABELS } from "../../components/pos/posPinUtils";
+import { usePinLength } from "../../components/pos/usePinLength";
 import MyPinModal from "../../components/pos/MyPinModal";
 
 const NS = "/inventory/pos-pins";
@@ -44,9 +43,10 @@ const fmtTime = (d) => (d ? new Date(d).toLocaleTimeString("en-GB", { hour: "2-d
 const SetPinModal = ({ row, onClose, onSave }) => {
   const [pins, setPins] = useState({ pin: "", confirm: "" });
   const [saving, setSaving] = useState(false);
+  const pinLength = usePinLength();
   const submit = async (e) => {
     e.preventDefault();
-    const bad = pinFieldsError(pins);
+    const bad = pinFieldsError(pins, pinLength);
     if (bad) { toast.error(bad); return; }
     setSaving(true);
     if (!(await onSave(pins.pin))) setSaving(false);
@@ -64,63 +64,104 @@ const SetPinModal = ({ row, onClose, onSave }) => {
       }
     >
       <form id="pos-pin-form" onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2">
-        <PinFields value={pins} onChange={setPins} />
+        <PinFields value={pins} onChange={setPins} length={pinLength} />
         <p className="col-span-2 text-[11px] text-slate-600">Give the PIN to {row.name} in person. Saving also clears a locked PIN.</p>
       </form>
     </Modal>
   );
 };
 
-// Branches a person may work the till at. Nothing ticked = every branch.
-const BranchesModal = ({ row, locations, onClose, onSave }) => {
+// Everything about one person at the till, in one place: what they may do, where, and their PIN.
+// Rights and personal details live on the user (System Setup → Users), so "Change rights or details" opens
+// that one editor instead of a second copy of it here. Branches: nothing ticked = every branch.
+const TILL_RIGHTS = [
+  { key: "sell", label: "Sell at the till" },
+  { key: "override", label: "Approve price changes and big discounts" },
+  { key: "void", label: "Approve voiding a sale" },
+  { key: "refund", label: "Approve refunds" },
+  { key: "cashout", label: "Approve taking cash out" },
+];
+
+const StaffModal = ({ row, locations, onClose, onSave, onPin, onEditUser }) => {
   const [picked, setPicked] = useState(() => new Set(row.branches || []));
   const [saving, setSaving] = useState(false);
   const all = picked.size === 0;
   const toggle = (id) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const has = (k) => (k === "sell" ? row.canSell : (row.approves || []).includes(k));
   const submit = async () => {
     setSaving(true);
     if (!(await onSave([...picked]))) setSaving(false);
   };
   return (
     <Modal
-      title={`Branches · ${row.name}`}
+      title={`Till staff · ${row.name}`}
       onClose={onClose}
-      size="sm"
+      size="md"
       footer={
         <>
           <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
-          <button type="button" onClick={submit} disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save"}</button>
+          <button type="button" onClick={submit} disabled={saving} className={footerPrimary}>{saving ? "Saving…" : "Save branches"}</button>
         </>
       }
     >
-      <p className="mb-2 text-[11px] text-slate-600">Tick where {row.name} works. They can only open, sell, refund and move cash on tills at these branches.</p>
-      <label className="flex h-7 items-center gap-2 border-b border-slate-100 text-xs font-bold text-slate-900">
-        <input type="checkbox" checked={all} onChange={() => setPicked(new Set())} /> Every branch
-      </label>
-      {locations.map((l) => (
-        <label key={l._id} className="flex h-7 items-center gap-2 border-b border-slate-100 text-xs text-slate-800">
-          <input type="checkbox" checked={picked.has(l._id)} onChange={() => toggle(l._id)} /> {l.name}
-        </label>
-      ))}
-      {!locations.length && <p className="py-3 text-center text-xs text-slate-500">No branches (locations) yet.</p>}
+      <div className="space-y-3">
+        <div className="border border-slate-200">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-2.5 py-1.5">
+            <span className="text-[11px] font-black uppercase tracking-wide text-slate-800">What they can do at the till</span>
+            <button type="button" onClick={onEditUser} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">Change rights or details →</button>
+          </div>
+          {TILL_RIGHTS.map((r) => (
+            <div key={r.key} className="flex h-7 items-center gap-2 border-b border-slate-100 px-2.5 text-xs last:border-b-0">
+              {has(r.key) ? <FaCheck className="text-[10px] text-emerald-600" /> : <FaTimes className="text-[10px] text-slate-300" />}
+              <span className={has(r.key) ? "text-slate-800" : "text-slate-400"}>{r.label}</span>
+            </div>
+          ))}
+          <p className="border-t border-slate-100 px-2.5 py-1.5 text-[10px] text-slate-500">
+            Rights come from this person's user access (Inventory → Point of sale). Admins can do everything.
+          </p>
+        </div>
+
+        <div className="border border-slate-200">
+          <div className="border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-black uppercase tracking-wide text-slate-800">Branches they work at</div>
+          <div className="px-2.5">
+            <label className="flex h-7 items-center gap-2 border-b border-slate-100 text-xs font-bold text-slate-900">
+              <input type="checkbox" checked={all} onChange={() => setPicked(new Set())} /> Every branch
+            </label>
+            {locations.map((l) => (
+              <label key={l._id} className="flex h-7 items-center gap-2 border-b border-slate-100 text-xs text-slate-800 last:border-b-0">
+                <input type="checkbox" checked={picked.has(l._id)} onChange={() => toggle(l._id)} /> {l.name}
+              </label>
+            ))}
+            {!locations.length && <p className="py-3 text-center text-xs text-slate-500">No branches (locations) yet.</p>}
+          </div>
+          <p className="border-t border-slate-100 px-2.5 py-1.5 text-[10px] text-slate-500">
+            They can only open, sell, refund and move cash on tills at these branches. A till belongs to a branch, so there's no till to pick per person.
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between border border-slate-200 px-2.5 py-2">
+          <span className="text-xs text-slate-800">
+            <span className="font-bold">Till PIN:</span>{" "}
+            {row.pinLockedUntil ? <span className="text-red-600">locked till {fmtTime(row.pinLockedUntil)}</span> : row.pinNeedsReset ? <span className="text-amber-700">the wrong length for this company — reset it</span> : row.hasPin ? <>set{row.pinSetAt ? ` on ${fmtDate(row.pinSetAt)}` : ""}</> : <span className="text-slate-500">not set</span>}
+          </span>
+          <button type="button" onClick={onPin} className="inline-flex h-7 items-center gap-1.5 border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-700 hover:bg-slate-50">
+            <FaKey className="text-[10px]" /> {row.hasPin ? "Reset PIN" : "Set PIN"}
+          </button>
+        </div>
+      </div>
     </Modal>
   );
 };
 
 const POSPins = () => {
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const list = useInvSetupList({ ns: NS, queryKey: "pos-pins", fetchList: fetchPins, matches: matchRow, isActive: hasPin });
   const { write, refresh } = list;
   const [editing, setEditing] = useState(null);
   const [myPin, setMyPin] = useState(false);
   const [branchesFor, setBranchesFor] = useState(null);
-  const business = activeBusinessId(useSelector(selectCurrentCompany));
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    enabled: !!business,
-    staleTime: 5 * 60_000,
-  });
+  const locations = useInvLocations();
   const locName = useMemo(() => new Map(locations.map((l) => [String(l._id), l.name])), [locations]);
   const saveBranches = (ids) => write(() => posPinsApi.setUserBranches(branchesFor.userId, ids), `Branches saved for ${branchesFor.name}`, "Could not save the branches")
     .then((ok) => { if (ok) setBranchesFor(null); return ok; });
@@ -140,14 +181,14 @@ const POSPins = () => {
     return (
       <>
         <td className={`${cell} truncate normal-case`} title={[r.name, r.email].filter(Boolean).join(" · ")}>
-          <span className="font-semibold text-slate-900">{r.name}</span>
+          <button type="button" onClick={() => setBranchesFor(r)} className="font-semibold text-slate-900 hover:text-[#0B3B2E] hover:underline">{r.name}</button>
           {r.email && <span className="ml-1.5 text-slate-500">· {r.email}</span>}
           {r.locked && <span className="ml-1.5"><Pill tone="red">Account locked</Pill></span>}
         </td>
         <td className={`${cell} truncate normal-case`}>
           {r.pinLockedUntil
             ? <><Pill tone="red">Locked</Pill><span className="ml-1.5 text-slate-500">· till {fmtTime(r.pinLockedUntil)}</span></>
-            : r.hasPin ? <Pill tone="green">Set</Pill> : <Pill tone="slate">No PIN</Pill>}
+            : r.pinNeedsReset ? <Pill tone="amber">Reset needed</Pill> : r.hasPin ? <Pill tone="green">Set</Pill> : <Pill tone="slate">No PIN</Pill>}
         </td>
         {(() => {
           const names = (r.branches || []).map((id) => locName.get(String(id))).filter(Boolean);
@@ -167,7 +208,7 @@ const POSPins = () => {
 
   const renderActions = useCallback((r) => (
     <div className="flex items-center justify-end gap-0.5">
-      <button type="button" title="Branches this person works at" onClick={() => setBranchesFor(r)} className={actionBtn}><FaStore size={11} /></button>
+      <button type="button" title="Edit: rights, branches and PIN" onClick={() => setBranchesFor(r)} className={actionBtn}><FaEdit size={11} /></button>
       <button type="button" title={r.hasPin ? "Reset PIN" : "Set PIN"} onClick={() => setEditing(r)} className={actionBtn}><FaKey size={11} /></button>
       <button type="button" title={r.hasPin ? "Remove PIN" : "No PIN to remove"} disabled={!r.hasPin} onClick={() => remove(r)} className={actionBtnDanger}><FaTrashAlt size={11} /></button>
     </div>
@@ -218,7 +259,16 @@ const POSPins = () => {
 
       {editing && <SetPinModal row={editing} onClose={() => setEditing(null)} onSave={save} />}
       {myPin && <MyPinModal onClose={() => setMyPin(false)} onSaved={refresh} />}
-      {branchesFor && <BranchesModal row={branchesFor} locations={locations} onClose={() => setBranchesFor(null)} onSave={saveBranches} />}
+      {branchesFor && (
+        <StaffModal
+          row={branchesFor}
+          locations={locations}
+          onClose={() => setBranchesFor(null)}
+          onSave={saveBranches}
+          onPin={() => { setEditing(branchesFor); setBranchesFor(null); }}
+          onEditUser={() => navigate(`/users/${branchesFor.userId}/edit`, { state: { returnTo: NS, tabTitle: `Edit ${branchesFor.name}` } })}
+        />
+      )}
     </InventoryShell>
   );
 };

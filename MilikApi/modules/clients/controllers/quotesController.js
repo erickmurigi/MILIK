@@ -10,6 +10,7 @@ import ClientInteraction from "../models/ClientInteraction.js";
 import { loadSendContext } from "../services/clientInvoiceDeliveryService.js";
 import { invoiceEmailBlocker, sendQuoteEmail } from "../services/clientEmailService.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
+import { dayRangeFilter } from "../../../utils/dateFilters.js";
 import { nextContractNumber, nextInvoiceNumberForSeries, nextQuoteNumber } from "../services/clientSequenceService.js";
 import { getClientBillingSettings, sanitizeContractLines } from "../services/clientContractService.js";
 import { calculateLineAmounts, computeContractMetrics, summarizeLines, toUTCDate, addDaysUTC } from "../services/clientLineMath.js";
@@ -65,6 +66,8 @@ export const listQuotes = async (req, res, next) => {
     const filter = { business };
     if (req.query.clientId) filter.client = String(req.query.clientId);
     if (QUOTE_STATUSES.includes(req.query.status)) filter.status = req.query.status;
+    const issued = dayRangeFilter({ from: req.query.dateFrom, to: req.query.dateTo }); // EAT days
+    if (issued) filter.issueDate = issued;
     if (req.query.search) {
       const s = escapeRegex(String(req.query.search).trim());
       filter.$or = [{ quoteNumber: new RegExp(s, "i") }, { title: new RegExp(s, "i") }];

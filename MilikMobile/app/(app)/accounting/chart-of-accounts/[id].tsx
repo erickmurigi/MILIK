@@ -1,3 +1,5 @@
+// One account's ledger, read-only: quick periods (month / quarter / year / all / custom), opening and closing balance,
+// period debits and credits, a running balance on every row, newest first, a page at a time.
 import { useCallback, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, Switch } from 'react-native';
 import { useLocalSearchParams, Stack } from 'expo-router';
@@ -9,7 +11,7 @@ import {
   longList,
 } from '../../../../components/milik';
 import { DateField } from '../../../../components/ui/DateField';
-import { fmtKES, fmtDate, apiError } from '../../../../utils/pmsFormat';
+import { fmtKES, fmtDate, QUICK_PERIODS, periodCaption, quickPeriodRange, type QuickPeriod } from '../../../../utils/pmsFormat';
 import { usePagedList, type Page } from '../../../../hooks/usePagedList';
 
 type Account = { _id: string; code: string; name: string; type: string; normalBalanceSide?: 'debit' | 'credit' };
@@ -39,8 +41,15 @@ export default function ChartAccountActivityScreen() {
   const [headerLoading,  setHeaderLoading]   = useState(true);
   const [headerError,    setHeaderError]     = useState<string | null>(null);
 
-  const [startDate,      setStartDate]       = useState('');
-  const [endDate,        setEndDate]         = useState('');
+  const [period,         setPeriod]          = useState<QuickPeriod>('all');
+  const [custom,         setCustom]          = useState({ from: '', to: '' });
+  const { from: startDate, to: endDate } = quickPeriodRange(period, custom);
+  const pickPeriod = (p: QuickPeriod) => {
+    // Custom starts from the dates on screen, so they can be adjusted
+    if (p === 'custom') setCustom({ from: startDate, to: endDate });
+    setPeriod(p);
+  };
+  const setDate = (k: 'from' | 'to', v: string) => { setCustom({ from: startDate, to: endDate, [k]: v }); setPeriod('custom'); };
   const [direction,      setDirection]       = useState<Direction>('all');
   const [includeReversed,setIncludeReversed] = useState(false);
 
@@ -131,17 +140,21 @@ export default function ChartAccountActivityScreen() {
               amount={fmtKES(closing)}
               amountCaption="closing balance"
             />
-            <Section title="Period">
+            <Section title="Period" right={<Text style={styles.caption}>{periodCaption(period, { from: startDate, to: endDate })}</Text>}>
               <View style={styles.body}>
+                <Segmented items={QUICK_PERIODS} value={period} onChange={pickPeriod} icon="calendar-outline" />
+                {period === 'custom' ? (
+                  <FieldRow>
+                    <View style={{ flex: 1 }}><DateField key={`f${startDate}`} label="From" value={startDate} onChange={v => setDate('from', v)} optional /></View>
+                    <View style={{ flex: 1 }}><DateField key={`t${endDate}`} label="To" value={endDate} onChange={v => setDate('to', v)} optional /></View>
+                  </FieldRow>
+                ) : null}
                 <StatStrip items={[
                   { label: 'Opening', value: fmtKES(opening) },
                   { label: 'Debits', value: fmtKES(totals.debit) },
                   { label: 'Credits', value: fmtKES(totals.credit) },
+                  { label: 'Closing', value: fmtKES(closing) },
                 ]} />
-                <FieldRow>
-                  <View style={{ flex: 1 }}><DateField label="From" value={startDate} onChange={setStartDate} optional /></View>
-                  <View style={{ flex: 1 }}><DateField label="To" value={endDate} onChange={setEndDate} optional /></View>
-                </FieldRow>
                 <Segmented
                   items={[{ key: 'all', label: 'All' }, { key: 'debit', label: 'Debits' }, { key: 'credit', label: 'Credits' }] as const}
                   value={direction}
@@ -173,5 +186,6 @@ const styles = StyleSheet.create({
   body:      { paddingVertical: space.md, gap: space.md },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   switchTxt: { flex: 1, fontSize: 13.5, color: color.text },
+  caption:   { fontSize: 12, color: color.textMuted },
   listTitle: { marginTop: space.sm, marginBottom: space.sm },
 });

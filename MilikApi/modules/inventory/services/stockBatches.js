@@ -90,10 +90,9 @@ export const syncBatchBuckets = async ({ business, rows, productMap, session }) 
   if (!mine.length) return;
   const pairs = [...new Map(mine.map((r) => [pairKey(r.location, r.product), r])).values()];
   const or = pairs.map((p) => ({ location: p.location, product: p.product }));
-  const [levels, batches] = await Promise.all([
-    InvStockLevel.find({ business, $or: or }).select("location product qty").session(session).lean(),
-    InvBatch.find({ business, $or: or }).select("location product batchNumber expiryDate receivedAt qtyOnHand").session(session).lean(),
-  ]);
+  // one after the other: both run on the caller's transaction, and a session can't run operations in parallel
+  const levels = await InvStockLevel.find({ business, $or: or }).select("location product qty").session(session).lean();
+  const batches = await InvBatch.find({ business, $or: or }).select("location product batchNumber expiryDate receivedAt qtyOnHand").session(session).lean();
   const levelOf = new Map(levels.map((l) => [pairKey(l.location, l.product), roundQty(l.qty)]));
   const byPair = new Map();
   for (const b of batches) {

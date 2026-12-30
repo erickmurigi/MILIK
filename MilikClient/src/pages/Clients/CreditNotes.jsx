@@ -92,11 +92,12 @@ const CreditNotes = () => {
   const [noteType, setNoteType] = useTabState('/clients/notes:noteType', '');
   const [clientId, setClientId] = useTabState('/clients/notes:clientId', '');
   const [includeReversed, setIncludeReversed] = useTabState('/clients/notes:includeReversed', false);
+  const [range, setRange] = useTabState('/clients/notes:range', { from: '', to: '' });
   const [page, setPage] = useTabState('/clients/notes:page', 1);
   const [limit, setLimit] = useTabState('/clients/notes:limit', 50);
   const [modal, setModal] = useState(null);
 
-  const filterKey = `${search}|${noteType}|${clientId}|${includeReversed}`;
+  const filterKey = `${search}|${noteType}|${clientId}|${includeReversed}|${range.from}|${range.to}`;
   const [lastFilterKey, setLastFilterKey] = useState(filterKey);
   if (filterKey !== lastFilterKey) { setLastFilterKey(filterKey); setPage(1); }
 
@@ -106,8 +107,10 @@ const CreditNotes = () => {
     if (noteType) p.noteType = noteType;
     if (clientId) p.clientId = clientId;
     if (includeReversed) p.includeReversed = 'true';
+    if (range.from) p.dateFrom = range.from; // note date
+    if (range.to) p.dateTo = range.to;
     return p;
-  }, [page, limit, search, noteType, clientId, includeReversed]);
+  }, [page, limit, search, noteType, clientId, includeReversed, range.from, range.to]);
   const pick = useCallback((res) => ({ rows: res.data?.notes || [], pagination: res.data?.pagination || { total: 0, page: 1, pages: 1 } }), []);
   const { rows, pagination, isFetching, error, reload } = useServerList(`client-notes:${businessId}`, notesApi.list, params, pick);
   useEffect(() => { if (error) toast.error(error); }, [error]);
@@ -140,8 +143,9 @@ const CreditNotes = () => {
           <label className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[10px] font-semibold text-slate-700">
             <input type="checkbox" className="accent-[#0B3B2E]" checked={includeReversed} onChange={(e) => setIncludeReversed(e.target.checked)} /> Show reversed
           </label>
+          <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
           <ListToolbar.Divider />
-          <ListToolbar.Button variant="outline" onClick={() => { setSearchInput(''); setNoteType(''); setClientId(''); setIncludeReversed(false); }}>Reset</ListToolbar.Button>
+          {(searchInput || noteType || clientId || includeReversed || range.from || range.to) && <ListToolbar.Button variant="outline" onClick={() => { setSearchInput(''); setNoteType(''); setClientId(''); setIncludeReversed(false); setRange({ from: '', to: '' }); }}>Reset</ListToolbar.Button>}
           {canCreate && (
             <>
               <ListToolbar.Divider />

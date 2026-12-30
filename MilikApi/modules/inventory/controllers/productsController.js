@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import InvProduct from "../models/InvProduct.js";
+import InvSerial from "../models/InvSerial.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvLocation from "../models/InvLocation.js";
 import InvSupplier from "../models/InvSupplier.js";
@@ -9,7 +10,7 @@ import {
   currentUserId,
   parseBoolean,
 } from "../services/inventoryScope.js";
-import { getMultiLocationBalances, getProductTotals, runInvTransaction, ensureBusinessSeeded } from "../services/stockLedger.js";
+import { getMultiLocationBalances, getMultiProductBalances, getProductTotals, runInvTransaction, ensureBusinessSeeded, companyOnHand } from "../services/stockLedger.js";
 import { postCostRevaluationLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { andInto, productSearchFilter } from "../services/inventorySearch.js";
 
@@ -75,11 +76,12 @@ export const listProducts = async (req, res, next) => {
     const hasLocation = req.query.location && mongoose.Types.ObjectId.isValid(String(req.query.location));
     if (hasLocation || req.query.withStock === "true") {
       const productIds = products.map((p) => p._id);
-      const balanceMap = await getMultiLocationBalances(business, productIds);
       if (hasLocation) {
-        const locBalances = balanceMap[String(req.query.location)] || {};
+        // one location (the till): read only that location's rows
+        const locBalances = await getMultiProductBalances(business, String(req.query.location), productIds);
         for (const p of products) p.stockBalance = locBalances[String(p._id)] ?? 0;
       } else {
+        const balanceMap = await getMultiLocationBalances(business, productIds);
         for (const p of products) {
           p.stockBalance = Object.values(balanceMap).reduce((sum, byProduct) => sum + (byProduct[String(p._id)] ?? 0), 0);
         }
@@ -133,8 +135,10 @@ export const getProduct = async (req, res, next) => {
 
     // Attach balances across all locations
     if (req.query.withStock === "true") {
-      const locations = await InvLocation.find({ business, active: true }).lean();
-      const balanceMap = await getMultiLocationBalances(business, [product._id]);
+      const [locations, balanceMap] = await Promise.all([
+        InvLocation.find({ business, active: true }).select("name").lean(),
+        getMultiLocationBalances(business, [product._id]),
+      ]);
       // total over every location (inactive ones included) = what the low-stock report and the product list show
       product.stockBalance = Object.values(balanceMap).reduce((sum, byProduct) => sum + (byProduct[String(product._id)] ?? 0), 0);
       product.stockByLocation = locations.map((loc) => ({
@@ -150,14 +154,41 @@ export const getProduct = async (req, res, next) => {
   }
 };
 
+// Item type — one choice that sets the stock switches (QuickBooks/Lightspeed item types):
+//   stock    counted by quantity             trackStock
+//   batch    batch numbers + expiry dates    trackStock + trackBatches
+//   serial   one serial / IMEI per unit      trackStock + serialized
+//   service  no stock (delivery, labour)     nothing tracked
+export const ITEM_TYPES = ["stock", "batch", "serial", "service"];
+export const itemTypeOf = (p) => (p?.trackStock === false ? "service" : p?.serialized ? "serial" : p?.trackBatches ? "batch" : "stock");
+const flagsFor = (type) => ({ trackStock: type !== "service", trackBatches: type === "batch", serialized: type === "serial" });
+
+/** The stock switches a body asks for: `itemType`, or the old separate flags (never both serial and batch). */
+const requestedFlags = (body, current = null) => {
+  if (body.itemType !== undefined) {
+    if (!ITEM_TYPES.includes(body.itemType)) throw createError(400, "Item type must be stock, batch, serial or service");
+    return flagsFor(body.itemType);
+  }
+  const base = current ? { trackStock: current.trackStock !== false, trackBatches: !!current.trackBatches, serialized: !!current.serialized } : { trackStock: true, trackBatches: false, serialized: false };
+  const next = {
+    trackStock: body.trackStock !== undefined ? parseBoolean(body.trackStock, true) : base.trackStock,
+    trackBatches: body.trackBatches !== undefined ? parseBoolean(body.trackBatches, false) : base.trackBatches,
+    serialized: body.serialized !== undefined ? parseBoolean(body.serialized, false) : base.serialized,
+  };
+  if (next.trackBatches && next.serialized) throw createError(400, "Pick one: serial numbers or batches & expiry, not both");
+  if (!next.trackStock) { next.trackBatches = false; next.serialized = false; }
+  return next;
+};
+
 export const createProduct = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const {
       name, sku, barcode, category, unitOfMeasure,
-      costPrice, sellingPrice, vatRate, trackStock, serialized, reorderLevel,
-      description, imageUrl, trackBatches,
+      costPrice, sellingPrice, vatRate, reorderLevel,
+      description, imageUrl,
     } = req.body;
+    const flags = requestedFlags(req.body);
 
     if (!name?.trim()) throw createError(400, "Product name is required");
     if (sellingPrice === undefined || sellingPrice === null || isNaN(Number(sellingPrice))) {
@@ -180,10 +211,7 @@ export const createProduct = async (req, res, next) => {
       costPrice: Number(costPrice || 0),
       sellingPrice: Number(sellingPrice),
       vatRate: parsedVat, vatType: parsedVat > 0 ? "standard" : req.body.vatType === "zero_rated" ? "zero_rated" : "exempt", // 0%: zero-rated or exempt (KRA eTIMS tax C / A)
-      trackStock: parseBoolean(trackStock, true),
-      serialized: parseBoolean(serialized, false),
-      // batch numbers + expiry dates only mean something for stock-tracked products
-      trackBatches: parseBoolean(trackStock, true) && parseBoolean(trackBatches, false),
+      ...flags,
       reorderLevel: Number(reorderLevel || 0),
       description: description ? String(description).trim() : "",
       imageUrl: imageUrl ? String(imageUrl).trim() : "",
@@ -233,17 +261,21 @@ export const updateProduct = async (req, res, next) => {
       if (isNaN(Number(b.reorderLevel)) || Number(b.reorderLevel) < 0) throw createError(400, "Reorder level cannot be negative");
       product.reorderLevel = Number(b.reorderLevel);
     }
-    if (b.trackStock !== undefined && Boolean(b.trackStock) !== Boolean(product.trackStock)) {
-      if (!b.trackStock) {
-        const onHand = (await getProductTotals(business, { productIds: [String(product._id)] })).get(String(product._id)) ?? 0;
-        if (onHand !== 0) throw createError(400, `${product.name} still has ${onHand} in stock — write it off or adjust it to zero before turning off stock tracking`);
-      }
-      product.trackStock = Boolean(b.trackStock);
+    const flags = requestedFlags(b, product);
+    const stockOnHand = async () => (await getProductTotals(business, { productIds: [String(product._id)] })).get(String(product._id)) ?? 0;
+    if (!flags.trackStock && product.trackStock !== false) {
+      const onHand = await stockOnHand();
+      if (onHand !== 0) throw createError(400, `${product.name} still has ${onHand} in stock — write it off or adjust it to zero before making it a service`);
     }
-    if (b.serialized !== undefined) product.serialized = Boolean(b.serialized);
+    // Serial numbers can't be made up for units already on the shelf: start from zero, then receive
+    // (or enter opening stock for) the units with their serials.
+    if (flags.serialized && !product.serialized) {
+      const onHand = await stockOnHand();
+      if (onHand !== 0) throw createError(400, `${product.name} has ${onHand} in stock without serial numbers. Adjust it to zero first, then enter the units again with their serials (Stock Adjustments → Opening).`);
+      await InvSerial.updateMany({ business, product: product._id, status: "in_stock" }, { $set: { status: "removed", lastType: "adjustment" } });
+    }
     // Turning batches on keeps existing stock: it becomes "Unbatched" at its first move (stockBatches.js).
-    if (b.trackBatches !== undefined) product.trackBatches = Boolean(b.trackBatches);
-    if (!product.trackStock) product.trackBatches = false;
+    product.set(flags);
     if (b.active !== undefined) product.active = Boolean(b.active);
     product.set(await productExtras(business, b));
     if (b.category !== undefined) {
@@ -258,11 +290,8 @@ export const updateProduct = async (req, res, next) => {
       const userId = currentUserId(req);
       const touched = await runInvTransaction(async (txn) => {
         const fresh = await InvProduct.findOne({ _id: product._id, business }).select("name sku costPrice").session(txn);
-        const [row] = await InvStockEntry.aggregate([
-          { $match: { business: new mongoose.Types.ObjectId(String(business)), product: product._id } },
-          { $group: { _id: null, qty: { $sum: "$qty" } } },
-        ]).session(txn);
-        const onHand = Math.round(Number(row?.qty ?? 0) * 1000) / 1000;
+        const held = (await companyOnHand(business, [product._id], txn)).get(String(product._id));
+        const onHand = Math.round(Number(held ?? 0) * 1000) / 1000;
         const oldCost = Number(fresh.costPrice || 0);
         await InvProduct.updateOne({ _id: fresh._id }, { $set: { costPrice: newCost } }, { session: txn });
         return onHand > 0
@@ -293,6 +322,15 @@ export const deleteProduct = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+};
+
+// An import row's stock switches: an "itemType" column (stock / batch / serial / service), or the old
+// trackStock / serialized columns. Serial and batch never both.
+const importFlags = (r) => {
+  const t = String(r.itemType ?? r.item_type ?? r.type ?? "").trim().toLowerCase();
+  if (ITEM_TYPES.includes(t)) return flagsFor(t);
+  const trackStock = String(r.trackStock ?? r.track_stock ?? "true").toLowerCase() !== "false";
+  return { trackStock, trackBatches: false, serialized: trackStock && String(r.serialized ?? "false").toLowerCase() === "true" };
 };
 
 export const bulkImportProducts = async (req, res, next) => {
@@ -345,8 +383,7 @@ export const bulkImportProducts = async (req, res, next) => {
           costPrice: Number(r.costPrice ?? r.cost_price ?? r.cost ?? 0),
           sellingPrice,
           vatRate: resolvedVat,
-          trackStock: String(r.trackStock ?? r.track_stock ?? "true").toLowerCase() !== "false",
-          serialized: String(r.serialized ?? "false").toLowerCase() === "true",
+          ...importFlags(r),
           reorderLevel: Number(r.reorderLevel ?? r.reorder_level ?? 0),
           description: String(r.description || "").trim(),
         },

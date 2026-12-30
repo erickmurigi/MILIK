@@ -38,7 +38,6 @@ const quickActions = (T: Terms): QuickAction[] => [
   { icon: 'speedometer-outline',    label: `${T.meter} readings`, route: '/pms/meters'      },
   { icon: 'bar-chart-outline',      label: 'Reports',        route: '/pms/reports'     },
   { icon: 'warning-outline',        label: 'Penalties',      route: '/pms/penalties'   },
-  { icon: 'map-outline',            label: 'Zones',          route: '/pms/zones'       },
 ];
 
 const fmtK = (n: number) => {

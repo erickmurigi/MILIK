@@ -11,6 +11,7 @@ import { ownAdvocateDealIds } from "../middleware/advocateScope.js";
 import { paidSplitByDeal } from "./collectionsReportsController.js";
 import { startOfTodayNairobi } from "../services/offerExpiryService.js";
 import { round2 } from "../../../utils/math.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 const DAY_MS = 86_400_000;
 // Live = not void. Invoices from before `status` existed have none, and count as issued.
@@ -194,11 +195,7 @@ export const listInvoices = async (req, res, next) => {
     // Void invoices are audit trail only: hidden unless asked for
     if (status === "void") filter.status = "void";
     else if (status !== "all") filter.status = { $ne: "void" };
-    if (dateFrom || dateTo) {
-      filter.issueDate = {};
-      if (dateFrom) filter.issueDate.$gte = new Date(dateFrom);
-      if (dateTo)   filter.issueDate.$lte = new Date(`${dateTo}T23:59:59.999Z`);
-    }
+    withSaleDateRange(filter, "issueDate", dateFrom, dateTo);
 
     const [invoices, total] = await Promise.all([
       populateInvoice(SaleInvoice.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)).lean(),

@@ -3,9 +3,14 @@
 // the same way (same list, assign-tenant, ignore and restore, same auto-receipt), so one screen serves
 // them all; this file holds what differs between them.
 import api from './api';
-import { remember } from './memory';
+import { forget, remember } from './memory';
 import { store } from '../redux/store';
 import { hasCompanyPermission } from '../utils/permissions';
+import { onSettingsStale } from '../utils/settingsSync';
+
+// The company's payment channels are set up on the web (company settings): read again when they may have changed.
+const CHANNELS_KEY = 'collection-channels';
+onSettingsStale('companySettings', () => forget(CHANNELS_KEY));
 
 export type ChannelKey = 'mpesa' | 'coop' | 'kcb' | 'equity';
 
@@ -107,7 +112,7 @@ export const collectionChannels = async (): Promise<ChannelKey[]> => {
   let setUp: ChannelKey[] = [];
   if (companyId) {
     try {
-      const pi = await remember('collection-channels', async () => (await api.get(`/companies/${companyId}`)).data?.company?.paymentIntegration ?? {});
+      const pi = await remember(CHANNELS_KEY, async () => (await api.get(`/companies/${companyId}`)).data?.company?.paymentIntegration ?? {});
       setUp = ORDER.filter((k) => enabledIn(
         k === 'mpesa' ? pi.mpesaPaybills : k === 'coop' ? pi.coopB2BConfigs : k === 'kcb' ? pi.kcbB2BConfigs : pi.equityB2BConfigs,
       ));

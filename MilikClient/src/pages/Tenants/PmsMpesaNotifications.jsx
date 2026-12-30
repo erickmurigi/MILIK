@@ -24,6 +24,7 @@ import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import printTabularList from "../../utils/printList";
 import { fetchAllPages } from "../../utils/fetchAllPages";
+import TextArea from "../../components/common/TextArea";
 
 const AUTO_RELOAD = 30; // seconds
 
@@ -259,10 +260,13 @@ function IgnoreModal({ notif, businessId, onClose, onIgnored }) {
           <p className="text-[11px] text-slate-500">Use this for wrong paybill payments, test transactions, or non-rent receipts.</p>
           <div>
             <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Reason (optional)</label>
-            <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
+            <TextArea
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
               placeholder="e.g. Wrong paybill, test payment…"
-              className="h-9 w-full border border-slate-300 px-3 text-xs text-slate-700 focus:border-red-500 focus:outline-none"
-              autoFocus />
+              autoFocus
+              maxLength={500}
+            />
           </div>
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">

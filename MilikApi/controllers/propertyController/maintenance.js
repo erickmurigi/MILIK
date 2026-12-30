@@ -10,6 +10,7 @@ import { createError } from "../../utils/error.js";
 import { matchTenantIds, matchUnitIds } from "../../utils/listSearch.js";
 import { uploadBufferToCloudinary, destroyCloudinaryAsset, publicIdFromCloudinaryUrl } from "../../utils/cloudinaryUpload.js";
 import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../utils/pushNotify.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -45,13 +46,16 @@ export const createMaintenance = async (req, res, next) => {
 
 // Get all maintenance requests
 export const getMaintenances = async (req, res, next) => {
-  const { status, priority, unit, tenant, search, page = 1, limit = 50 } = req.query;
+  const { status, priority, unit, tenant, search, from, to, page = 1, limit = 50 } = req.query;
   try {
     const business = resolveBusinessId(req);
     const filter = { business };
     if (status && status !== "all") filter.status = status;
     if (priority && priority !== "all") filter.priority = priority;
     if (tenant) filter.tenant = tenant;
+    // date raised, between two East Africa business days
+    const raised = dayRangeFilter({ from, to });
+    if (raised) filter.createdAt = raised;
     if (search && search.trim()) {
       const term = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       // a request is also found by its unit, its property, or the tenant who raised it

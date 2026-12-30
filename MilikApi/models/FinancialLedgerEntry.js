@@ -99,6 +99,7 @@ const SOURCE_TYPES = [
   "pos_stock_adjustment",
   "pos_session_close",
   "inv_cost_revaluation",
+  "inv_landed_cost",
   "inv_supplier_payment",
   "pos_return",
   "pos_till_movement",

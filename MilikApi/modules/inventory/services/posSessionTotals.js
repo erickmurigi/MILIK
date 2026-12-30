@@ -24,6 +24,19 @@ export async function computeSessionTotals(session, txn = null) {
           { $group: { _id: null, totalSales: { $sum: "$grandTotal" }, salesCount: { $sum: 1 } } },
         ],
         voids: [{ $match: { status: "voided" } }, { $count: "count" }],
+        // one shared drawer, several PIN cashiers: what each person rang up
+        byCashier: [
+          { $match: { status: { $in: ["completed", "voided"] } } },
+          { $group: {
+            _id: "$cashier",
+            salesCount: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] } },
+            totalSales: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, "$grandTotal", 0] } },
+            cashSales: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, {
+              $sum: { $map: { input: { $filter: { input: "$payments", cond: { $eq: ["$$this.method", "cash"] } } }, in: "$$this.amount" } },
+            }, 0] } },
+            voidCount: { $sum: { $cond: [{ $eq: ["$status", "voided"] }, 1, 0] } },
+          } },
+        ],
       },
     },
   ]);
@@ -35,7 +48,10 @@ export async function computeSessionTotals(session, txn = null) {
     { $group: { _id: "$refunds.method", total: { $sum: "$refunds.amount" }, returns: { $addToSet: "$_id" } } },
   ]);
   if (txn) { salesQ.session(txn); movesQ.session(txn); refundsQ.session(txn); }
-  const [[facet], movements, refundRows] = await Promise.all([salesQ, movesQ.lean(), refundsQ]);
+  // inside the close's transaction the three run one after the other (a session can't run operations in parallel)
+  const [[facet], movements, refundRows] = txn
+    ? [await salesQ, await movesQ.lean(), await refundsQ]
+    : await Promise.all([salesQ, movesQ.lean(), refundsQ]);
   const refundsByMethod = Object.fromEntries(refundRows.map((r) => [r._id, round2(r.total)]));
   const totalRefunds = round2(refundRows.reduce((s, r) => s + r.total, 0));
   const refundCount = new Set(refundRows.flatMap((r) => r.returns.map(String))).size;
@@ -63,5 +79,12 @@ export async function computeSessionTotals(session, txn = null) {
     netSales: round2((facet?.sales?.[0]?.totalSales ?? 0) - totalRefunds),
     expectedCash: round2(Number(session.openingFloat || 0) + totalCash + totalCashIn - totalCashOut - cashRefunds),
     movements,
+    byCashier: (facet?.byCashier ?? []).map((r) => ({
+      cashier: r._id ? String(r._id) : null,
+      salesCount: r.salesCount,
+      totalSales: round2(r.totalSales),
+      cashSales: round2(r.cashSales),
+      voidCount: r.voidCount,
+    })),
   };
 }

@@ -26,6 +26,7 @@ import { isCashbookAccount } from "../../utils/cashbookUtils";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
 import { useTerms } from "../../hooks/useTerm";
 import { fmtDate } from "../../utils/dates";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -1226,15 +1227,13 @@ const AddReceipt = () => {
                     <label className={labelClass}>
                       Description <span className="font-normal text-slate-400">(appears in ledger narration)</span>
                     </label>
-                    <input
-                      type="text"
+                    <TextArea
                       value={formData.description}
                       onChange={(e) => {
                         const val = e.target.value;
                         lastAutoDescRef.current = "";
                         setFormData((prev) => ({ ...prev, description: val }));
                       }}
-                      className={inputClass}
                       placeholder="Auto-filled from allocated invoices — edit freely"
                     />
                   </div>

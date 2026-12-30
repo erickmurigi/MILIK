@@ -43,6 +43,7 @@ import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 // This page's own list (take-on balances) and its modal-only lookups (chart of
 // accounts, utility types) are local component state, not Redux — so unlike
@@ -384,12 +385,10 @@ function TakeOnBalanceModal({
 
               <div>
                 <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Notes / Description</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={form.description}
                   onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                   placeholder="Optional narration for this take-on balance"
-                  className="w-full border border-slate-300 px-3 py-2 text-xs outline-none transition focus:border-[#0B3B2E] focus:ring-2 focus:ring-[#0B3B2E]/10"
                 />
               </div>
             </div>

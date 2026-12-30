@@ -7,7 +7,11 @@ import { sendPushToUsers, resolveUsersWithModuleAccess } from "../../../utils/pu
 // (that's the point: a still-low item should keep nagging until it's restocked), one
 // notification per company rather than one per product.
 export const processLowStockPushDigest = async () => {
-  const companies = await Company.find({}).select("_id").lean();
+  // only companies that set a reorder level on something (one indexed distinct) instead of every company
+  const LOW_RULE = { active: true, trackStock: true, reorderLevel: { $gt: 0 } };
+  const withReorder = await InvProduct.distinct("business", LOW_RULE);
+  if (!withReorder.length) return 0;
+  const companies = await Company.find({ _id: { $in: withReorder } }).select("_id").lean();
   let notified = 0;
 
   for (const { _id: businessId } of companies) {

@@ -1,6 +1,7 @@
 // Milik Legal shared helpers (no components): name keys, option lists, labels, staff and settings lookups.
 import { useEffect, useState } from 'react';
 import { legalSettingsApi, mattersApi, unwrapData } from '../../services/legalApi';
+import { onSettingsChanged } from '../../utils/settingsSync';
 
 // The same order-free key the server uses to prove a name was searched (services/nameMatch.js nameKey).
 const STOP = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'prof', 'hon', 'eng', 'rev', 'sir', 'madam', 'mama', 'mzee', 'the', 'and', 'of', 't/a', 'ta',
@@ -46,6 +47,7 @@ let peopleCache = null;
 let settingsCache = null;
 // Settings save passes the saved copy so the next screen opened uses it without a request.
 export const invalidateLegalSettingsCache = (fresh = null) => { settingsCache = fresh; };
+onSettingsChanged("legal", () => { settingsCache = null; });
 
 export const useLegalPeople = () => {
   const [people, setPeople] = useState(() => peopleCache || []);

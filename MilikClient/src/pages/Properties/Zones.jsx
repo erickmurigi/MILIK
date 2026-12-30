@@ -13,6 +13,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { adminRequests } from '../../utils/requestMethods';
 import PaginationBar from '../../components/PaginationBar';
 import { useTerm } from '../../hooks/useTerm';
+import TextArea from "../../components/common/TextArea";
 
 // ── constants ────────────────────────────────────────────────────────────────
 const ZONE_COLORS = [
@@ -209,12 +210,10 @@ const ZoneFormModal = ({ zone, officers, onClose, onSaved }) => {
             {/* Description */}
             <div>
               <label className="block text-xs font-black uppercase tracking-wide text-slate-600 mb-1">Description</label>
-              <textarea
+              <TextArea
                 value={form.description}
                 onChange={(e) => set('description', e.target.value)}
-                rows={2}
                 placeholder="Optional notes about this zone…"
-                className="w-full border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:border-[#0B3B2E] resize-none"
               />
             </div>
 

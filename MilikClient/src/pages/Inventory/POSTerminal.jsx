@@ -1,5 +1,7 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTabState } from "../../hooks/useTabState";
+﻿import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTabState, getTabCache } from "../../hooks/useTabState";
+import useDebounce from "../../hooks/useDebounce";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { selectCurrentCompany } from "../../redux/selectors";
@@ -26,7 +28,9 @@ import ReturnModal, { FindSaleModal } from "./ReturnModal";
 import CashCount from "./CashCount";
 import ProductImportModal from "./ProductImportModal";
 import { cashCountRows, cashCountTotal } from "./cashCountMath";
-import { fmtAmt } from "./invHelpers";
+import { fmtAmt, isSerialProduct, serialsText } from "./invHelpers";
+import { SerialPickModal } from "./SerialsBox";
+import { useInvLocationsQuery, useInvCategories, usePosSettings, usePaymentMethods } from "./invStockPickers";
 
 /* Money on the till always reads "KES 1,250.00". */
 const kes = (v) => `KES ${fmtAmt(v)}`;
@@ -42,6 +46,37 @@ const DEFAULT_METHODS = [
 ];
 
 const emptyCart    = () => [];
+const EMPTY = [];
+const listOf = (d) => (Array.isArray(d) ? d : d?.data ?? []);
+
+// The open shift is kept with the tab, so coming back to the till paints it at once; it is re-checked
+// with the server in the background every visit.
+const SESSION_KEY = "/pos/terminal:session";
+const tillOf = (s) => String(s?.till?._id || s?.till || "");
+
+/* The product buttons: one cached list per branch + category (React Query), so a tab revisit or a category
+   tapped before paints at once. Fewer than GRID_LIMIT in "All" means that list is the whole till catalogue,
+   and the search box then searches it right here instead of asking the server per word typed. */
+const GRID_LIMIT = 150;
+const gridQuery = (location, category) => ({
+  queryKey: ["pos-grid", location || "", category],
+  queryFn: async ({ signal }) => listOf(await inventoryApi.listProducts(
+    { active: true, pos: "1", limit: GRID_LIMIT, location, ...(category !== "all" ? { category } : {}) }, { signal })),
+  staleTime: 30_000,
+});
+
+// Same match as the server's product search: every word typed is found in the name, SKU, barcode, brand or description.
+const searchIndexOf = (list) => list.map((p) => ({
+  p, hay: [p.name, p.sku, p.barcode, p.brand, p.description].map((x) => String(x ?? "").toLowerCase()).join("\u0001"),
+}));
+const searchLocal = (index, term) => {
+  const words = term.slice(0, 100).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  const out = [];
+  for (const { p, hay } of index) {
+    if (words.every((w) => hay.includes(w))) { out.push(p); if (out.length === 10) break; }
+  }
+  return out;
+};
 
 // The sale being built is also saved to sessionStorage (like parked carts) so a page refresh
 // doesn't lose it. Tagged with the company so it is never restored into another company.
@@ -92,7 +127,7 @@ const ProductSearchRow = React.memo(({ product, onAdd }) => (
 ));
 
 const ProductCard = React.memo(({ product, onAdd }) => {
-  const qty       = product.stockQty ?? null;
+  const qty       = product.stockBalance ?? null; // stock at this till's branch (server field)
   const reorder   = product.reorderLevel ?? 0;
   const isLow     = product.trackStock && qty !== null && qty <= reorder && qty > 0;
   const isOut     = product.trackStock && qty !== null && qty <= 0;
@@ -122,12 +157,19 @@ const ProductCard = React.memo(({ product, onAdd }) => {
   );
 });
 
-const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, onDiscountChange }) => {
+const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, onDiscountChange, onPickSerials }) => {
   const { lineTotal } = priceLine(line, { pricesIncludeVat });
+  // serial-tracked: one unit per serial picked; + picks another, the box opens the picker
+  const serial = Array.isArray(line.serials);
   return (
     <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
       <div className="flex-1 min-w-0">
         <div className="text-xs font-bold text-slate-800 truncate">{line.productName}</div>
+        {serial && (
+          <button type="button" onClick={() => onPickSerials(line)} title="Change the units" className="block max-w-full truncate text-left text-[10px] font-semibold tabular-nums text-[#0B3B2E] hover:underline">
+            {serialsText(line.serials) || "Pick the units"}
+          </button>
+        )}
         <div className="flex items-center gap-2 mt-0.5">
           <span className="text-[10px] text-slate-500">@ {kes(line.unitPrice)}</span>
           <input
@@ -145,10 +187,12 @@ const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, on
         </button>
         <input
           type="number" min="0.001" step="0.001" value={line.qty}
+          readOnly={serial}
+          onClick={serial ? () => onPickSerials(line) : undefined}
           onChange={(e) => onQtyChange(line._key, Number(e.target.value))}
           className="h-7 w-12 border border-slate-200 text-center text-xs outline-none focus:border-[#0B3B2E]"
         />
-        <button onClick={() => onQtyChange(line._key, line.qty + 1)} className="flex h-7 w-7 items-center justify-center border border-slate-200 hover:bg-slate-100">
+        <button onClick={() => (serial ? onPickSerials(line) : onQtyChange(line._key, line.qty + 1))} className="flex h-7 w-7 items-center justify-center border border-slate-200 hover:bg-slate-100">
           <FaPlus className="text-[9px]" />
         </button>
       </div>
@@ -158,6 +202,133 @@ const CartLine = React.memo(({ line, pricesIncludeVat, onQtyChange, onRemove, on
       <button onClick={() => onRemove(line._key)} title="Remove" className="flex h-7 w-6 shrink-0 items-center justify-center text-red-400 hover:text-red-600">
         <FaTrash className="text-[10px]" />
       </button>
+    </div>
+  );
+});
+
+const ProductGrid = React.memo(({ products, onAdd }) => (
+  <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
+    {products.map((p) => <ProductCard key={p._id} product={p} onAdd={onAdd} />)}
+  </div>
+));
+
+/* The scan / search box. It owns what is typed, so a keystroke (or a scanner's burst of them) re-renders
+   only this box — never the product grid or the sale. `handle.current.clear()` empties it from outside. */
+const PosSearchBox = React.memo(({ inputRef, handle, catalog, location, cashierToken, onAdd, onAddSerials }) => {
+  const [query, setQuery] = useState("");
+  const lastKeyTimeRef = useRef(0);   // timestamp of last keydown in search box
+  const isScanRef      = useRef(false); // true when chars are arriving at scanner speed
+  const term = query.trim();
+  const clear = useCallback(() => setQuery(""), []);
+  useImperativeHandle(handle, () => ({ clear }), [clear]);
+
+  // whole catalogue on hand: search it here (a short pause keeps a scanner's burst from flashing the list)
+  const index = useMemo(() => (catalog ? searchIndexOf(catalog) : null), [catalog]);
+  const quick = useDebounce(term, 80);
+  const localResults = useMemo(() => (index && quick.length >= 2 ? searchLocal(index, quick) : EMPTY), [index, quick]);
+  // otherwise ask the server once typing pauses; each term is cached, so going back over a word is instant
+  const slow = useDebounce(term, 250);
+  const remote = useQuery({
+    queryKey: ["pos-search", location || "", slow],
+    queryFn: async ({ signal }) => listOf(await inventoryApi.listProducts({ search: slow, active: true, pos: "1", limit: 10, location }, { signal })),
+    enabled: !index && slow.length >= 2,
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+  const results = term.length < 2 ? EMPTY : index ? localResults : (slow.length >= 2 && remote.data) || EMPTY;
+  const searching = !index && term.length >= 2 && remote.isFetching;
+
+  /* Barcode scanner direct lookup — called when Enter fires after fast input */
+  const lookup = useCallback(async (barcode) => {
+    const q = barcode.trim();
+    if (!q) return;
+    setQuery("");
+    isScanRef.current = false;
+    // a serial / IMEI on the shelf here: adds that very unit to its product's line
+    const trySerial = async () => {
+      try {
+        const hit = await inventoryApi.posSerials({ serial: q, location }, { cashierToken });
+        if (!hit?.product) return false;
+        onAddSerials(hit.product, [hit.serial], { merge: true });
+        toast.success(`✓ ${hit.product.name} · ${hit.serial}`, { autoClose: 1200, position: "bottom-right" });
+        return true;
+      } catch { return false; }
+    };
+    try {
+      const product = await inventoryApi.lookupProduct(q, { pos: "1" }).catch(() => null);
+      if (product) {
+        onAdd(product);
+        if (!isSerialProduct(product)) toast.success(`✓ ${product.name}`, { autoClose: 1200, position: "bottom-right" });
+      } else if (!(await trySerial())) {
+        toast.error(`Barcode not found: ${q}`, { autoClose: 2500 });
+        setQuery(q); // fall back to search so cashier can still find it
+      }
+    } catch {
+      toast.error(`Barcode not found: ${q}`, { autoClose: 2500 });
+    }
+  }, [location, cashierToken, onAdd, onAddSerials]);
+
+  /* onKeyDown for the search input — detects scanner vs keyboard */
+  const onKeyDown = (e) => {
+    const now = Date.now();
+    const gap = now - lastKeyTimeRef.current;
+    lastKeyTimeRef.current = now;
+
+    if (e.key !== "Enter") {
+      if (gap < 60) isScanRef.current = true;   // scanner speed
+      else if (gap > 300) isScanRef.current = false; // reset on slow typing
+      return;
+    }
+
+    // Enter pressed ─────────────────────────────────────────────────────────
+    e.preventDefault();
+
+    if (isScanRef.current && term) {
+      // Barcode scanner path — bypass dropdown, go direct to API lookup
+      lookup(query);
+      return;
+    }
+
+    // Manual typing path — add the first match (searched afresh, so Enter right after a key is never a step behind)
+    const first = index ? (term.length >= 2 ? searchLocal(index, term)[0] : undefined) : results[0];
+    if (first) {
+      onAdd(first);
+      setQuery("");
+    } else if (term) {
+      lookup(query); // nothing matched by name: try it as a barcode or a typed serial / IMEI
+    }
+  };
+
+  return (
+    <div className="relative shrink-0 border-b border-slate-200 bg-white px-3 py-2">
+      <div className="flex h-10 items-center gap-2 border border-slate-300 bg-white px-3 focus-within:border-[#0B3B2E]">
+        <FaBarcode className="shrink-0 text-base text-slate-400" />
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="Scan a barcode, or type a name / SKU and press Enter"
+          className="flex-1 text-sm outline-none"
+          autoFocus
+        />
+        {searching && <span className="text-[11px] text-slate-400">Searching…</span>}
+        {results.length > 0 && !searching && (
+          <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+            Enter ↵ adds the first
+          </span>
+        )}
+        {query && (
+          <button type="button" onClick={() => { setQuery(""); isScanRef.current = false; }} title="Clear">
+            <FaTimes className="text-xs text-slate-400" />
+          </button>
+        )}
+      </div>
+      {results.length > 0 && (
+        <div className="absolute left-3 right-3 top-full z-20 max-h-72 overflow-y-auto border border-slate-200 bg-white shadow-lg">
+          {results.map((p) => <ProductSearchRow key={p._id} product={p} onAdd={onAdd} />)}
+        </div>
+      )}
     </div>
   );
 });
@@ -173,6 +344,7 @@ const XReadRow = ({ label, value, neg, bold }) => (
 
 const POSTerminal = () => {
   const navigate   = useNavigate();
+  const queryClient = useQueryClient();
   /* Active company — used to detect company switches and reset POS state */
   const company   = useSelector(selectCurrentCompany);
   const companyId = company?._id;
@@ -180,31 +352,36 @@ const POSTerminal = () => {
   const liveDraftRef = useRef(undefined);
   if (liveDraftRef.current === undefined) liveDraftRef.current = readLiveCart(companyId);
   const scanRef        = useRef(null);
-  const lastKeyTimeRef = useRef(0);   // timestamp of last keydown in search box
-  const isScanRef      = useRef(false); // true when chars are arriving at scanner speed
+  const searchBoxRef   = useRef(null); // { clear } — the search box owns what is typed
 
-  /* Location / session state */
-  const [locations,        setLocations]        = useState([]);
-  const [locationsLoaded,  setLocationsLoaded]  = useState(false);
+  /* Location / session state — the lookups are shared React Query caches, so a revisit paints at once */
+  const { data: locationsData, isFetched: locationsLoaded } = useInvLocationsQuery();
+  const locations = locationsData ?? EMPTY;
   const [selectedLocation, setSelectedLocation] = useTabState("/pos/terminal:selectedLocation", () => readDevice(companyId).location || "");
-  const [tills,            setTills]            = useState([]);   // every till this person may use, all branches
-  const [tillsLoaded,      setTillsLoaded]      = useState(false);
+  // every till this person may use, all branches
+  const { data: tillsData, isFetched: tillsFetched } = useQuery({
+    queryKey: ["pos-my-tills"],
+    queryFn: async () => listOf(await inventoryApi.listTills({ active: true, mine: "1" }).catch(() => [])),
+    staleTime: 30_000,
+  });
+  const tills = tillsData ?? EMPTY;
+  const tillsLoaded = tillsFetched && locationsLoaded;
   const [selectedTill,     setSelectedTill]     = useTabState("/pos/terminal:selectedTill", () => readDevice(companyId).till || "");
-  const [session,          setSession]          = useState(null);
-  const [loadingSession,   setLoadingSession]   = useState(false);
+  const [session,          setSession]          = useTabState(SESSION_KEY, null);
+  // only a till with no remembered shift waits for the server; a remembered one shows at once
+  const [loadingSession,   setLoadingSession]   = useState(() => tillOf(session) !== String(selectedTill || ""));
   const [openingFloat,     setOpeningFloat]     = useState("");
 
   /* Product catalog state */
-  const [gridProducts,  setGridProducts]  = useState([]);
-  const [categories,    setCategories]    = useState([]);
+  const categories = useInvCategories();
   const [catFilter,     setCatFilter]     = useTabState("/pos/terminal:catFilter", "all");
-  const [loadingGrid,   setLoadingGrid]   = useState(false);
+  const grid = useQuery({ ...gridQuery(selectedLocation, catFilter), enabled: !!session && !!selectedLocation });
+  const gridProducts = grid.data ?? EMPTY;
+  const loadingGrid = grid.isLoading;
+  // the "All" list, when it is the whole catalogue, lets the search box search without the server
+  const { data: allGrid } = useQuery({ ...gridQuery(selectedLocation, "all"), enabled: false });
+  const catalog = allGrid && allGrid.length < GRID_LIMIT ? allGrid : null;
   const [showImport,    setShowImport]    = useState(false);
-
-  /* Search state */
-  const [searchQuery,   setSearchQuery]   = useState("");
-  const [searchResults, setSearchResults] = useState([]);
-  const [searching,     setSearching]     = useState(false);
 
   /* Cart state */
   // The sale being built survives a tab switch (cashier checks stock elsewhere, comes back to the same cart).
@@ -236,8 +413,11 @@ const POSTerminal = () => {
   const [lastReceipt,     setLastReceipt]     = useState(null);
   const [showReceipt,     setShowReceipt]     = useState(false);
 
-  /* Payment methods — loaded from API, falls back to defaults */
-  const [availableMethods, setAvailableMethods] = useState(DEFAULT_METHODS);
+  /* Payment methods — loaded from API (shared cache), falls back to defaults */
+  const methodRows = usePaymentMethods({ enabled: !!session });
+  const availableMethods = useMemo(() => (methodRows.length
+    ? methodRows.map((m) => ({ code: m.code, name: m.name, requireRef: Boolean(m.requireRef), refLabel: m.refLabel || "" }))
+    : DEFAULT_METHODS), [methodRows]);
 
   /* Cash In / Out modal state */
   const [showCashModal,  setShowCashModal]  = useState(false);
@@ -268,8 +448,8 @@ const POSTerminal = () => {
   const [smsReceiptOn, setSmsReceiptOn] = useState(() => readDevice(companyId).smsReceipt !== false);
   const [smsBusy,      setSmsBusy]      = useState(false);
 
-  /* POS settings — whether shelf prices include VAT */
-  const [posSettings, setPosSettings] = useState(null);
+  /* POS settings — whether shelf prices include VAT (shared cache; a settings save refreshes it) */
+  const posSettings = usePosSettings({ enabled: !!session, staleTime: 60_000 });
 
   /* Till PINs: who is selling (cashier PIN, when the company turned it on) and manager approvals */
   const pin = useCashierPin(companyId, session?.till?._id || session?.till || selectedTill, {
@@ -289,10 +469,6 @@ const POSTerminal = () => {
       return send({ cashierToken: pin.cashierToken || undefined, approvalToken });
     }
   }, [pin, requestApproval]);
-  useEffect(() => {
-    if (!session) return;
-    inventoryApi.getPOSSettings().then((res) => setPosSettings(res?.data ?? res ?? null)).catch(() => {});
-  }, [session]);
 
   /* Totals — the bill discount is spread over the lines as per-unit discounts (the shape the server
      takes), then priced by posPricing.js, the same function the server uses, so the screen total is
@@ -310,7 +486,7 @@ const POSTerminal = () => {
       const share = round2(cartDiscAmt * ((l.unitPrice - l.discount) * l.qty) / lineNet);
       discount = Math.min(l.unitPrice, round2(l.discount + share / l.qty));
     }
-    return { product: l.productId, qty: l.qty, unitPrice: l.unitPrice, discount, vatRate: l.vatRate };
+    return { product: l.productId, qty: l.qty, unitPrice: l.unitPrice, discount, vatRate: l.vatRate, ...(l.serials ? { serials: l.serials } : {}) };
   }), [cart, cartDiscAmt, lineNet]);
   const priced        = useMemo(() => priceSale(saleLines, { pricesIncludeVat }), [saleLines, pricesIncludeVat]);
   const totalVat      = priced.totalVat;
@@ -337,16 +513,6 @@ const POSTerminal = () => {
     } catch {}
   }, [parkedCarts]);
 
-  /* Load payment methods from the InvPaymentMethod collection once a session is open */
-  useEffect(() => {
-    if (!session) return;
-    inventoryApi.listPaymentMethods({ active: true })
-      .then((res) => {
-        const list = Array.isArray(res) ? res : (res?.data ?? []);
-        if (list.length) setAvailableMethods(list.map((m) => ({ code: m.code, name: m.name, requireRef: Boolean(m.requireRef), refLabel: m.refLabel || "" })));
-      })
-      .catch(() => {});
-  }, [session]);
 
   /* Reset ALL POS state when the active company changes (admin switching between companies).
      Skipped on mount so a tab revisit keeps its remembered location/till. */
@@ -358,8 +524,6 @@ const POSTerminal = () => {
     setSession(null);
     setSelectedLocation("");
     setSelectedTill("");
-    setTills([]);
-    setLocations([]);
     setCart(emptyCart());
     setCartDiscount({ type: "amount", value: "" });
     setOrderRef("");
@@ -367,8 +531,6 @@ const POSTerminal = () => {
     setCustomerPhone("");
     setNotes("");
     setPayments(emptyPayment());
-    setGridProducts([]);
-    setCategories([]);
     setLastReceipt(null);
     setParkedCarts([]);
   }, [companyId]);
@@ -376,23 +538,9 @@ const POSTerminal = () => {
   /* This device's till. The branch follows the till — nobody picks a location. Only tills at the branches
      this person works at are offered (?mine=1); one till = picked automatically. */
   useEffect(() => {
-    let live = true;
-    setTillsLoaded(false);
-    Promise.all([
-      inventoryApi.listLocations({ active: true }).catch(() => []),
-      inventoryApi.listTills({ active: true, mine: "1" }).catch(() => []),
-    ]).then(([locRes, tillRes]) => {
-      if (!live) return;
-      const locs = Array.isArray(locRes) ? locRes : (locRes?.data ?? []);
-      const list = Array.isArray(tillRes) ? tillRes : (tillRes?.data ?? []);
-      setLocations(locs);
-      setLocationsLoaded(true);
-      setTills(list);
-      setTillsLoaded(true);
-      setSelectedTill((prev) => (list.some((t) => t._id === prev) ? prev : list.length === 1 ? list[0]._id : ""));
-    });
-    return () => { live = false; };
-  }, [companyId]);
+    if (!tillsData) return;
+    setSelectedTill((prev) => (tillsData.some((t) => t._id === prev) ? prev : tillsData.length === 1 ? tillsData[0]._id : ""));
+  }, [tillsData]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const t = tills.find((x) => x._id === selectedTill);
     const loc = t ? String(t.location?._id || t.location || "") : "";
@@ -402,12 +550,15 @@ const POSTerminal = () => {
   /* Load active session when till changes */
   useEffect(() => {
     if (!selectedTill) { setSession(null); return; }
-    setLoadingSession(true);
+    let live = true;
+    // the shift remembered for this till stays on screen while this re-checks it
+    if (tillOf(getTabCache(SESSION_KEY)) !== String(selectedTill)) setLoadingSession(true);
     inventoryApi.getActiveSession({ till: selectedTill })
-      .then((res) => setSession(res?.data ?? res ?? null))
-      .catch(() => setSession(null))
-      .finally(() => setLoadingSession(false));
-  }, [selectedTill]);
+      .then((res) => { if (live) setSession(res?.data ?? res ?? null); })
+      .catch(() => { if (live) setSession(null); })
+      .finally(() => { if (live) setLoadingSession(false); });
+    return () => { live = false; };
+  }, [selectedTill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Remember this device's till (only real choices — an empty value while lists load is not a choice) */
   useEffect(() => {
@@ -440,54 +591,44 @@ const POSTerminal = () => {
     }
   };
 
-  /* Load categories once when session opens */
-  useEffect(() => {
-    if (!session) { setCategories([]); return; }
-    inventoryApi.listCategories({ active: true })
-      .then((res) => setCategories(Array.isArray(res) ? res : (res?.data ?? [])))
-      .catch(() => {});
-  }, [session]);
-
-  /* Load products — server-side per category + stock qty for selected location */
-  const loadProducts = useCallback(async (categoryId = "all") => {
-    setLoadingGrid(true);
-    try {
-      const params = { active: true, pos: "1", limit: 150, location: selectedLocation };
-      if (categoryId !== "all") params.category = categoryId;
-      const res  = await inventoryApi.listProducts(params);
-      setGridProducts(Array.isArray(res) ? res : (res?.data ?? []));
-    } finally {
-      setLoadingGrid(false);
-    }
-  }, [selectedLocation]);
-
-  useEffect(() => {
-    if (session) loadProducts(catFilter);
-  }, [session, catFilter, loadProducts]);
-
-  /* Debounced product search */
-  useEffect(() => {
-    if (!searchQuery.trim() || searchQuery.length < 2) { setSearchResults([]); return; }
-    const t = setTimeout(async () => {
-      setSearching(true);
-      try {
-        const res  = await inventoryApi.listProducts({ search: searchQuery, active: true, pos: "1", limit: 10 });
-        const list = Array.isArray(res) ? res : (res?.data ?? []);
-        setSearchResults(list);
-      } catch {
-        setSearchResults([]);
-      } finally {
-        setSearching(false);
-      }
-    }, 250);
-    return () => clearTimeout(t);
-  }, [searchQuery]);
-
   /* Products are already filtered server-side by category */
   const filteredProducts = gridProducts;
 
   /* Cart operations */
+  /* Serial-tracked products: the cashier picks which units (phones, laptops); the line's qty is the count.
+     serialPick = { product, line? } while the picker is open. */
+  const [serialPick, setSerialPick] = useState(null);
+  const putSerials = useCallback((product, serials, { merge = false } = {}) => {
+    setCart((prev) => {
+      const existing = prev.find((l) => l.productId === product._id);
+      if (existing) {
+        const list = merge ? [...new Set([...(existing.serials || []), ...serials])] : serials;
+        if (!list.length) return prev.filter((l) => l !== existing);
+        return prev.map((l) => (l === existing ? { ...l, serials: list, qty: list.length } : l));
+      }
+      if (!serials.length) return prev;
+      keyCounterRef.current += 1;
+      return [...prev, {
+        _key: keyCounterRef.current, productId: product._id, productName: product.name, sku: product.sku || "",
+        unitPrice: product.sellingPrice, costPrice: product.costPrice || 0, vatRate: product.vatRate || 0,
+        discount: 0, qty: serials.length, trackStock: true, serials,
+      }];
+    });
+    searchBoxRef.current?.clear();
+    scanRef.current?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickSerials = useCallback((line) => setSerialPick({
+    product: { _id: line.productId, name: line.productName, sku: line.sku, sellingPrice: line.unitPrice, costPrice: line.costPrice, vatRate: line.vatRate },
+    initial: line.serials || [],
+  }), []);
+  const cartRef = useRef(cart);
+  useEffect(() => { cartRef.current = cart; }, [cart]);
   const addToCart = useCallback((product) => {
+    if (isSerialProduct(product)) {
+      const existing = cartRef.current.find((l) => l.productId === product._id);
+      setSerialPick({ product, initial: existing?.serials || [] });
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((l) => l.productId === product._id);
       if (existing) {
@@ -507,64 +648,14 @@ const POSTerminal = () => {
         trackStock:  product.trackStock !== false,
       }];
     });
-    setSearchQuery("");
-    setSearchResults([]);
+    searchBoxRef.current?.clear();
     scanRef.current?.focus();
-  }, []); // stable — uses ref for key + functional setter for cart
-
-  /* Barcode scanner direct lookup — called when Enter fires after fast input */
-  const handleScannerLookup = useCallback(async (barcode) => {
-    const q = barcode.trim();
-    if (!q) return;
-    setSearchQuery("");
-    setSearchResults([]);
-    isScanRef.current = false;
-    try {
-      const product = await inventoryApi.lookupProduct(q, { pos: "1" });
-      if (product) {
-        addToCart(product);
-        toast.success(`✓ ${product.name}`, { autoClose: 1200, position: "bottom-right" });
-      } else {
-        toast.error(`Barcode not found: ${q}`, { autoClose: 2500 });
-        setSearchQuery(q); // fall back to search so cashier can still find it
-      }
-    } catch {
-      toast.error(`Barcode not found: ${q}`, { autoClose: 2500 });
-    }
-  }, [addToCart]);
-
-  /* onKeyDown for the search input — detects scanner vs keyboard */
-  const handleSearchKeyDown = useCallback((e) => {
-    const now = Date.now();
-    const gap = now - lastKeyTimeRef.current;
-    lastKeyTimeRef.current = now;
-
-    if (e.key !== "Enter") {
-      if (gap < 60) isScanRef.current = true;   // scanner speed
-      else if (gap > 300) isScanRef.current = false; // reset on slow typing
-      return;
-    }
-
-    // Enter pressed ─────────────────────────────────────────────────────────
-    e.preventDefault();
-
-    if (isScanRef.current && searchQuery.trim()) {
-      // Barcode scanner path — bypass dropdown, go direct to API lookup
-      handleScannerLookup(searchQuery);
-      return;
-    }
-
-    // Manual typing path — add first search result if dropdown is visible
-    if (searchResults.length > 0) {
-      addToCart(searchResults[0]);
-      setSearchQuery("");
-      setSearchResults([]);
-    }
-  }, [searchQuery, searchResults, addToCart, handleScannerLookup]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- stable: ref for key + functional setter for cart
 
   const updateQty = useCallback((key, qty) => {
     if (qty <= 0) setCart((c) => c.filter((l) => l._key !== key));
-    else          setCart((c) => c.map((l) => l._key === key ? { ...l, qty } : l));
+    // serial lines only go down here (dropping the last unit picked); up goes through the picker
+    else          setCart((c) => c.map((l) => l._key === key ? (l.serials ? { ...l, serials: l.serials.slice(0, qty), qty: Math.min(qty, l.serials.length) } : { ...l, qty }) : l));
   }, []);
   const updateDiscount = useCallback((key, discount) =>
     setCart((c) => c.map((l) => l._key === key ? { ...l, discount: Math.max(0, discount) } : l))
@@ -713,15 +804,14 @@ const POSTerminal = () => {
     setClosingSession(true);
     try {
       const closedId = session._id;
-      await inventoryApi.closeSession(closedId, closeByTotal
-        ? { closingFloat: Number(closeFloat || 0) }
-        : { cashCount: cashCountRows(closeCount) });
+      await inventoryApi.closeSession(closedId, {
+        ...(closeByTotal ? { closingFloat: Number(closeFloat || 0) } : { cashCount: cashCountRows(closeCount) }),
+        cashierToken: pin.cashierToken || undefined,
+      });
       setShowCloseModal(false);
       // now the count is in, show the shift's Z-read: counted vs expected
       inventoryApi.getXRead(closedId).then((r) => setCloseResult(r?.data ?? r)).catch(() => {});
       setSession(null);
-      setGridProducts([]);
-      setCategories([]);
       setCart(emptyCart());
       toast.success("Session closed");
     } catch (err) {
@@ -830,6 +920,8 @@ const POSTerminal = () => {
       clearCart();
       setShowCheckout(false);
       toast.success("Sale posted successfully");
+      // the stock on the product cards changed: refresh the grid quietly (cards stay on screen meanwhile)
+      queryClient.invalidateQueries({ queryKey: ["pos-grid"] });
       if (posSettings?.cashierPins && posSettings?.requirePinPerSale) pin.lock();
       if (posSettings?.autoReceiptPrint !== false) printReceipt(receipt, company, { locationName, tillName, settings: posSettings });
       if (smsReceiptOn && receipt?.customerPhone) sendSmsReceipt(receipt);
@@ -983,36 +1075,8 @@ const POSTerminal = () => {
           {/* ── Left: Product Catalog ──────────────────────────────── */}
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* Search / scan */}
-            <div className="relative shrink-0 border-b border-slate-200 bg-white px-3 py-2">
-              <div className="flex h-10 items-center gap-2 border border-slate-300 bg-white px-3 focus-within:border-[#0B3B2E]">
-                <FaBarcode className="shrink-0 text-base text-slate-400" />
-                <input
-                  ref={scanRef}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="Scan a barcode, or type a name / SKU and press Enter"
-                  className="flex-1 text-sm outline-none"
-                  autoFocus
-                />
-                {searching && <span className="text-[11px] text-slate-400">Searching…</span>}
-                {searchResults.length > 0 && !searching && (
-                  <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                    Enter ↵ adds the first
-                  </span>
-                )}
-                {searchQuery && (
-                  <button type="button" onClick={() => { setSearchQuery(""); setSearchResults([]); isScanRef.current = false; }} title="Clear">
-                    <FaTimes className="text-xs text-slate-400" />
-                  </button>
-                )}
-              </div>
-              {searchResults.length > 0 && (
-                <div className="absolute left-3 right-3 top-full z-20 max-h-72 overflow-y-auto border border-slate-200 bg-white shadow-lg">
-                  {searchResults.map((p) => <ProductSearchRow key={p._id} product={p} onAdd={addToCart} />)}
-                </div>
-              )}
-            </div>
+            <PosSearchBox inputRef={scanRef} handle={searchBoxRef} catalog={catalog} location={selectedLocation}
+              cashierToken={pin.cashierToken || undefined} onAdd={addToCart} onAddSerials={putSerials} />
 
             {/* Last receipt strip */}
             {lastReceipt && (
@@ -1051,7 +1115,7 @@ const POSTerminal = () => {
                   <div className="border-t border-emerald-200 bg-white px-3 py-1.5 text-[11px] text-slate-600">
                     {lastReceipt.lines?.map((l, i) => (
                       <div key={i} className="flex justify-between py-0.5">
-                        <span className="truncate pr-2">{l.productName} × {l.qty}</span>
+                        <span className="truncate pr-2" title={serialsText(l.serials)}>{l.productName} × {l.qty}{l.serials?.length ? <span className="ml-1 text-slate-400">· {serialsText(l.serials)}</span> : null}</span>
                         <span className="font-bold tabular-nums">{kes(l.lineTotal)}</span>
                       </div>
                     ))}
@@ -1100,11 +1164,7 @@ const POSTerminal = () => {
                   <button type="button" onClick={() => setCatFilter("all")} className="text-xs font-bold text-[#0B3B2E] hover:underline">Show all products</button>
                 </div>
               ) : (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2">
-                  {filteredProducts.map((p) => (
-                    <ProductCard key={p._id} product={p} onAdd={addToCart} />
-                  ))}
-                </div>
+                <ProductGrid products={filteredProducts} onAdd={addToCart} />
               )}
             </div>
 
@@ -1162,7 +1222,7 @@ const POSTerminal = () => {
                   <span className="text-xs text-slate-400">Scan a barcode, search, or tap a product to add it.</span>
                 </div>
               ) : cart.map((line) => (
-                <CartLine key={line._key} line={line} pricesIncludeVat={pricesIncludeVat} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} />
+                <CartLine key={line._key} line={line} pricesIncludeVat={pricesIncludeVat} onQtyChange={updateQty} onRemove={removeFromCart} onDiscountChange={updateDiscount} onPickSerials={pickSerials} />
               ))}
             </div>
 
@@ -1234,7 +1294,7 @@ const POSTerminal = () => {
         </div>
       </div>
 
-      <ProductImportModal isOpen={showImport} onClose={() => setShowImport(false)} onImported={() => loadProducts(catFilter)} />
+      <ProductImportModal isOpen={showImport} onClose={() => setShowImport(false)} onImported={() => queryClient.invalidateQueries({ queryKey: ["pos-grid"] })} />
       {approvalModal}
       {session && (
         <CashierLock open={pin.locked} tillName={tillName} onUnlocked={pin.unlock} onExit={() => navigate("/inventory")} />
@@ -1314,6 +1374,21 @@ const POSTerminal = () => {
         );
       })()}
 
+      {/* ── Serial-tracked product: which units? ───────── */}
+      {serialPick && (
+        <SerialPickModal
+          title={`Which unit? · ${serialPick.product.name}`}
+          product={serialPick.product._id}
+          location={selectedLocation}
+          pos
+          cashierToken={pin.cashierToken || undefined}
+          initial={serialPick.initial}
+          doneLabel="Put on the sale"
+          onClose={() => { setSerialPick(null); scanRef.current?.focus(); }}
+          onDone={(list) => { putSerials(serialPick.product, list); setSerialPick(null); }}
+        />
+      )}
+
       {/* ── Returns: find the receipt, then take the goods back ───────── */}
       {findSaleOpen && session && (
         <FindSaleModal sessionId={session._id} onClose={() => setFindSaleOpen(false)} onPick={(id) => { setFindSaleOpen(false); setReturnSaleId(id); }} />
@@ -1324,7 +1399,7 @@ const POSTerminal = () => {
           sessionId={session._id}
           cashierToken={pin.cashierToken}
           onClose={() => { setReturnSaleId(null); scanRef.current?.focus(); }}
-          onDone={() => { setReturnSaleId(null); scanRef.current?.focus(); }}
+          onDone={() => { setReturnSaleId(null); queryClient.invalidateQueries({ queryKey: ["pos-grid"] }); scanRef.current?.focus(); }}
         />
       )}
 
@@ -1452,6 +1527,17 @@ const POSTerminal = () => {
                     )}
                   </div>
                   </>)}
+                  {(xReadData.summary.byCashier || []).length > 1 && (
+                    <div className="pt-2">
+                      <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">By Cashier</p>
+                      {xReadData.summary.byCashier.map((c) => (
+                        <div key={c.cashier || "none"} className="flex justify-between gap-2 py-0.5 text-[11px] text-slate-600">
+                          <span className="truncate">{c.name} · {c.salesCount} sale(s){c.voidCount ? ` · ${c.voidCount} void(s)` : ""}</span>
+                          {!xReadData.summary.blind && <span className="shrink-0 font-bold tabular-nums text-slate-800">{fmtAmt(c.totalSales)}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {/* Movements log */}
                   {xReadData.movements?.length > 0 && (
                     <div className="pt-2">

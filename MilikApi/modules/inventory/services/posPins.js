@@ -15,6 +15,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import InvPosPin from "../models/InvPosPin.js";
+import InvPOSSettings from "../models/InvPOSSettings.js";
 import POSApprovalUse from "../models/POSApprovalUse.js";
 import User from "../../../models/User.js";
 import { createError } from "../../../utils/error.js";
@@ -69,10 +70,11 @@ const isRepeat = (pin) => {
   return false;
 };
 
-/** Throws a plain 400 unless the PIN is 4–6 digits and not easy to guess. */
-export const assertGoodPin = (raw) => {
+/** Throws a plain 400 unless the PIN is 4–6 digits (exactly `length` when given) and not easy to guess. */
+export const assertGoodPin = (raw, length = null) => {
   const pin = String(raw ?? "");
   if (!/^\d{4,6}$/.test(pin)) throw createError(400, "A PIN is 4 to 6 digits");
+  if (length && pin.length !== Number(length)) throw createError(400, `Till PINs in this company are ${length} digits`);
   if (isRepeat(pin) || isSequence(pin) || EASY.has(pin)) throw createError(400, "That PIN is too easy to guess, choose another");
   return pin;
 };
@@ -140,13 +142,17 @@ const posError = (status, message, data) => {
 // ── PIN records ─────────────────────────────────────────────────────────────────
 
 /** Sets or replaces a user's PIN. Clears any lockout. */
+/** The company's till PIN length (POS settings), 4 by default. */
+export const companyPinLength = async (business) =>
+  Number((await InvPOSSettings.findOne({ business }).select("pinLength").lean())?.pinLength) || 4;
+
 export const savePin = async ({ business, userId, pin, setBy }) => {
-  const clean = assertGoodPin(pin);
+  const clean = assertGoodPin(pin, await companyPinLength(business));
   const pinHash = await bcrypt.hash(clean, 10);
   try {
     await InvPosPin.findOneAndUpdate(
       { business, user: userId },
-      { $set: { pinHash, pinKey: pinKeyOf(business, clean), failedAttempts: 0, lockedUntil: null, setBy: setBy || null } },
+      { $set: { pinHash, pinKey: pinKeyOf(business, clean), pinLength: clean.length, failedAttempts: 0, lockedUntil: null, setBy: setBy || null } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
   } catch (err) {
@@ -329,8 +335,9 @@ export const listStaffWithPins = async (req, business) => {
   const [users, pins] = await Promise.all([
     User.find({ ...companyUserFilter(business), isActive: { $ne: false }, isSystemAuditUser: { $ne: true } })
       .select(USER_FIELDS).sort({ surname: 1, otherNames: 1 }).limit(2000).lean(),
-    InvPosPin.find({ business }).select("user lockedUntil updatedAt setBy").lean(),
+    InvPosPin.find({ business }).select("user lockedUntil updatedAt setBy pinLength").lean(),
   ]);
+  const length = await companyPinLength(business);
   const pinByUser = new Map(pins.map((p) => [String(p.user), p]));
   const company = await attachResolvedCompany(req);
   const can = (subject, r, a) => hasCompanyActionPermission({ user: subject, company, moduleKey: "inventory", resource: r, action: a });
@@ -346,6 +353,8 @@ export const listStaffWithPins = async (req, business) => {
       hasPin: !!pin,
       pinLockedUntil: pin?.lockedUntil && new Date(pin.lockedUntil) > now ? pin.lockedUntil : null,
       pinSetAt: pin?.updatedAt || null,
+      // set before the company length changed (or before lengths were recorded): the pad can't take it
+      pinNeedsReset: !!pin && pin.pinLength !== length,
       canSell: can(subject, CASHIER_RIGHT.resource, CASHIER_RIGHT.action),
       approves: Object.entries(APPROVAL_ACTIONS).filter(([, s]) => can(subject, s.resource, s.action)).map(([k]) => k),
     };

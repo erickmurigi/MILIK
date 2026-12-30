@@ -79,6 +79,7 @@ import {
   FaSun,
   FaSync,
 } from "react-icons/fa";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#165946]";
 const DEFAULT_SCHEDULE_MONTHS = 12;
@@ -2994,10 +2995,10 @@ const TenantStatement = () => {
                 {/* Notes */}
                 <div className="mt-2.5">
                   <label className={reviewLabelCls}>Notes / Reason</label>
-                  <input type="text" value={reviewForm.note}
+                  <TextArea
+                    value={reviewForm.note}
                     onChange={(e) => setReviewForm((p) => ({ ...p, note: e.target.value }))}
                     placeholder={isEscalation ? "e.g. Annual CPI escalation — lease clause 8.2" : "e.g. Market review — negotiated down from current rate"}
-                    className={reviewInputCls}
                   />
                 </div>
 

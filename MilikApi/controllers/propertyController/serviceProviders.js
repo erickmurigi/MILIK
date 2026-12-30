@@ -290,7 +290,7 @@ export const getServiceProviders = async (req, res, next) => {
     const categoryFilter = String(req.query?.category || "").trim();
 
     if (nameFilter) {
-      filter.name = { $regex: nameFilter, $options: "i" };
+      filter.name = { $regex: escapeRegex(nameFilter), $options: "i" };
     }
 
     if (categoryFilter && categoryFilter !== "all") {

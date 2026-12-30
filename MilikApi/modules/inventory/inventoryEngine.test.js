@@ -229,6 +229,22 @@ describe("POS sale rules", () => {
     expect(byAdmin.lines[0].priceOverridden).toBe(true);
   });
 
+  it("a fixed-amount discount limit: up to KES 15 off an item, more needs a manager", async () => {
+    const t = await setup({ settings: { maxDiscountType: "amount", maxDiscountAmount: 15, maxDiscountPercent: 100 } });
+    const cashier = {
+      ...(await createTestUser({ company: t.company, adminAccess: false })),
+      permissions: { "pos-terminal": { view: true, sell: true, override: false } },
+    };
+    const p = await t.product({ trackStock: false });
+    const session = await t.open();
+    const asCashier = (lines) => callController(createSale, {
+      user: cashier, headers: {},
+      body: { location: String(t.shop._id), session: String(session._id), lines, payments: [{ method: "cash", amount: 100 }] },
+    });
+    await expect(asCashier([{ product: String(p._id), qty: 1, discount: 16 }])).rejects.toThrow(/discount above KES 15 off an item/);
+    expect((await asCashier([{ product: String(p._id), qty: 1, discount: 15 }])).statusCode).toBe(201);
+  });
+
   it("voids once, puts the stock back once, and reverses the books", async () => {
     const t = await setup();
     const p = await t.product();

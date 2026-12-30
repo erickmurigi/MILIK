@@ -16,6 +16,7 @@ import {
   disposeFixedAsset,
 } from "../../redux/apiCalls";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
+import TextArea from "../../components/common/TextArea";
 
 const GRN = "#0B3B2E";
 const labelCls = "mb-1 block text-xs font-bold text-slate-900";
@@ -535,10 +536,12 @@ const FixedAssets = () => {
               </div>
               <div>
                 <label className="mb-0.5 block text-[9px] font-semibold uppercase text-slate-400">Notes</label>
-                <input value={disposeForm.disposalNotes}
+                <TextArea
+                  value={disposeForm.disposalNotes}
                   onChange={(e) => setDisposeForm((p) => ({ ...p, disposalNotes: e.target.value }))}
                   placeholder="Reason for disposal…"
-                  className="h-7 w-full border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-red-400" />
+                  maxLength={500}
+                />
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                 <button onClick={() => setDisposeTarget(null)}

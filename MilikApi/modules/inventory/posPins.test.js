@@ -11,7 +11,8 @@ import InvPosPin from "./models/InvPosPin.js";
 import POSApprovalUse from "./models/POSApprovalUse.js";
 import POSSale from "./models/POSSale.js";
 import { createSale, voidSale } from "./controllers/posSalesController.js";
-import { openSession } from "./controllers/posSessionController.js";
+import { openSession, closeSession } from "./controllers/posSessionController.js";
+import { getXRead } from "./controllers/tillMovementsController.js";
 import { createManualEntry } from "./controllers/stockMovementsController.js";
 import { createReturn } from "./controllers/posReturnsController.js";
 import { listPins, setUserPin, verifyPin, removeUserPin } from "./controllers/posPinsController.js";
@@ -196,5 +197,25 @@ describe("till PINs", () => {
     expect(String(plain.cashier)).toBe(t.manager._id);
     expect(plain.deviceUser ?? null).toBe(null);
     expect(await POSSale.countDocuments({ business: t.business })).toBe(2);
+  });
+
+  it("two people on one drawer: the X-read splits takings by cashier; closing needs the person at the till to hold the right", async () => {
+    const t = await setup();
+    await t.setPin(t.cashierUser._id, "4719");
+    const pin = (await t.verify({ pin: "4719", purpose: "cashier" })).payload.data;
+    await t.asManager(createSale, { body: t.saleBody({ cashierToken: pin.token }) });
+    await t.asManager(createSale, { body: t.saleBody({ cashierToken: pin.token }) });
+    await t.asManager(createSale, { body: t.saleBody() });
+    const xr = (await t.asManager(getXRead, { params: { id: String(t.session._id) } })).payload.data;
+    const rows = Object.fromEntries(xr.summary.byCashier.map((r) => [r.cashier, r]));
+    expect(rows[t.cashierUser._id]).toMatchObject({ name: "Jane Cashier", salesCount: 2, totalSales: 200, cashSales: 200 });
+    expect(rows[t.manager._id]).toMatchObject({ salesCount: 1, totalSales: 100 });
+
+    // the cashier (no "close" right) can't close it from the manager's logged-in till
+    const close = route([requirePosRight("pos-sessions", "close")], closeSession);
+    await expect(t.asManager(close, { params: { id: String(t.session._id) }, body: { closingFloat: 1300, cashierToken: pin.token } }))
+      .rejects.toMatchObject({ status: 403 });
+    const closed = (await t.asManager(close, { params: { id: String(t.session._id) }, body: { closingFloat: 1300 } })).payload.data;
+    expect(String(closed.closedBy?._id || closed.closedBy)).toBe(t.manager._id);
   });
 });

@@ -24,7 +24,8 @@ export default function SalesLayout() {
       <Stack.Screen name="offers/[id]"    options={{ title: T.saleOffer }} />
       <Stack.Screen name="buyers/index"   options={{ title: T.saleBuyers }} />
       <Stack.Screen name="buyers/[id]"    options={{ title: T.saleBuyer }} />
-      <Stack.Screen name="agents"               options={{ title: T.saleAgents }} />
+      <Stack.Screen name="agents/index"         options={{ title: T.saleAgents }} />
+      <Stack.Screen name="agents/[id]"          options={{ title: T.saleAgent }} />
       <Stack.Screen name="commissions"         options={{ title: 'Commissions Due' }} />
       <Stack.Screen name="overdue-instalments" options={{ title: 'Overdue Instalments' }} />
       <Stack.Screen name="reports/index"       options={{ title: 'Reports' }} />

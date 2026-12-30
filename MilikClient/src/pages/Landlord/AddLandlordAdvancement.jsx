@@ -21,6 +21,7 @@ import { selectCurrentCompany, selectCurrentUser, selectAllLandlords, selectAllP
 import useApprovalGuard from "../../hooks/useApprovalGuard";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
+import TextArea from "../../components/common/TextArea";
 
 const todayIso = () => new Date().toISOString().split("T")[0];
 const money = (value) =>
@@ -579,20 +580,16 @@ const AddLandlordAdvancement = () => {
                   <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                     <div>
                       <label className={formLabelClass}>Narration <span className="font-normal text-slate-400">(optional)</span></label>
-                      <textarea
-                        rows={2}
+                      <TextArea
                         value={form.narration}
                         onChange={(e) => setForm((prev) => ({ ...prev, narration: e.target.value }))}
-                        className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                     </div>
                     <div>
                       <label className={formLabelClass}>Internal notes <span className="font-normal text-slate-400">(optional)</span></label>
-                      <textarea
-                        rows={2}
+                      <TextArea
                         value={form.notes}
                         onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
-                        className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                       />
                     </div>
                   </div>

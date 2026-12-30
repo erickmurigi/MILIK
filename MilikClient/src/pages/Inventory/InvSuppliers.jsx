@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useQueryClient } from "@tanstack/react-query";
-import { FaEdit, FaPlus, FaRedoAlt, FaSyncAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
+import { FaEdit, FaFileInvoice, FaPlus, FaRedoAlt, FaSyncAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
@@ -132,6 +132,7 @@ const InvSuppliers = () => {
 
   const renderActions = useCallback((s) => (
     <div className="flex items-center justify-end gap-0.5">
+      <button type="button" title="Statement" onClick={() => navigate(`${NS}/${s._id}/statement`, { state: { tabTitle: `${s.name} statement` } })} className={actionBtn}><FaFileInvoice size={12} /></button>
       <button type="button" title="Edit" onClick={() => navigate(`${NS}/${s._id}/edit`, { state: { tabTitle: s.name } })} className={actionBtn}><FaEdit size={12} /></button>
       <button type="button" title={s.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(s)} className={actionBtn}>
         {s.active === false ? <FaToggleOff size={12} /> : <FaToggleOn size={12} />}
@@ -175,7 +176,7 @@ const InvSuppliers = () => {
           refreshing={loading && rows.length > 0}
           tableFixed
           minWidth="860px"
-          actionsWidth="108px"
+          actionsWidth="136px"
           empty={hasFilters ? "No suppliers match these filters." : "No suppliers yet. Add the people you buy stock from."}
           renderRow={renderRow}
           renderActions={renderActions}

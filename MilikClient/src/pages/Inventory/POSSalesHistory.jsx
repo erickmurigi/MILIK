@@ -17,14 +17,16 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { todayISO } from "../../utils/dates";
 import { printReceipt } from "../../utils/posReceipt";
-import { inventoryApi, inventoryPages, toPage, normalizeList, approvalNeeded } from "../../services/inventoryApi";
+import { inventoryApi, inventoryPages, toPage, approvalNeeded } from "../../services/inventoryApi";
 import useManagerApproval from "../../components/pos/useManagerApproval";
 import {
-  NS_PAGE_SIZE, Field, Pill, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerDanger,
+  NS_PAGE_SIZE, Field, Pill, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerDanger,
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { useInvLocations } from "./invStockPickers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
 import ReturnModal from "./ReturnModal";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/pos/sales";
 const STATUS_OPTIONS = [{ value: "completed", label: "Completed" }, { value: "voided", label: "Voided" }];
@@ -170,7 +172,7 @@ const VoidModal = ({ sales, onClose, onDone }) => {
         {single ? ` (KES ${fmtAmt(single.grandTotal)})` : ""}. This cannot be undone.
       </p>
       <Field label="Reason" required>
-        <textarea autoFocus rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Rung up by mistake" />
+        <TextArea autoFocus minRows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Rung up by mistake" />
       </Field>
       {approvalModal}
     </Modal>
@@ -217,12 +219,7 @@ const POSSalesHistory = () => {
     staleTime: 30_000,
     placeholderData: (prev) => prev,
   });
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    enabled: !!business,
-    staleTime: 5 * 60_000,
-  });
+  const locations = useInvLocations();
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
   const refresh = useCallback(() => { refetchSummary(); return reload(); }, [refetchSummary, reload]);

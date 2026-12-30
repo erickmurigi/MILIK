@@ -14,12 +14,16 @@ import CurrencyInput from "../../components/common/CurrencyInput";
 import { inventoryApi, normalizeList } from "../../services/inventoryApi";
 import { useConfirm } from "../../context/ConfirmContext";
 import { Section, Field, inputClass, tableInputClass, actionBtnDanger, footerBtn, footerPrimary } from "./invUi";
-import { apiError, fmtAmt, fmtQty } from "./invHelpers";
+import { apiError, fmtAmt, fmtQty, isSerialProduct } from "./invHelpers";
+import SerialsBox from "./SerialsBox";
+import { useInvQuickCreate } from "./invQuickCreate";
 import { ENTRY_TYPES, ENTRY_TYPE_OPTIONS, useStockPickers } from "./invStockPickers";
+import TextArea from "../../components/common/TextArea";
 
 const LIST = "/inventory/adjustments";
 const round3 = (n) => Math.round(n * 1000) / 1000;
-const emptyLine = () => ({ product: "", counted: "", qty: "", unitCost: "", batch: "", expiryDate: "" });
+const emptyLine = () => ({ product: "", counted: "", qty: "", unitCost: "", batch: "", expiryDate: "", serials: [] });
+const sign = (n) => (Number(n) > 0 ? 1 : Number(n) < 0 ? -1 : 0);
 
 const Row = ({ label, children, strong, tone = "" }) => (
   <div className="flex items-baseline justify-between gap-2 py-0.5 text-xs">
@@ -34,6 +38,7 @@ const InvStockEntryForm = () => {
   // from Expiring Stock (write off one batch) or anywhere else that pre-fills one line
   const initial = useLocation().state?.initial || null;
   const { products, locationOptions, trackedOptions } = useStockPickers();
+  const quick = useInvQuickCreate();
   const productById = useMemo(() => new Map(products.map((p) => [p._id, p])), [products]);
 
   const blank = () => ({
@@ -65,9 +70,22 @@ const InvStockEntryForm = () => {
     return isOut ? -Math.abs(n) : n;
   };
   const balanceOf = (l) => (l.product && form.location && atLocation ? onHand.get(l.product) ?? 0 : null);
+  // serial-tracked lines: which way the units move ("in" = type them, "out" = pick from the shelf)
+  const isSer = (l) => isSerialProduct(productById.get(l.product));
+  const serialDir = (l) => {
+    if (form.type === "opening" || form.type === "return") return "in";
+    if (isOut) return "out";
+    const s = sign(l.qty);
+    return s > 0 ? "in" : s < 0 ? "out" : "";
+  };
+  // the count follows the units listed (opening / return / write-off)
+  const setSerials = (i, list) => setForm((f) => ({
+    ...f,
+    lines: f.lines.map((l, j) => (j !== i ? l : f.type === "adjustment" ? { ...l, serials: list } : { ...l, serials: list, qty: list.length ? String(list.length) : "" })),
+  }));
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const setType = (v) => setForm((f) => ({ ...f, type: v || "adjustment", lines: f.lines.map((l) => ({ ...l, counted: "", qty: "" })) }));
+  const setType = (v) => setForm((f) => ({ ...f, type: v || "adjustment", lines: f.lines.map((l) => ({ ...l, counted: "", qty: "", serials: [] })) }));
   const setLine = (i, patch) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const removeLine = (i) => setForm((f) => ({ ...f, lines: f.lines.length > 1 ? f.lines.filter((_, j) => j !== i) : [emptyLine()] }));
   // count correction: the counted figure works out the change, and the other way round
@@ -76,7 +94,8 @@ const InvStockEntryForm = () => {
     lines: f.lines.map((l, j) => {
       if (j !== i) return l;
       const bal = balanceOf(l);
-      return { ...l, counted: v, qty: v === "" || bal === null ? l.qty : String(round3(Number(v) - bal)) };
+      const qty = v === "" || bal === null ? l.qty : String(round3(Number(v) - bal));
+      return { ...l, counted: v, qty, serials: sign(qty) === sign(l.qty) ? l.serials : [] };
     }),
   }));
   const setChange = (i, v) => setForm((f) => ({
@@ -84,7 +103,7 @@ const InvStockEntryForm = () => {
     lines: f.lines.map((l, j) => {
       if (j !== i) return l;
       const bal = balanceOf(l);
-      return { ...l, qty: v, counted: isCount && v !== "" && bal !== null ? String(round3(bal + Number(v))) : "" };
+      return { ...l, qty: v, counted: isCount && v !== "" && bal !== null ? String(round3(bal + Number(v))) : "", serials: sign(v) === sign(l.qty) ? l.serials : [] };
     }),
   }));
 
@@ -121,6 +140,7 @@ const InvStockEntryForm = () => {
       const bal = balanceOf(l);
       const c = changeOf(l);
       if (bal !== null && c < 0 && bal + c < -1e-9) { toast.error(`${p?.name || "A product"}: only ${fmtQty(bal)} on hand here`); return; }
+      if (isSer(l) && l.serials.length !== Math.abs(c)) { toast.error(`${p.name}: ${fmtQty(Math.abs(c))} unit(s), ${l.serials.length} serial number(s) ${c < 0 ? "picked" : "entered"}`); return; }
     }
     setSaving(true);
     try {
@@ -138,6 +158,7 @@ const InvStockEntryForm = () => {
             // blank = the product's current average cost (stock going out always uses it)
             unitCost: c > 0 && l.unitCost !== "" ? Number(l.unitCost) : undefined,
             ...(batched && l.batch.trim() ? { batch: l.batch.trim(), expiryDate: c > 0 && l.expiryDate ? l.expiryDate : undefined } : {}),
+            ...(isSer(l) ? { serials: l.serials } : {}),
           };
         }),
       });
@@ -169,6 +190,9 @@ const InvStockEntryForm = () => {
     </>
   );
 
+  // a new location clears what was counted / picked at the old one
+  const pickLocation = (v) => setForm((f) => ({ ...f, location: v ?? "", lines: f.lines.map((l) => ({ ...l, counted: "", serials: [], qty: isSer(l) && !isCount ? "" : l.qty })) }));
+
   return (
     <InventoryShell>
       <FormPage
@@ -190,13 +214,14 @@ const InvStockEntryForm = () => {
               <AppSelect value={form.type} onChange={setType} options={ENTRY_TYPE_OPTIONS} size="sm" />
             </Field>
             <Field label="Location" required>
-              <AppSelect value={form.location} onChange={(v) => setForm((f) => ({ ...f, location: v ?? "", lines: f.lines.map((l) => ({ ...l, counted: "" })) }))} options={locationOptions} placeholder="Select…" searchable size="sm" />
+              <AppSelect value={form.location} onChange={pickLocation} options={locationOptions} placeholder="Select…" searchable size="sm"
+                createLabel="Add new location" onCreate={() => quick.open("location", { onCreated: (l) => pickLocation(l._id) })} />
             </Field>
             <Field label="Reference">
               <input className={inputClass} value={form.reference} onChange={(e) => set("reference", e.target.value)} placeholder="e.g. count sheet no." />
             </Field>
             <Field label="Reason" required>
-              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder={form.type === "opening" ? "e.g. Opening stock 1 Jan" : "e.g. Shelf count, 3 missing"} />
+              <TextArea maxLength={1000} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder={form.type === "opening" ? "e.g. Opening stock 1 Jan" : "e.g. Shelf count, 3 missing"} />
             </Field>
           </div>
         </Section>
@@ -233,11 +258,17 @@ const InvStockEntryForm = () => {
                   const c = changeOf(l);
                   const after = bal === null || !l.qty ? null : round3(bal + c);
                   const batched = p?.trackBatches === true;
+                  const ser = isSer(l);
+                  const dir = ser ? serialDir(l) : "";
+                  // opening / return / write-off: the quantity is the number of serials
+                  const qtyFromSerials = ser && !isCount;
                   return (
-                    <tr key={i} className="border-b border-slate-100">
+                    <React.Fragment key={i}>
+                    <tr className={ser && dir ? "" : "border-b border-slate-100"}>
                       <td className="px-2 py-1 text-slate-500">{i + 1}</td>
                       <td className="px-2 py-1">
-                        <AppSelect value={l.product} onChange={(v) => setLine(i, { product: v ?? "", counted: "" })} options={trackedOptions} placeholder="Search products…" searchable size="sm" />
+                        <AppSelect value={l.product} onChange={(v) => setLine(i, { product: v ?? "", counted: "", serials: [] })} options={trackedOptions} placeholder="Search products…" searchable size="sm"
+                          createLabel="Add new product" onCreate={() => quick.open("product", { onCreated: (np) => setLine(i, { product: np._id, counted: "", serials: [] }) })} />
                       </td>
                       <td className="px-2 py-1 text-right tabular-nums text-slate-700">
                         {bal === null ? (l.product && loadingStock ? "…" : "-") : <>{fmtQty(bal)} <span className="text-[10px] text-slate-500">{p?.unitOfMeasure}</span></>}
@@ -248,7 +279,7 @@ const InvStockEntryForm = () => {
                         </td>
                       )}
                       <td className="px-2 py-1">
-                        <input type="number" step="any" min={isCount ? undefined : "0"} className={`${tableInputClass} text-right tabular-nums`} value={l.qty} onChange={(e) => setChange(i, e.target.value)} placeholder={isCount ? "e.g. -3" : "0"} />
+                        <input type="number" step="any" min={isCount ? undefined : "0"} className={`${tableInputClass} text-right tabular-nums`} value={l.qty} readOnly={qtyFromSerials} title={qtyFromSerials ? "One per serial number listed below" : undefined} onChange={(e) => setChange(i, e.target.value)} placeholder={qtyFromSerials ? "Serials" : isCount ? "e.g. -3" : "0"} />
                       </td>
                       <td className={`px-2 py-1 text-right font-bold tabular-nums ${after !== null && after < 0 ? "text-red-600" : "text-slate-900"}`}>{after === null ? "-" : fmtQty(after)}</td>
                       <td className="px-2 py-1">
@@ -268,6 +299,17 @@ const InvStockEntryForm = () => {
                         <button type="button" title="Remove line" onClick={() => removeLine(i)} className={actionBtnDanger}><FaTimes size={11} /></button>
                       </td>
                     </tr>
+                    {ser && dir && (
+                      <tr className="border-b border-slate-100 bg-slate-50/60">
+                        <td />
+                        <td colSpan={(isCount ? 7 : 6) + (anyBatched ? 2 : 0)} className="px-2 pb-1.5 pt-0.5">
+                          {dir === "in"
+                            ? <SerialsBox mode="enter" value={l.serials} onChange={(v) => setSerials(i, v)} need={isCount ? Math.abs(c) : undefined} label="Serial numbers coming in" />
+                            : <SerialsBox mode="pick" value={l.serials} onChange={(v) => setSerials(i, v)} need={isCount ? Math.abs(c) : undefined} max={isCount ? Math.abs(c) : undefined} product={l.product} location={form.location} label="Units going out" />}
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -281,6 +323,7 @@ const InvStockEntryForm = () => {
           </div>
         </Section>
       </FormPage>
+      {quick.element}
     </InventoryShell>
   );
 };

@@ -6,6 +6,7 @@ import Modal from "../common/Modal";
 import { posPinsApi } from "../../services/inventoryApi";
 import { PinFields } from "./PinFields";
 import { pinFieldsError } from "./posPinUtils";
+import { usePinLength } from "./usePinLength";
 
 const inputClass =
   "h-7 w-full border border-slate-300 bg-white px-2.5 text-sm text-slate-900 outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
@@ -16,10 +17,11 @@ const MyPinModal = ({ onClose, onSaved }) => {
   const [pins, setPins] = useState({ pin: "", confirm: "" });
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
+  const pinLength = usePinLength();
 
   const submit = async (e) => {
     e.preventDefault();
-    const bad = pinFieldsError(pins);
+    const bad = pinFieldsError(pins, pinLength);
     if (bad) { toast.error(bad); return; }
     if (!password) { toast.error("Enter your password"); return; }
     setSaving(true);
@@ -47,7 +49,7 @@ const MyPinModal = ({ onClose, onSaved }) => {
       }
     >
       <form id="my-pin-form" onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2">
-        <PinFields value={pins} onChange={setPins} />
+        <PinFields value={pins} onChange={setPins} length={pinLength} />
         <div className="col-span-2">
           <label className="mb-1 block text-xs font-bold text-slate-900">Your sign-in password</label>
           <input type="password" autoComplete="current-password" className={inputClass} value={password} onChange={(e) => setPassword(e.target.value)} />

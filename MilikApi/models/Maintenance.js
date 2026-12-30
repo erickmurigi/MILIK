@@ -60,5 +60,6 @@ MaintenanceSchema.index({ business: 1, priority: -1, createdAt: -1 });
 // Covers unit filter + the controller's { priority: -1, createdAt: -1 } sort in one pass
 MaintenanceSchema.index({ business: 1, unit: 1, priority: -1, createdAt: -1 });
 MaintenanceSchema.index({ business: 1, tenant: 1 });
+MaintenanceSchema.index({ business: 1, createdAt: -1 }); // the list's date-raised range
 
 export default mongoose.model("Maintenance", MaintenanceSchema);

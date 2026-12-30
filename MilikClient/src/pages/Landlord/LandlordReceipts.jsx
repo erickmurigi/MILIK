@@ -31,8 +31,12 @@ import { fmtDate } from "../../utils/dates";
 import { formatMoney } from "../../utils/money";
 import { printDocument, printTabularList, formatMoney as formatPrintMoney } from "../../utils/printKit";
 import PaginationBar from "../../components/PaginationBar";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
+import TextArea from "../../components/common/TextArea";
+
+const EMPTY_RECEIPT_FILTERS = { search: "", status: "", category: "", landlord: "", property: "", from: "", to: "" };
 
 const CATEGORY_OPTIONS = [
   { value: "owner_float", label: "Owner Float / Expense Funding", accountHint: "Cr 2150 Landlord Funds Held" },
@@ -155,7 +159,7 @@ const LandlordReceipts = () => {
   const [advancements, setAdvancements] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [pageSize, setPageSize] = useTabState("/receipts/landlord:pageSize", 50);
-  const [filters, setFilters] = useTabState("/receipts/landlord:filters", { search: "", status: "", category: "", landlord: "", property: "" });
+  const [filters, setFilters] = useTabState("/receipts/landlord:filters", EMPTY_RECEIPT_FILTERS);
   const [currentPage, setCurrentPage] = useTabState("/receipts/landlord:currentPage", 1);
   const debouncedSearch = useDebounce(filters.search, 400);
   const [showFormModal, setShowFormModal] = useState(false);
@@ -179,6 +183,19 @@ const LandlordReceipts = () => {
     return () => { active = false; };
   }, [currentCompany?._id, dispatch]);
 
+  // the query the list, Print and Export all share
+  const filterParams = useMemo(() => ({
+    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.category ? { category: filters.category } : {}),
+    ...(filters.landlord ? { landlord: filters.landlord } : {}),
+    ...(filters.property ? { property: filters.property } : {}),
+    ...(filters.from ? { from: filters.from } : {}),
+    ...(filters.to ? { to: filters.to } : {}),
+    ...(debouncedSearch ? { search: debouncedSearch } : {}),
+  }), [filters.status, filters.category, filters.landlord, filters.property, filters.from, filters.to, debouncedSearch]);
+  const filtersSet = Boolean(filters.search || filters.status || filters.category || filters.landlord || filters.property || filters.from || filters.to);
+  const resetFilters = () => { setCurrentPage(1); setFilters(EMPTY_RECEIPT_FILTERS); };
+
   const loadDataReqRef = useRef(0);
   const loadData = useCallback(async () => {
     if (!currentCompany?._id) return;
@@ -189,11 +206,7 @@ const LandlordReceipts = () => {
         business: currentCompany._id,
         page: currentPage,
         limit: pageSize,
-        ...(filters.status ? { status: filters.status } : {}),
-        ...(filters.category ? { category: filters.category } : {}),
-        ...(filters.landlord ? { landlord: filters.landlord } : {}),
-        ...(filters.property ? { property: filters.property } : {}),
-        ...(debouncedSearch ? { search: debouncedSearch } : {}),
+        ...filterParams,
       });
       if (requestId !== loadDataReqRef.current) return; // superseded by a newer request
 
@@ -205,7 +218,7 @@ const LandlordReceipts = () => {
     } finally {
       if (requestId === loadDataReqRef.current) setIsLoading(false);
     }
-  }, [currentCompany?._id, currentPage, pageSize, filters.status, filters.category, filters.landlord, filters.property, debouncedSearch]);
+  }, [currentCompany?._id, currentPage, pageSize, filterParams]);
 
   useEffect(() => {
     loadData();
@@ -251,18 +264,13 @@ const LandlordReceipts = () => {
 
   // The on-screen table is server-paginated (one page at a time) — printing or exporting
   // the whole filtered register needs its own fetch with every matching row.
+  // (the server caps a page at 200, so a single limit: 2000 request silently dropped the rest)
   const fetchAllFilteredReceipts = async () => {
-    const result = await getLandlordReceipts({
-      business: currentCompany._id,
-      page: 1,
-      limit: 2000,
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.category ? { category: filters.category } : {}),
-      ...(filters.landlord ? { landlord: filters.landlord } : {}),
-      ...(filters.property ? { property: filters.property } : {}),
-      ...(debouncedSearch ? { search: debouncedSearch } : {}),
-    });
-    return ensureArray(result?.data);
+    const pages = await fetchAllPages(
+      (page, limit) => getLandlordReceipts({ business: currentCompany._id, page, limit, ...filterParams }),
+      200
+    );
+    return pages.flatMap((p) => ensureArray(p?.data));
   };
 
   const PRINT_COLUMNS = [
@@ -566,6 +574,8 @@ const LandlordReceipts = () => {
               clearable
               compact
             />
+            <ListToolbar.DateRange from={filters.from} to={filters.to} onChange={({ from, to }) => { setCurrentPage(1); setFilters((prev) => ({ ...prev, from, to })); }} />
+            {filtersSet && <ListToolbar.Button icon={FaTimes} variant="outline" onClick={resetFilters}>Reset</ListToolbar.Button>}
 
             <ListToolbar.Divider />
             <ListToolbar.Button icon={FaPrint} variant="outline" onClick={handlePrintList}>Print</ListToolbar.Button>
@@ -743,7 +753,7 @@ const LandlordReceipts = () => {
                   )}
                   <div className="col-span-2">
                     <label className={formLabelClass}>Narration</label>
-                    <textarea rows={3} value={formData.narration} onChange={(e) => setFormData((prev) => ({ ...prev, narration: e.target.value }))} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" placeholder="Explain why this money was received from the landlord" />
+                    <TextArea value={formData.narration} onChange={(e) => setFormData((prev) => ({ ...prev, narration: e.target.value }))} placeholder="Explain why this money was received from the landlord" />
                   </div>
                 </div>
               </FormSection>

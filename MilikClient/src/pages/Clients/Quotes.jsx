@@ -34,11 +34,12 @@ const Quotes = () => {
   const search = useDebounce(searchInput.trim(), 400);
   const [status, setStatus] = useTabState('/clients/quotes:status', '');
   const [clientId, setClientId] = useTabState('/clients/quotes:clientId', '');
+  const [range, setRange] = useTabState('/clients/quotes:range', { from: '', to: '' });
   const [page, setPage] = useTabState('/clients/quotes:page', 1);
   const [limit, setLimit] = useTabState('/clients/quotes:limit', 50);
   const [modal, setModal] = useState(null);
 
-  const filterKey = `${search}|${status}|${clientId}`;
+  const filterKey = `${search}|${status}|${clientId}|${range.from}|${range.to}`;
   const [lastFilterKey, setLastFilterKey] = useState(filterKey);
   if (filterKey !== lastFilterKey) { setLastFilterKey(filterKey); setPage(1); }
 
@@ -47,8 +48,10 @@ const Quotes = () => {
     if (search) p.search = search;
     if (status) p.status = status;
     if (clientId) p.clientId = clientId;
+    if (range.from) p.dateFrom = range.from; // issue date
+    if (range.to) p.dateTo = range.to;
     return p;
-  }, [page, limit, search, status, clientId]);
+  }, [page, limit, search, status, clientId, range.from, range.to]);
   const pick = useCallback((res) => ({ rows: res.data?.quotes || [], pagination: res.data?.pagination || { total: 0, page: 1, pages: 1 } }), []);
   const { rows, pagination, isFetching, error, reload } = useServerList(`client-quotes:${businessId}`, quotesApi.list, params, pick);
   useEffect(() => { if (error) toast.error(error); }, [error]);
@@ -82,8 +85,9 @@ const Quotes = () => {
           </div>
           <div className="w-32 shrink-0"><AppSelect compact value={status} onChange={(v) => setStatus(v || '')} options={QUOTE_STATUS_OPTIONS} placeholder="All statuses" clearable /></div>
           <div className="w-44 shrink-0"><AppSelect compact value={clientId} onChange={(v) => setClientId(v || '')} options={clientOptions} placeholder="All clients" searchable clearable /></div>
+          <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
           <ListToolbar.Divider />
-          <ListToolbar.Button variant="outline" onClick={() => { setSearchInput(''); setStatus(''); setClientId(''); }}>Reset</ListToolbar.Button>
+          {(searchInput || status || clientId || range.from || range.to) && <ListToolbar.Button variant="outline" onClick={() => { setSearchInput(''); setStatus(''); setClientId(''); setRange({ from: '', to: '' }); }}>Reset</ListToolbar.Button>}
           {canCreate && (
             <>
               <ListToolbar.Divider />

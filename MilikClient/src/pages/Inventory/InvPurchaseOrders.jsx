@@ -21,12 +21,15 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { inventoryApi, inventoryPages, toPage, todayISO } from "../../services/inventoryApi";
 import {
-  NS_PAGE_SIZE, Section, Field, Pill, inputClass, tableInputClass, cell, cellLast,
+  NS_PAGE_SIZE, Section, Field, Pill, inputClass, cell, cellLast,
   actionBtn, actionBtnDanger, actionBtnOk, footerBtn, footerPrimary, footerDanger,
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
-import { useStockPickers } from "./invStockPickers";
+import { useCashbookOptions, useLocationOptions } from "./invStockPickers";
+import SerialsBox from "./SerialsBox";
+import { ExtraCostsEditor, ReceiptExtraCosts } from "./ExtraCosts";
 import PdfPreviewModal from "../../components/common/PdfPreviewModal";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/inventory/purchase-orders";
 const STATUS = {
@@ -43,122 +46,15 @@ const CANCELLABLE = ["draft", "sent", "partially_received"];
 const defaultFilters = () => ({ search: "", status: "", location: "", from: "", to: "" });
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
-const receiptValue = (r) => (r.lines || []).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitCost || 0), 0);
-const receivedValue = (po) => r2((po.receipts || []).filter((r) => r.status === "active").reduce((s, r) => s + receiptValue(r), 0));
+const receiptValue = (r) => (r.lines || []).reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitCost || 0) + Number(l.vatAmount || 0), 0);
+// extra costs this PO's supplier charged on the delivery (incl. their VAT) are owed to them too
+const supplierExtras = (r) => (r.extraCosts || []).filter((c) => c.status === "active" && c.payTo === "supplier")
+  .reduce((s, c) => s + Number(c.amount || 0) + Number(c.vatAmount || 0), 0);
+const receivedValue = (po) => r2((po.receipts || []).filter((r) => r.status === "active").reduce((s, r) => s + receiptValue(r) + supplierExtras(r), 0));
 const listOf = (d) => (Array.isArray(d) ? d : d?.data ?? []);
 const smallTable = "w-full table-fixed text-xs";
 const smallHead = "bg-slate-50 text-[10px] font-black uppercase tracking-wide text-slate-600";
 
-
-// ── Receive goods ────────────────────────────────────────────────────────────
-const ReceiveGoodsModal = ({ po, onClose, onSaved }) => {
-  const start = () => (po.lines || []).map((l) => {
-    const pending = Math.max(0, Number(l.qtyOrdered || 0) - Number(l.qtyReceived || 0));
-    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", ordered: Number(l.qtyOrdered || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending), unitCost: String(l.unitCost ?? ""), batched: l.product?.trackBatches === true, batchNumber: "", expiryDate: "" };
-  });
-  const [lines, setLines] = useState(start);
-  const [grnRef, setGrnRef] = useState("");
-  const [saving, setSaving] = useState(false);
-  const setLine = (i, k, v) => setLines((p) => p.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
-  const value = lines.reduce((s, l) => s + Number(l.now || 0) * Number(l.unitCost || 0), 0);
-  const batchedAny = lines.some((l) => l.batched);
-
-  const save = async () => {
-    if (saving) return;
-    const bad = lines.find((l) => Number(l.now || 0) < 0 || Number(l.now || 0) > l.pending);
-    if (bad) { toast.error(`${bad.name}: receive between 0 and ${fmtQty(bad.pending)}`); return; }
-    if (lines.some((l) => Number(l.unitCost || 0) < 0)) { toast.error("Unit cost cannot be negative"); return; }
-    if (!lines.some((l) => Number(l.now || 0) > 0)) { toast.error("Enter a quantity for at least one line"); return; }
-    const noBatch = lines.find((l) => l.batched && Number(l.now || 0) > 0 && !l.batchNumber.trim());
-    if (noBatch) { toast.error(`${noBatch.name}: enter the batch number`); return; }
-    setSaving(true);
-    try {
-      await inventoryApi.receiveGoods(po._id, {
-        grnRef: grnRef.trim(),
-        lines: lines.map((l) => ({
-          lineId: l.lineId, qtyReceived: Number(l.now || 0), unitCost: Number(l.unitCost || 0),
-          ...(l.batched ? { batchNumber: l.batchNumber.trim(), expiryDate: l.expiryDate || undefined } : {}),
-        })),
-      });
-      toast.success("Goods received and stock updated");
-      onSaved();
-    } catch (err) {
-      toast.error(apiError(err, "Could not receive the goods"));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      title={`Receive goods · ${po.poNumber}`}
-      onClose={onClose}
-      extraWide
-      footer={
-        <>
-          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
-          <button type="button" onClick={() => { setLines(start()); setGrnRef(""); }} className={footerBtn}>Reset</button>
-          <button type="button" onClick={save} disabled={saving} className={footerPrimary}><FaCheck size={10} /> {saving ? "Posting…" : `Receive · KES ${fmtAmt(value)}`}</button>
-        </>
-      }
-    >
-      <div className="space-y-2">
-        <Section title="Delivery">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Supplier"><div className="flex h-7 items-center truncate border border-slate-200 bg-slate-50 px-2.5 text-sm text-slate-800">{po.supplier?.name || "-"}</div></Field>
-            <Field label="Into"><div className="flex h-7 items-center truncate border border-slate-200 bg-slate-50 px-2.5 text-sm text-slate-800">{po.location?.name || "-"}</div></Field>
-            <Field label="Delivery note / GRN" className="col-span-2">
-              <input className={inputClass} value={grnRef} onChange={(e) => setGrnRef(e.target.value)} placeholder="Optional, e.g. DN-00123" />
-            </Field>
-          </div>
-        </Section>
-        <Section title="Items" bodyClass="p-0">
-          <table className={smallTable}>
-            <thead className={smallHead}>
-              <tr>
-                <th className="px-2 py-1.5 text-left">Product</th>
-                <th className="w-20 px-2 py-1.5 text-right">Ordered</th>
-                <th className="w-20 px-2 py-1.5 text-right">Received</th>
-                <th className="w-20 px-2 py-1.5 text-right">Pending</th>
-                <th className="w-28 px-2 py-1.5 text-right">Receive now</th>
-                <th className="w-32 px-2 py-1.5 text-right">Unit cost</th>
-                <th className="w-28 px-2 py-1.5 text-right">Value</th>
-                {batchedAny && <th className="w-32 px-2 py-1.5 text-left">Batch no.</th>}
-                {batchedAny && <th className="w-32 px-2 py-1.5 text-left">Expiry</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l, i) => (
-                <tr key={l.lineId} className="border-t border-slate-100">
-                  <td className="truncate px-2 py-1" title={l.sku}><span className="font-semibold text-slate-900">{l.name}</span>{l.sku && <span className="ml-1.5 text-slate-500">· {l.sku}</span>}</td>
-                  <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.ordered)}</td>
-                  <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.got)}</td>
-                  <td className="px-2 py-1 text-right font-bold tabular-nums text-slate-900">{fmtQty(l.pending)}</td>
-                  <td className="px-2 py-1">
-                    <input type="number" min="0" max={l.pending} step="any" disabled={!l.pending} className={`${tableInputClass} text-right tabular-nums`} value={l.now} onChange={(e) => setLine(i, "now", e.target.value)} />
-                  </td>
-                  <td className="px-2 py-1">
-                    <CurrencyInput prefix={null} value={l.unitCost} disabled={!l.pending} onChange={(e) => setLine(i, "unitCost", e.target.value)} inputClassName={`${tableInputClass} text-right tabular-nums`} />
-                  </td>
-                  <td className="px-2 py-1 text-right font-semibold tabular-nums text-slate-900">{fmtAmt(Number(l.now || 0) * Number(l.unitCost || 0))}</td>
-                  {batchedAny && (
-                    <td className="px-2 py-1">
-                      {l.batched && <input className={tableInputClass} value={l.batchNumber} disabled={!l.pending} placeholder="Required" onChange={(e) => setLine(i, "batchNumber", e.target.value)} />}
-                    </td>
-                  )}
-                  {batchedAny && (
-                    <td className="px-2 py-1">
-                      {l.batched && <input type="date" className={tableInputClass} value={l.expiryDate} disabled={!l.pending} onChange={(e) => setLine(i, "expiryDate", e.target.value)} />}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Section>
-      </div>
-    </Modal>
-  );
-};
 
 // ── Receipts: history, cancel one, cancel all ────────────────────────────────
 const ReceiptsModal = ({ po: initial, onClose, onChanged }) => {
@@ -260,7 +156,7 @@ const ReceiptsModal = ({ po: initial, onClose, onChanged }) => {
                   <tr>
                     <th className="px-2 py-1 text-left">Product</th>
                     <th className="w-24 px-2 py-1 text-right">Qty</th>
-                    <th className="w-28 px-2 py-1 text-right">Unit cost</th>
+                    <th className="w-28 px-2 py-1 text-right" title="What each unit went into stock at (no VAT)">Stock cost</th>
                     <th className="w-28 px-2 py-1 text-right">Value</th>
                   </tr>
                 </thead>
@@ -270,7 +166,7 @@ const ReceiptsModal = ({ po: initial, onClose, onChanged }) => {
                       <td className="truncate px-2 py-1">{l.product?.name || "-"}{l.product?.sku && <span className="ml-1.5 text-slate-500">· {l.product.sku}</span>}</td>
                       <td className="px-2 py-1 text-right tabular-nums">{fmtQty(l.qty)}</td>
                       <td className="px-2 py-1 text-right tabular-nums">{fmtAmt(l.unitCost)}</td>
-                      <td className="px-2 py-1 text-right font-semibold tabular-nums">{fmtAmt(Number(l.qty) * Number(l.unitCost))}</td>
+                      <td className="px-2 py-1 text-right font-semibold tabular-nums" title={Number(l.vatAmount) ? `incl. VAT KES ${fmtAmt(l.vatAmount)}` : undefined}>{fmtAmt(Number(l.qty) * Number(l.unitCost) + Number(l.vatAmount || 0))}</td>
                     </tr>
                   ))}
                   <tr className="border-t border-slate-200 bg-slate-50">
@@ -279,6 +175,7 @@ const ReceiptsModal = ({ po: initial, onClose, onChanged }) => {
                   </tr>
                 </tbody>
               </table>
+              <ReceiptExtraCosts po={po} receipt={r} onChanged={(updated) => { if (updated?._id) setPo(updated); onChanged(); }} />
             </Section>
           );
         })}
@@ -296,12 +193,7 @@ const PaySupplierModal = ({ po, onClose, onChanged }) => {
   const [voidingId, setVoidingId] = useState(null);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const { data: cashbooks = [] } = useQuery({
-    queryKey: ["inv-cashbook-accounts"],
-    queryFn: () => inventoryApi.listCashbookAccounts(),
-    staleTime: 10 * 60_000,
-  });
-  const cashbookOptions = useMemo(() => listOf(cashbooks).map((a) => ({ value: a._id, label: `${a.code} · ${a.name}` })), [cashbooks]);
+  const cashbookOptions = useCashbookOptions();
   const { data: payments = [], isFetching, refetch } = useQuery({
     queryKey: ["inv-po-payments", po._id],
     queryFn: async () => listOf(await inventoryApi.listSupplierPayments({ purchaseOrder: po._id, limit: 1000 })),
@@ -406,7 +298,7 @@ const PaySupplierModal = ({ po, onClose, onChanged }) => {
               <input className={inputClass} value={form.reference} onChange={(e) => set("reference", e.target.value)} placeholder="Cheque / M-Pesa / EFT ref" />
             </Field>
             <Field label="Notes" className="col-span-2">
-              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" />
+              <TextArea maxLength={1000} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" />
             </Field>
           </form>
         </Section>
@@ -469,7 +361,7 @@ const InvPurchaseOrders = () => {
   const business = activeBusinessId(currentCompany);
   const confirm = useConfirm();
   const navigate = useNavigate();
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
 
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
@@ -502,7 +394,6 @@ const InvPurchaseOrders = () => {
   const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
 
   const close = useCallback(() => setModal(null), []);
-  const closeAndReload = useCallback(() => { setModal(null); reload(); }, [reload]);
 
   // ── row actions ──
   const openDetail = useCallback(async (kind, po) => {
@@ -595,7 +486,7 @@ const InvPurchaseOrders = () => {
     return (
       <div className="flex items-center justify-end gap-0.5">
         <button type="button" title="Print / send PO" onClick={() => setPdfPo(po)} className={actionBtn}><FaPrint size={11} /></button>
-        {RECEIVABLE.includes(po.status) && <button type="button" title="Receive goods" onClick={() => openDetail("receive", po)} className={actionBtnOk}><FaCheck size={12} /></button>}
+        {RECEIVABLE.includes(po.status) && <button type="button" title="Receive goods" onClick={() => navigate(`${NS}/${po._id}/receive`, { state: { tabTitle: `Receive ${po.poNumber}` } })} className={actionBtnOk}><FaCheck size={12} /></button>}
         {po.status === "draft" && <button type="button" title="Mark as sent" onClick={() => markSent(po)} className={actionBtn}><FaPaperPlane size={11} /></button>}
         {EDITABLE.includes(po.status) && <button type="button" title="Edit" onClick={() => navigate(`${NS}/${po._id}/edit`, { state: { tabTitle: po.poNumber } })} className={actionBtn}><FaEdit size={12} /></button>}
         {hasReceipts && <button type="button" title="Receipts" onClick={() => openDetail("receipts", po)} className={actionBtn}><FaHistory size={12} /></button>}
@@ -702,7 +593,7 @@ const InvPurchaseOrders = () => {
         />
       </div>
 
-      {modal?.kind === "receive" && <ReceiveGoodsModal po={modal.po} onClose={close} onSaved={closeAndReload} />}
+
       {modal?.kind === "receipts" && <ReceiptsModal po={modal.po} onClose={close} onChanged={reload} />}
       {modal?.kind === "pay" && <PaySupplierModal po={modal.po} onClose={close} onChanged={reload} />}
       <PdfPreviewModal

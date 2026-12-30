@@ -10,13 +10,14 @@ import SaleAgent from "../models/SaleAgent.js";
 import { currentUserId, escapeRegex, generateSequentialNumber, resolveActiveBusinessId } from "../services/businessScope.js";
 import { agentFilter, canAccessBuyer } from "../middleware/agentScope.js";
 import { ownListingIds } from "../middleware/advocateScope.js";
-import { andInto } from "../services/saleSearch.js";
+import { andInto, searchWords, wordsSearchFilter } from "../services/saleSearch.js";
 import { applyAdditionalCharges } from "../services/chargeTypes.js";
 import { discountProblem } from "../services/discountGate.js";
 import { freeListingAfterOfferEnds } from "../services/offerListing.js";
 import { defaultReservationExpiry } from "../services/offerExpiryService.js";
 import { attachResolvedCompany } from "../../../controllers/verifyToken.js";
 import { hasCompanyActionPermission, isSystemAdminUser } from "../../../utils/permissionControl.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // sale-offers.approve is the manager right (discount approval, reservation cancellation).
 const canApproveOffers = async (req) => {
@@ -62,7 +63,7 @@ const sanitizeOfferBody = (body) => {
 export const listOffers = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { search = "", status = "", listingId = "", buyerId = "" } = req.query;
+    const { search = "", status = "", listingId = "", buyerId = "", dateFrom = "", dateTo = "" } = req.query;
     const page = Math.max(Number(req.query.page || 1), 1);
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 200);
     const filter = { business, ...agentFilter(req) };
@@ -70,9 +71,19 @@ export const listOffers = async (req, res, next) => {
     if (status) filter.status = status.includes(",") ? { $in: status.split(",").map((x) => x.trim()).filter(Boolean) } : status;
     if (listingId) filter.listing = listingId;
     if (buyerId) filter.buyer = buyerId;
-    if (search.trim()) {
-      const rx = new RegExp(escapeRegex(search.trim()), "i");
-      filter.$or = [{ offerNumber: rx }];
+    withSaleDateRange(filter, "offerDate", dateFrom, dateTo);
+    // Found by its number, its buyer (name / number / phone) or its property (title / number / unit / location),
+    // the same way the Deals list searches: every word typed must be found, each in any of those.
+    const words = searchWords(String(search));
+    if (words.length) {
+      const clauses = await Promise.all(words.map(async (word) => {
+        const [buyerIds, listingIds] = await Promise.all([
+          SaleBuyer.distinct("_id", { business, ...wordsSearchFilter(word, ["fullName", "buyerNumber", "phone", "email"], { phoneFields: ["phone"] }) }),
+          SaleListing.distinct("_id", { business, ...wordsSearchFilter(word, ["title", "listingNumber", "unitNumber", "location", "town"]) }),
+        ]);
+        return { $or: [{ offerNumber: new RegExp(escapeRegex(word), "i") }, { buyer: { $in: buyerIds } }, { listing: { $in: listingIds } }] };
+      }));
+      clauses.forEach((clause) => andInto(filter, clause));
     }
     // advocate-scoped user (mandatory, ungated) can only see offers on listings they're the default for —
     // offers predate deal creation, so there's no deal-level override to honor yet

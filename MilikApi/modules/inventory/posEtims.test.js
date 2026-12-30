@@ -63,7 +63,8 @@ const setup = async ({ companyEtims = true, tillEtims = true, maxAttempts = 6 } 
   const business = company._id;
   const call = (fn, opts = {}) => callController(fn, { user, headers: {}, ...opts });
   await ClientEtimsSettings.create({ business, enabled: companyEtims, environment: "sandbox", kraPin: "P051234567X", branchId: "00", deviceSerial: "DVC-1", maxAttempts });
-  await InvPOSSettings.create({ business, kraETIMSEnabled: tillEtims });
+  // these figures price VAT on top (new companies default to VAT-inclusive shelf prices)
+  await InvPOSSettings.create({ business, kraETIMSEnabled: tillEtims, pricesIncludeVat: false });
   const shop = await InvLocation.create({ business, name: "Shop", code: `ESHOP-${++seq}`, type: "retail" });
   const till = await InvTill.create({ business, location: shop._id, name: `ETill ${seq}` });
   const product = (over = {}) => InvProduct.create({ business, name: `EItem ${++seq}`, sku: `ESKU-${seq}`, sellingPrice: 100, costPrice: 0, vatRate: 16, trackStock: false, ...over });

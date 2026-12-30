@@ -8,7 +8,7 @@ import { resolveActiveBusinessId, currentUserId } from "../services/inventorySco
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import InvStaffBranch from "../models/InvStaffBranch.js";
 import InvLocation from "../models/InvLocation.js";
-import {
+import { companyPinLength,
   APPROVAL_ACTIONS, CASHIER_RIGHT, APPROVAL_TTL_SECONDS, CASHIER_TTL_SECONDS,
   savePin, checkPin, loadStaff, subjectCan, issueCashierToken, issueApprovalToken,
   listStaffWithPins, assertMaySetPinFor,
@@ -30,13 +30,14 @@ const targetStaff = async (business, userId) => {
 export const listPins = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const [data, branchRows] = await Promise.all([
+    const [data, branchRows, pinLength] = await Promise.all([
       listStaffWithPins(req, business),
       InvStaffBranch.find({ business }).select("user locations").lean(),
+      companyPinLength(business),
     ]);
     const branchesOf = new Map(branchRows.map((r) => [String(r.user), (r.locations || []).map(String)]));
     // branches: [] = every branch
-    res.json({ success: true, data: data.map((d) => ({ ...d, branches: branchesOf.get(d.userId) || [] })), approvalActions: APPROVAL_ACTIONS });
+    res.json({ success: true, data: data.map((d) => ({ ...d, branches: branchesOf.get(d.userId) || [] })), approvalActions: APPROVAL_ACTIONS, pinLength });
   } catch (err) { next(err); }
 };
 
@@ -65,8 +66,11 @@ export const getMyPin = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const pin = userId ? await InvPosPin.findOne({ business, user: userId }).select("lockedUntil updatedAt").lean() : null;
-    res.json({ success: true, data: { hasPin: !!pin, pinSetAt: pin?.updatedAt || null, pinLockedUntil: pin?.lockedUntil || null } });
+    const [pin, pinLength] = await Promise.all([
+      userId ? InvPosPin.findOne({ business, user: userId }).select("lockedUntil updatedAt pinLength").lean() : null,
+      companyPinLength(business),
+    ]);
+    res.json({ success: true, data: { hasPin: !!pin, pinSetAt: pin?.updatedAt || null, pinLockedUntil: pin?.lockedUntil || null, pinLength, pinNeedsReset: !!pin && pin.pinLength !== pinLength } });
   } catch (err) { next(err); }
 };
 

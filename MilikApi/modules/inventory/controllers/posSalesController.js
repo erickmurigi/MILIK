@@ -146,9 +146,12 @@ export const createSale = async (req, res, next) => {
     }
 
     const lineProductIds = [...new Set(lines.map((l) => String(l.product)))];
+    // the branch check runs alongside the reads (one round trip less at the till); its error is still
+    // raised only after the session checks, in the same order as before
+    const branchCheck = assertBranch(req, business, location).then(() => null, (err) => err);
     const [openSession, settings, methodDocs, productDocs] = await Promise.all([
       POSSession.findOne({ _id: session, business, status: "open" }).select("location").lean(),
-      InvPOSSettings.findOne({ business }).select("pricesIncludeVat maxDiscountPercent allowExpiredSale").lean(),
+      InvPOSSettings.findOne({ business }).select("pricesIncludeVat maxDiscountPercent maxDiscountType maxDiscountAmount allowExpiredSale").lean(),
       InvPaymentMethod.find({ business, active: true }).select("code name requireRef refLabel").lean(),
       InvProduct.find({ _id: { $in: lineProductIds }, business, active: true }).lean(),
     ]);
@@ -156,7 +159,8 @@ export const createSale = async (req, res, next) => {
     if (String(openSession.location) !== String(location)) {
       throw createError(400, "This till session belongs to another location");
     }
-    await assertBranch(req, business, location);
+    const branchErr = await branchCheck;
+    if (branchErr) throw branchErr;
     const productMap = new Map(productDocs.map((p) => [String(p._id), p]));
     for (const id of lineProductIds) {
       if (!productMap.has(id)) throw createError(404, "A product on this sale was not found or is inactive");
@@ -167,6 +171,10 @@ export const createSale = async (req, res, next) => {
     // ── Price every line by the rules, never by what the screen claims ─────────────
     const pricesIncludeVat = Boolean(settings?.pricesIncludeVat);
     const maxDiscountPercent = Number(settings?.maxDiscountPercent ?? 100);
+    // the limit is a % of the item's price, or a fixed amount off each item
+    const limitByAmount = settings?.maxDiscountType === "amount";
+    const maxDiscountAmount = Math.max(0, Number(settings?.maxDiscountAmount) || 0);
+    const limitText = limitByAmount ? `KES ${maxDiscountAmount.toLocaleString("en-KE")} off an item` : `${maxDiscountPercent}%`;
     let needsOverride = false;
     const rawLines = lines.map((line) => {
       const product = productMap.get(String(line.product));
@@ -177,7 +185,8 @@ export const createSale = async (req, res, next) => {
       if (!Number.isFinite(discount) || discount < 0) throw createError(400, `Invalid discount for ${product.name}`);
       if (discount > unitPrice) throw createError(400, `The discount on ${product.name} is more than its price`);
       const priceChanged = Math.abs(unitPrice - listPrice) > 0.005;
-      const overLimit = unitPrice > 0 && discount > round2((unitPrice * maxDiscountPercent) / 100) + 0.005;
+      const allowed = limitByAmount ? Math.min(unitPrice, maxDiscountAmount) : round2((unitPrice * maxDiscountPercent) / 100);
+      const overLimit = unitPrice > 0 && discount > allowed + 0.005;
       // the product's own rules: no discounts at all, or a lowest price it may go for
       const noDiscount = product.allowDiscount === false && discount > 0.005;
       const belowFloor = Number(product.minPrice) > 0 && unitPrice - discount < Number(product.minPrice) - 0.005;
@@ -192,11 +201,12 @@ export const createSale = async (req, res, next) => {
         vatRate: Number(product.vatRate) || 0,
         priceOverridden: priceChanged || overLimit || noDiscount || belowFloor,
         trackStock: Boolean(product.trackStock),
+        serials: line.serials, // serial-tracked: the units handed over (the stock engine checks them)
       };
     });
     const overrideAllowed = !needsOverride || (await canOverridePrices(req, pinCashier?.subject || req.user));
     if (!overrideAllowed && !req.body?.approvalToken && !req.headers?.["x-pos-approval"]) {
-      throw Object.assign(createError(403, `Changing a price, a discount above ${maxDiscountPercent}%, or selling below a product's lowest price needs a manager`), {
+      throw Object.assign(createError(403, `Changing a price, a discount above ${limitText}, or selling below a product's lowest price needs a manager`), {
         data: { code: "APPROVAL_REQUIRED", approvalAction: "override" },
       });
     }
@@ -274,6 +284,7 @@ export const createSale = async (req, res, next) => {
           type: "sale",
           qty: -l.qty,
           blockExpired: !settings?.allowExpiredSale, // batch-tracked: never sell an expired batch
+          serials: l.serials,
           reference: receiptNumber,
           posSale: saleId,
           notes: `POS sale ${receiptNumber}`,
@@ -282,6 +293,7 @@ export const createSale = async (req, res, next) => {
         { session: txn }
       );
       const costByProduct = new Map(stockRows.map((e) => [String(e.product), e.unitCost]));
+      const serialsByLine = new Map(tracked.map((l, i) => [l, stockRows[i]?.serials || []]));
       // batch-tracked lines: the batches each line was taken from (FEFO), for returns
       const batchesByLine = new Map(tracked.map((l, i) => [l, (stockRows[i]?.batchAllocations || [])
         .map((a) => ({ batchNumber: a.batchNumber, expiryDate: a.expiryDate, qty: a.qty, qtyReturned: 0 }))]));
@@ -306,6 +318,7 @@ export const createSale = async (req, res, next) => {
           costPrice: costByProduct.get(l.product) ?? (Number(productMap.get(l.product)?.costPrice) || 0),
           priceOverridden: l.priceOverridden,
           batches: batchesByLine.get(l) || [],
+          ...(serialsByLine.get(l)?.length ? { serials: serialsByLine.get(l) } : {}),
           ...(approval && l.priceOverridden ? { approvedBy: approval.userId } : {}),
         })),
         payments: keptPayments,
@@ -393,6 +406,7 @@ export const voidSale = async (req, res, next) => {
           unitCost: e.unitCost,
           costMode: "in",
           batches: e.batchAllocations || [], // back into the batches it was sold from
+          serials: e.serials || [], // and the very units sold
           reference: doc.receiptNumber,
           posSale: doc._id,
           notes: `Void of sale ${doc.receiptNumber}: ${voidReason}`,

@@ -54,6 +54,7 @@ import {
 } from "../../redux/apiCalls";
 import MilikTable from "../../components/common/MilikTable";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -974,11 +975,9 @@ const TenantAgreements = () => {
 
                   <div className="mt-4">
                     <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Terms / Notes</label>
-                    <textarea
-                      rows={3}
+                    <TextArea
                       value={form.terms}
                       onChange={(e) => setForm((p) => ({ ...p, terms: e.target.value }))}
-                      className="w-full border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#0B3B2E] resize-none"
                       placeholder="Capture notice terms, utility arrangement, renewal notes, or special clauses."
                     />
                   </div>

@@ -20,6 +20,7 @@ import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
 import { fmtDate } from "../../utils/dates";
 import { formatMoney } from "../../utils/money";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 const PRINT_LIMIT = 5000;
@@ -121,7 +122,6 @@ const Modal = ({ title, subtitle, onClose, children }) => (
 
 const labelCls = "mb-1 block text-xs font-bold text-slate-900";
 const boxCls = "border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700";
-const textareaCls = "w-full resize-none border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
 
 // ─────────────────────────────────────────────
 const LedgerAccountActivity = () => {
@@ -540,7 +540,7 @@ const LedgerAccountActivity = () => {
               </div>
               <div>
                 <label className={labelCls}>Reason</label>
-                <textarea value={moveModal.reason} onChange={(e) => setMoveModal((p) => ({ ...p, reason: e.target.value }))} rows={2} className={textareaCls} />
+                <TextArea value={moveModal.reason} onChange={(e) => setMoveModal((p) => ({ ...p, reason: e.target.value }))} maxLength={500} />
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                 <button type="button" onClick={() => setMoveModal({ open: false, entry: null, newAccountId: "", reason: "" })}
@@ -563,8 +563,14 @@ const LedgerAccountActivity = () => {
               </p>
               <div>
                 <label className={labelCls}>Reason *</label>
-                <textarea rows={3} autoFocus className={textareaCls} value={reverseModal.reason} disabled={reverseModal.loading}
-                  onChange={(e) => setReverseModal((prev) => ({ ...prev, reason: e.target.value }))} placeholder="Why is this being reversed?" />
+                <TextArea
+                  autoFocus
+                  value={reverseModal.reason}
+                  disabled={reverseModal.loading}
+                  onChange={(e) => setReverseModal((prev) => ({ ...prev, reason: e.target.value }))}
+                  placeholder="Why is this being reversed?"
+                  maxLength={500}
+                />
               </div>
               <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
                 <button type="button" disabled={reverseModal.loading} onClick={() => setReverseModal({ open: false, entry: null, reason: "", loading: false })}

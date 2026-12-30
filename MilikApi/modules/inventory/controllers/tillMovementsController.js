@@ -10,6 +10,7 @@ import {
   postTillMovementLedger, refreshInvBalances, tillMovementAccountFilter, resolvePaymentAccounts,
 } from "../services/inventoryAccountingService.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
+import User from "../../../models/User.js";
 import { readCashier } from "../services/posPins.js";
 import { assertBranch } from "../services/posBranches.js";
 
@@ -130,16 +131,24 @@ export const getXRead = async (req, res, next) => {
     if (!session) throw createError(404, "Session not found");
 
     // live figures from the sales themselves: the totals on the session row are only set at close
-    const [movements, t] = await Promise.all([
+    // Blind close: while the shift is open a cashier sees counts only. Any money total (cash sales,
+    // takings, refunds) would let them work out what the drawer should hold and make the count fit.
+    const [movements, t, showExpected] = await Promise.all([
       POSTillMovement.find({ business, session: session._id })
         .populate("createdBy", "name username surname otherNames")
         .sort({ createdAt: 1 })
         .lean(),
       computeSessionTotals(session),
+      session.status !== "open" || canSeeExpectedCash(req, business),
     ]);
-    // Blind close: while the shift is open a cashier sees counts only. Any money total (cash sales,
-    // takings, refunds) would let them work out what the drawer should hold and make the count fit.
-    const showExpected = session.status !== "open" || await canSeeExpectedCash(req, business);
+    // who rang up what on this drawer (several PIN cashiers can share one session)
+    const ids = t.byCashier.map((r) => r.cashier).filter(Boolean);
+    const people = ids.length ? await User.find({ _id: { $in: ids } }).select("surname otherNames name username").lean() : [];
+    const nameOf = new Map(people.map((u) => [String(u._id),
+      [u.surname, u.otherNames].filter(Boolean).join(" ").trim() || u.name || u.username || "Staff"]));
+    const byCashier = t.byCashier
+      .map((r) => ({ ...r, name: r.cashier ? nameOf.get(r.cashier) || "Staff" : "Not recorded" }))
+      .sort((a, b) => b.totalSales - a.totalSales);
     if (!showExpected) {
       return res.json({
         success: true,
@@ -154,6 +163,8 @@ export const getXRead = async (req, res, next) => {
             salesCount:   t.salesCount,
             voidCount:    t.totalVoids,
             refundCount:  t.refundCount,
+            // counts only while the shift is blind
+            byCashier:    byCashier.map(({ cashier, name, salesCount, voidCount }) => ({ cashier, name, salesCount, voidCount })),
           },
         },
       });
@@ -182,6 +193,7 @@ export const getXRead = async (req, res, next) => {
           netSales:      t.netSales,
           salesCount:    t.salesCount,
           voidCount:     t.totalVoids,
+          byCashier,
           ...(session.status === "closed" ? { countedCash: session.closingFloat, cashVariance: session.cashVariance } : {}),
         },
       },

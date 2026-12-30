@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../redux/store';
 import { loadCompanySettings } from '../utils/companySettings';
+import { useSettingsVersion } from '../utils/settingsSync';
 import { hasCompanyPermission } from '../utils/permissions';
 
 type ApprovalSettings = {
@@ -42,13 +43,14 @@ export function useApprovals() {
   const { user, company } = useSelector((s: RootState) => s.auth);
   const companyId = String(company?._id || user?.company?._id || user?.company || '');
   const [settings, setSettings] = useState<ApprovalSettings>(() => cache.get(companyId) ?? DEFAULTS);
+  const ver = useSettingsVersion('companySettings');
 
   useEffect(() => {
     if (!companyId) return;
     let alive = true;
     loadApprovalSettings(companyId).then((s) => { if (alive) setSettings(s); });
     return () => { alive = false; };
-  }, [companyId]);
+  }, [companyId, ver]);
 
   const userId = String(user?._id || user?.id || '');
   const userEmail = String(user?.email || '').trim().toLowerCase();

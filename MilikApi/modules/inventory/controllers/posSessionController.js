@@ -15,6 +15,7 @@ import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { round2 } from "../../../utils/math.js";
 import { tallyCashCount } from "../services/posBlindClose.js";
 import { assertBranch } from "../services/posBranches.js";
+import { readCashier } from "../services/posPins.js";
 import { runInvTransaction } from "../services/stockLedger.js";
 import { postSessionVarianceLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 
@@ -43,7 +44,7 @@ export const listSessions = async (req, res, next) => {
     // toolbar figures over the whole filter: sessions still open, and the net till difference of closed ones
     const aggMatch = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
     for (const k of ["location", "till", "openedBy"]) if (typeof aggMatch[k] === "string") aggMatch[k] = new mongoose.Types.ObjectId(aggMatch[k]);
-    const [sessions, total, [agg]] = await Promise.all([
+    const [sessions, total, [agg], openIds] = await Promise.all([
       POSSession.find(filter)
         .populate("till",      "name")
         .populate("location",  "name type")
@@ -61,10 +62,10 @@ export const listSessions = async (req, res, next) => {
           sales: { $sum: { $ifNull: ["$totalSales", 0] } },
         } },
       ]),
+      // open sessions only get their totals written at close, so their sales are counted live (below)
+      POSSession.find({ ...filter, status: "open" }).distinct("_id"),
     ]);
 
-    // open sessions only get their totals written at close, so count their sales live
-    const openIds = await POSSession.find({ ...filter, status: "open" }).distinct("_id");
     const live = openIds.length ? await POSSale.aggregate([
       { $match: { business: aggMatch.business, session: { $in: openIds }, status: "completed" } },
       { $group: { _id: "$session", totalSales: { $sum: "$grandTotal" }, salesCount: { $sum: 1 } } },
@@ -199,7 +200,10 @@ export const openSession = async (req, res, next) => {
 export const closeSession = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const userId   = currentUserId(req);
+    // who closed it: the PIN cashier at the till when one is signed in, else the signed-in account
+    const userId   = (await readCashier(req))?.userId || currentUserId(req);
+    const target   = await POSSession.findOne({ _id: req.params.id, business }).select("location").lean();
+    if (target) await assertBranch(req, business, target.location);
     // A note-and-coin count, when given, is the closing figure; otherwise the single amount typed in.
     const counted = Array.isArray(req.body.cashCount) ? tallyCashCount(req.body.cashCount) : null;
     const closingFloat = counted ? counted.total : round2(Number(req.body.closingFloat ?? 0));

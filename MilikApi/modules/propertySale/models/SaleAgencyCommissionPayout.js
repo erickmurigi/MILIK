@@ -42,6 +42,7 @@ const saleAgencyCommissionPayoutSchema = new mongoose.Schema(
 
 saleAgencyCommissionPayoutSchema.index({ business: 1, payoutNumber: 1 }, { unique: true });
 saleAgencyCommissionPayoutSchema.index({ business: 1, advocate: 1, date: -1 });
+saleAgencyCommissionPayoutSchema.index({ business: 1, date: -1 }); // list date range
 saleAgencyCommissionPayoutSchema.index({ business: 1, "allocations.ownerCommission": 1 });
 
 export default mongoose.model("SaleAgencyCommissionPayout", saleAgencyCommissionPayoutSchema);

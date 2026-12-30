@@ -238,6 +238,7 @@ const routeNames = {
   '/carwash/mpesa-notifications': 'M-Pesa Notifications',
   '/inventory/low-stock': 'Low Stock',
   '/inventory/expiring': 'Expiring Stock',
+  '/inventory/serials': 'Serial Numbers',
   '/inventory/setup/tax-groups': 'Tax Groups',
   '/inventory/setup/units': 'Units of Measure',
   '/inventory/setup/payment-methods': 'Payment Methods',

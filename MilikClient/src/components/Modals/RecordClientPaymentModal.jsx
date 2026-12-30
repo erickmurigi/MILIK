@@ -9,6 +9,7 @@ import { clientsApi } from '../../services/clientsApi';
 import { getChartOfAccounts } from '../../redux/apiCalls';
 import { selectCurrentCompany } from '../../redux/selectors';
 import { todayISO } from '../../utils/dates';
+import TextArea from "../common/TextArea";
 
 // Shared by ClientsInvoices.jsx and ClientDetail.jsx's InvoicesTab — was two
 // near-identical local components (one on raw <table>/<select> markup, one on
@@ -180,10 +181,11 @@ const RecordClientPaymentModal = ({ invoice, onClose, onRecorded }) => {
         </div>
 
         <FormField label="Notes">
-          <textarea value={form.notes} rows={2}
+          <TextArea
+            value={form.notes}
             placeholder="Optional notes…"
             onChange={(e) => set('notes', e.target.value)}
-            className={`${inputCls} resize-none`} />
+          />
         </FormField>
       </form>
     </Modal>

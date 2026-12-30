@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { FaCheckCircle } from "react-icons/fa";
 import Modal from "../common/Modal";
 import FormField from "../common/FormField";
+import TextArea from "../common/TextArea";
 
 const ApproveStatementModal = ({ isOpen, statement, onClose, onApprove, loading = false }) => {
   const [approvalNotes, setApprovalNotes] = useState("");
@@ -81,12 +82,11 @@ const ApproveStatementModal = ({ isOpen, statement, onClose, onApprove, loading 
 
         {/* Notes */}
         <FormField label="Approval Notes (Optional)" hint="Stored in the statement's audit trail">
-          <textarea
+          <TextArea
             value={approvalNotes}
             onChange={(e) => setApprovalNotes(e.target.value)}
-            rows={4}
             placeholder="Add any notes about your approval decision..."
-            className="w-full border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#0B3B2E] resize-none"
+            maxLength={1000}
           />
         </FormField>
 

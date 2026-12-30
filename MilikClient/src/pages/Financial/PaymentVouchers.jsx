@@ -54,6 +54,7 @@ import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { isSelectablePayable } from "../../utils/payableAccounts";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 const isRawObjectId = (s) => /^[a-f\d]{24}$/i.test(String(s || ""));
@@ -1306,12 +1307,12 @@ const PaymentVouchers = () => {
                                 </td>
                               )}
                               <td className="min-w-[160px] px-1 py-1">
-                                <input
+                                <TextArea
                                   value={line.description}
                                   maxLength={200}
                                   onChange={(e) => updateLine(line.key, { description: e.target.value })}
                                   placeholder="What for?"
-                                  className={`${VOUCHER_INPUT} h-7`}
+                                  maxRows={3}
                                 />
                               </td>
                               {!selectedCategoryMeta?.propertyRequired && (
@@ -1438,13 +1439,11 @@ const PaymentVouchers = () => {
               )}
 
               <Section title="Narration">
-                  <textarea
-                    rows={2}
+                  <TextArea
                     maxLength={1000}
                     value={form.narration}
                     onChange={(e) => setForm((prev) => ({ ...prev, narration: e.target.value }))}
                     placeholder="What is this payment for?"
-                    className={`${VOUCHER_INPUT} h-auto resize-none`}
                   />
               </Section>
 

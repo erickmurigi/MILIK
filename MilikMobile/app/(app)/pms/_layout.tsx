@@ -54,7 +54,6 @@ export default function PMSLayout() {
       <Stack.Screen name="reports/vacancy"           options={{ title: 'Vacancy' }} />
       <Stack.Screen name="properties/index"      options={{ title: T.properties }} />
       <Stack.Screen name="properties/[id]"       options={{ title: T.property }} />
-      <Stack.Screen name="zones/index"           options={{ title: 'Zones' }} />
     </Stack>
   );
 }

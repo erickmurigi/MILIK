@@ -7,7 +7,7 @@ const ALLOWED_FIELDS = [
   "receiptHeader", "receiptFooter", "showVATBreakdown", "showCashierName",
   "showReceiptNumber", "autoReceiptPrint", "receiptPaper", "currency", "currencySymbol",
   "vatPIN", "kraETIMSEnabled", "decimalPlaces", "defaultMarkupPercent",
-  "pricesIncludeVat", "maxDiscountPercent", "blindClose", "cashierPins", "requirePinPerSale", "pinIdleLockMinutes",
+  "pricesIncludeVat", "maxDiscountPercent", "maxDiscountType", "maxDiscountAmount", "blindClose", "cashierPins", "requirePinPerSale", "pinIdleLockMinutes", "pinLength",
   "allowExpiredSale",
 ];
 

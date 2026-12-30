@@ -16,6 +16,7 @@ import SaleAgent from "../models/SaleAgent.js";
 import { sendPushToUsers } from "../../../utils/pushNotify.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { findPhoneDuplicate, duplicatePhoneResponse } from "../services/duplicatePhone.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 const notifyAgentOfLead = (agentId, lead) => {
   if (!agentId) return;
@@ -79,11 +80,7 @@ export const listLeads = async (req, res, next) => {
       filter.nextFollowUpDate = { $lt: new Date() };
       if (!status) filter.status = { $nin: ["converted", "lost"] };
     }
-    if (createdFrom || createdTo) {
-      filter.createdAt = {};
-      if (createdFrom) filter.createdAt.$gte = new Date(createdFrom);
-      if (createdTo)   filter.createdAt.$lte = new Date(new Date(createdTo).setHours(23, 59, 59, 999));
-    }
+    withSaleDateRange(filter, "createdAt", createdFrom || req.query.dateFrom, createdTo || req.query.dateTo);
     andInto(filter, wordsSearchFilter(search, ["fullName", "email", "leadNumber", "phone"], { phoneFields: ["phone"] }));
 
     const [leads, total] = await Promise.all([

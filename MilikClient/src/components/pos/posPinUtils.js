@@ -13,8 +13,9 @@ export const APPROVAL_LABELS = {
 };
 
 /** Plain message for a new-PIN pair the server would refuse anyway (it also checks for easy PINs), or "". */
-export const pinFieldsError = ({ pin, confirm }) => {
+export const pinFieldsError = ({ pin, confirm }, length = null) => {
   if (!/^\d{4,6}$/.test(pin || "")) return "A PIN is 4 to 6 digits";
+  if (length && String(pin).length !== Number(length)) return `A PIN is ${length} digits`;
   if (pin !== confirm) return "The two PINs don't match";
   return "";
 };

@@ -12,6 +12,7 @@ import {
   nextSequenceNumber,
 } from "../services/inventoryScope.js";
 import { postStockEntries, runInvTransaction, getMultiProductBalances, ensureBusinessSeeded } from "../services/stockLedger.js";
+import { cleanSerials, serialsInStock } from "../services/stockSerials.js";
 import { postStockAdjustmentLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { assertOwnedRefs } from "../services/ownership.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
@@ -53,6 +54,7 @@ const productLine = (p, onHand) => ({
   expectedQty: roundQty(onHand ?? 0),
   countedQty: null,
   unitCost: Number(p.costPrice) || 0,
+  serialized: !!p.serialized, // serial-tracked: count by scanning units
 });
 
 export const listStockTakes = async (req, res, next) => {
@@ -132,7 +134,7 @@ export const createStockTake = async (req, res, next) => {
     const productFilter = { business, active: true, trackStock: true };
     if (category) productFilter.category = category;
     const products = await InvProduct.find(productFilter)
-      .select("name sku barcode unitOfMeasure costPrice")
+      .select("name sku barcode unitOfMeasure costPrice serialized")
       .sort({ name: 1 })
       .lean();
     if (!products.length) throw createError(400, "No active stock-tracked products to count");
@@ -193,6 +195,9 @@ export const saveStockTakeCounts = async (req, res, next) => {
     const lineNotes = req.body.lineNotes && typeof req.body.lineNotes === "object" ? req.body.lineNotes : {};
     const byProduct = new Map(take.lines.map((l) => [String(l.product), l]));
 
+    // serial-tracked products: { serials: { [productId]: ["SN1", ...] } } — the scanned units ARE the count
+    const serialCounts = req.body.serials && typeof req.body.serials === "object" ? req.body.serials : {};
+    for (const [id, list] of Object.entries(serialCounts)) if (!(id in counts)) counts[id] = cleanSerials(list).length;
     const ids = Object.keys(counts);
     for (const id of ids) if (!isId(id)) throw createError(400, "Invalid product id");
     const parsed = new Map(ids.map((id) => [id, parseCount(counts[id])]));
@@ -200,7 +205,7 @@ export const saveStockTakeCounts = async (req, res, next) => {
     const newIds = ids.filter((id) => !byProduct.has(id));
     if (newIds.length) {
       const products = await InvProduct.find({ _id: { $in: newIds }, business })
-        .select("name sku barcode unitOfMeasure costPrice trackStock")
+        .select("name sku barcode unitOfMeasure costPrice trackStock serialized")
         .lean();
       if (products.length !== newIds.length) throw createError(404, "Product not found");
       const untracked = products.find((p) => !p.trackStock);
@@ -213,6 +218,14 @@ export const saveStockTakeCounts = async (req, res, next) => {
     }
 
     for (const [id, qty] of parsed) byProduct.get(id).countedQty = qty;
+    for (const [id, list] of Object.entries(serialCounts)) {
+      const line = byProduct.get(String(id));
+      if (!line) continue;
+      const serials = cleanSerials(list);
+      if (new Set(serials).size !== serials.length) throw createError(400, "A serial number was scanned twice");
+      line.countedSerials = serials;
+      line.countedQty = serials.length;
+    }
     for (const [id, text] of Object.entries(lineNotes)) {
       const line = byProduct.get(String(id));
       if (line) line.notes = String(text || "").trim().slice(0, 300);
@@ -252,12 +265,12 @@ export const postStockTake = async (req, res, next) => {
 
       const location = String(take.location);
       const productIds = take.lines.map((l) => l.product);
-      const [levels, products] = await Promise.all([
-        InvStockLevel.find({ business, location, product: { $in: productIds } }).select("product qty").session(txn).lean(),
-        InvProduct.find({ _id: { $in: productIds }, business }).select("costPrice").session(txn).lean(),
-      ]);
+      // one after the other: a transaction session can't run operations in parallel
+      const levels = await InvStockLevel.find({ business, location, product: { $in: productIds } }).select("product qty").session(txn).lean();
+      const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice serialized trackStock").session(txn).lean();
       const onHand = new Map(levels.map((l) => [String(l.product), roundQty(l.qty)]));
       const avgCost = new Map(products.map((p) => [String(p._id), Number(p.costPrice) || 0]));
+      const serialProducts = new Map(products.filter((p) => p.serialized && p.trackStock !== false).map((p) => [String(p._id), p]));
 
       const work = [];
       for (const line of take.lines) {
@@ -271,12 +284,30 @@ export const postStockTake = async (req, res, next) => {
         const diff = roundQty(counted - now);
         line.variance = diff;
         line.varianceValue = 0;
+        const sp = serialProducts.get(pid);
+        if (sp) {
+          // serial-tracked: the units on the books here vs the units scanned — missing ones go out,
+          // unexpected ones come in (both by serial), even when the totals happen to match
+          const scanned = line.countedSerials;
+          if (!scanned && line.countedQty !== null && line.countedQty !== undefined && counted !== now && counted !== 0) {
+            throw createError(400, `Scan the serial numbers of ${sp.name} on the shelf (a typed count isn't enough)`);
+          }
+          if (!scanned && counted === now) continue;
+          const books = await serialsInStock(business, location, pid, { session: txn });
+          const seen = new Set(scanned || []);
+          const onBooks = new Set(books);
+          const missing = books.filter((x) => !seen.has(x));
+          const found = (scanned || []).filter((x) => !onBooks.has(x));
+          if (missing.length) work.push({ line, diff: -missing.length, serials: missing });
+          if (found.length) work.push({ line, diff: found.length, serials: found });
+          continue;
+        }
         if (diff !== 0) work.push({ line, diff });
       }
 
       const notes = `Stock take ${take.takeNumber}`;
       const saved = await postStockEntries(
-        work.map(({ line, diff }) => ({
+        work.map(({ line, diff, serials }) => ({
           business,
           location,
           product: String(line.product),
@@ -284,6 +315,7 @@ export const postStockTake = async (req, res, next) => {
           qty: diff,
           // stock found comes in at the average cost; stock missing leaves at it (engine rule)
           unitCost: diff > 0 ? Number(line.unitCost) || 0 : undefined,
+          serials: serials || [],
           reference: take.takeNumber,
           notes,
           createdBy: userId,
@@ -296,12 +328,12 @@ export const postStockTake = async (req, res, next) => {
       for (let i = 0; i < saved.length; i += 1) {
         const entry = saved[i];
         const { line } = work[i];
-        line.varianceValue = round2((entry.qty > 0 ? 1 : -1) * Number(entry.totalCost || 0));
+        line.varianceValue = round2(Number(line.varianceValue || 0) + (entry.qty > 0 ? 1 : -1) * Number(entry.totalCost || 0));
         units += Math.abs(entry.qty);
         touched.push(...(await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId, session: txn })));
       }
 
-      take.adjustedCount = work.length;
+      take.adjustedCount = new Set(work.map((w) => String(w.line.product))).size;
       take.varianceValue = round2(take.lines.reduce((s, l) => s + (Number(l.varianceValue) || 0), 0));
       take.status = "posted";
       take.postedAt = new Date();

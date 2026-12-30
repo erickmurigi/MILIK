@@ -10,6 +10,8 @@ export const getLandlordAdvancements = async (filters = {}) => {
   if (filters.propertyId && filters.propertyId !== "all") params.append("property", filters.propertyId);
   if (filters.advanceType && filters.advanceType !== "all") params.append("advanceType", filters.advanceType);
   if (filters.search) params.append("search", filters.search);
+  if (filters.from) params.append("from", filters.from);
+  if (filters.to) params.append("to", filters.to);
   if (filters.page) params.append("page", filters.page);
   if (filters.limit) params.append("limit", filters.limit);
   const res = await adminRequests.get(`/landlord-advancements${params.toString() ? `?${params.toString()}` : ""}`);

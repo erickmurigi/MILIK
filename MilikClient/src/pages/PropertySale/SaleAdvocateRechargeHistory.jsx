@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { FaRedoAlt, FaArrowLeft } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
-import SaleFilterBar from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import PaginationBar from "../../components/PaginationBar";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import { useTabState } from "../../hooks/useTabState";
@@ -68,6 +68,8 @@ const SaleAdvocateRechargeHistory = () => {
 
   const [advocateId, setAdvocateId] = useTabState("/sale/advocate-remittances:advocate", "");
   const [page, setPage] = useTabState("/sale/advocate-remittances/history:page", 1);
+  const [dateFrom, setDateFrom] = useTabState("/sale/advocate-remittances/history:dateFrom", "");
+  const [dateTo, setDateTo] = useTabState("/sale/advocate-remittances/history:dateTo", "");
 
   const { data: advocatesData } = useQuery({
     queryKey: ["sale-advocates-ref", biz],
@@ -81,8 +83,8 @@ const SaleAdvocateRechargeHistory = () => {
   );
 
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["sale-recharge-remittances", biz, advocateId, page, PAGE_SIZE],
-    queryFn:  () => saleApi.listRechargeRemittances({ business: biz, advocate: advocateId, page, limit: PAGE_SIZE }),
+    queryKey: ["sale-recharge-remittances", biz, advocateId, dateFrom, dateTo, page, PAGE_SIZE],
+    queryFn:  () => saleApi.listRechargeRemittances({ business: biz, advocate: advocateId, ...(dateFrom && { dateFrom }), ...(dateTo && { dateTo }), page, limit: PAGE_SIZE }),
     enabled:  !!biz && !!advocateId,
     staleTime: 15_000,
   });
@@ -93,6 +95,8 @@ const SaleAdvocateRechargeHistory = () => {
   return (
     <PropertySaleShell>
       <SaleFilterBar
+        onReset={() => { setDateFrom(""); setDateTo(""); setPage(1); }}
+        activeCount={[dateFrom, dateTo].filter(Boolean).length}
         trailing={
           <button type="button" onClick={refetch} className="inline-flex h-7 items-center gap-1 border border-[#B7C9C0] bg-white px-2.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3]">
             <FaRedoAlt size={8} className={isFetching ? "animate-spin" : ""} /> Refresh
@@ -116,6 +120,7 @@ const SaleAdvocateRechargeHistory = () => {
             size="sm"
           />
         )}
+        <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
       </SaleFilterBar>
 
       {!advocateId ? (

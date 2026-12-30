@@ -17,7 +17,7 @@ import { fmtDate, fmtDateTime, fmtKES, todayISO } from '../../../../utils/pmsFor
 import { fmtTime } from '../../../../utils/carwash';
 import { pageOf } from '../../../../utils/sales';
 import {
-  SALE_FILTERS, dayParams, fmtQty, invError, normalizeSummary, payLabel, saleCustomer, shiftDay,
+  SALE_FILTERS, dayParams, fmtQty, invError, normalizeSummary, payLabel, saleCustomer, serialsText, shiftDay,
   userName, voidBody, type PosSale, type SalesSummary,
 } from '../../../../utils/inventory';
 import { milikAlert } from '../../../../components/milik/dialog';
@@ -222,6 +222,7 @@ export default function POSSalesScreen() {
                         <Text style={styles.lineSub} numberOfLines={1}>
                           {fmtQty(l.qty)} × {fmtKES(l.unitPrice)}{Number(l.discount) > 0 ? ` (−${fmtKES(l.discount)} each)` : ''}{Number(l.vatRate) > 0 ? ` · VAT ${l.vatRate}%` : ''}
                         </Text>
+                        {l.serials?.length ? <Text style={styles.lineSub}>{serialsText(l.serials, 20)}</Text> : null}
                       </View>
                       <Text style={styles.lineTotal}>{fmtKES(l.lineTotal)}</Text>
                     </View>

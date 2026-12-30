@@ -233,6 +233,7 @@ clientInvoiceSchema.index({ business: 1, invoiceNumber: 1 }, { unique: true, spa
 clientInvoiceSchema.index({ business: 1, dueDate: 1, status: 1 });
 clientInvoiceSchema.index({ business: 1, contract: 1, issueDate: -1 });
 clientInvoiceSchema.index({ billingRun: 1 });
+clientInvoiceSchema.index({ business: 1, issueDate: -1 }); // the list's sort + date range
 // services/licenceService.js's loadOverdueByContract runs this exact shape — business equality,
 // contract $in, status $in, dueDate range — every hour for every managed licence's contract(s).
 // The existing {business,dueDate,status} index above serves it partially; this one is contract-aware.

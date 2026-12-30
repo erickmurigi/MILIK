@@ -10,6 +10,7 @@ const invPosPinSchema = new mongoose.Schema(
     user:           { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     pinHash:        { type: String, required: true, select: false },
     pinKey:         { type: String, required: true, select: false },
+    pinLength:      { type: Number, default: null },   // digits — not secret; flags PINs that no longer fit the company length
     failedAttempts: { type: Number, default: 0 },
     lockedUntil:    { type: Date, default: null },
     setBy:          { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

@@ -9,6 +9,7 @@ import RentPayment from '../../models/RentPayment.js';
 import { getPropertyScope } from '../../utils/propertyScope.js';
 import { resolveBusinessId } from '../../utils/requestContext.js';
 import { createError } from '../../utils/error.js';
+import { escapeRegex } from '../../utils/escapeRegex.js';
 
 const requireAdmin = (req, next) => {
   if (req.user?.isSystemAdmin || req.user?.superAdminAccess || req.user?.adminAccess) return false;
@@ -39,10 +40,11 @@ export const getZones = async (req, res, next) => {
     const match = { company: toId(companyId) };
     if (type) match.type = type;
     if (isActive !== undefined) match.isActive = isActive === 'true';
-    if (search) match.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { code: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } },
+    const term = escapeRegex(String(search || '').trim());
+    if (term) match.$or = [
+      { name: { $regex: term, $options: 'i' } },
+      { code: { $regex: term, $options: 'i' } },
+      { description: { $regex: term, $options: 'i' } },
     ];
 
     const pageNum  = Math.max(parseInt(page, 10) || 1, 1);

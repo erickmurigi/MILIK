@@ -3,6 +3,7 @@ import { FaMoneyBillWave } from "react-icons/fa";
 import { useTerms } from "../../hooks/useTerm";
 import Modal from "../common/Modal";
 import FormField from "../common/FormField";
+import TextArea from "../common/TextArea";
 
 const isNegativeProcessedStatement = (s) =>
   Boolean(s?.isNegativeStatement) || Number(s?.amountPayableByLandlordToManager || 0) > 0;
@@ -113,10 +114,11 @@ const PayLandlordModal = ({ statement, onClose, onSubmit, cashbookOptions = [] }
         </div>
 
         <FormField label="Notes">
-          <textarea value={formData.notes} rows={3}
+          <TextArea
+            value={formData.notes}
             placeholder="Payment details or notes…"
             onChange={(e) => set("notes", e.target.value)}
-            className="w-full border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#0B3B2E] resize-none" />
+          />
         </FormField>
       </form>
     </Modal>

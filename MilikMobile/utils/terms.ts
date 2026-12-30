@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RootState } from '../redux/store';
 import { loadCompanySettings } from './companySettings';
+import { useSettingsVersion } from './settingsSync';
 
 export const TERM_DEFAULTS = {
   tenant: 'Tenant', tenants: 'Tenants',
@@ -93,7 +94,8 @@ const snapshot = () => current;
 /** The company's words; defaults until its settings arrive. */
 export function useTerms(): Terms {
   const companyId = useSelector((s: RootState) => String(s.auth.company?._id ?? s.auth.company?.id ?? ''));
-  useEffect(() => { refreshTerms(companyId); }, [companyId]);
+  const ver = useSettingsVersion('companySettings');
+  useEffect(() => { refreshTerms(companyId); }, [companyId, ver]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -43,11 +43,13 @@ const InvLowStock = () => {
   });
   const all = useMemo(() => normalizeList(data, "data").map((i) => ({ ...i, _id: String(i.product?._id) })), [data]);
   const categories = useMemo(() => [...new Set(all.map((i) => i.product?.category?.name).filter(Boolean))].sort().map((c) => ({ value: c, label: c })), [all]);
+  // filtering waits for the typing, so keystrokes never lag behind the table
+  const deferredSearch = useDeferredValue(search);
   const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return all.filter((i) => (!category || i.product?.category?.name === category)
       && (!q || `${i.product?.name} ${i.product?.sku || ""}`.toLowerCase().includes(q)));
-  }, [all, category, search]);
+  }, [all, category, deferredSearch]);
   const outCount = useMemo(() => rows.filter((i) => i.balance <= 0).length, [rows]);
   const orderValue = useMemo(() => rows.reduce((s, i) => s + suggestQty(i) * Number(i.product?.costPrice || 0), 0), [rows]);
 

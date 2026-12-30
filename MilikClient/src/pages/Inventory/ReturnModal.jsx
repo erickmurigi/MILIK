@@ -15,6 +15,9 @@ import useManagerApproval from "../../components/pos/useManagerApproval";
 import { refundForLine } from "./posPricing";
 import { Field, Section, inputClass, tableInputClass, footerBtn, footerPrimary } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { usePaymentMethods } from "./invStockPickers";
+import SerialsBox from "./SerialsBox";
+import TextArea from "../../components/common/TextArea";
 
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const th = "px-2 py-1 text-[10px] font-black uppercase tracking-wide text-slate-600";
@@ -35,11 +38,7 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
     queryFn: () => inventoryApi.getSale(saleId),
     staleTime: 0,
   });
-  const { data: methods = [] } = useQuery({
-    queryKey: ["inv-payment-methods-active", business],
-    queryFn: async () => normalizeList(await inventoryApi.listPaymentMethods({ active: true }), "data"),
-    staleTime: 5 * 60_000,
-  });
+  const methods = usePaymentMethods();
   const { data: openTills = [] } = useQuery({
     queryKey: ["pos-open-sessions", business],
     queryFn: async () => normalizeList(await inventoryApi.listSessions({ status: "open", limit: 100 }), "data"),
@@ -48,6 +47,7 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
 
   const [qty, setQty] = useState({});          // saleLineId -> string
   const [damaged, setDamaged] = useState({});  // saleLineId -> true when not going back on the shelf
+  const [picked, setPicked] = useState({});    // serial-tracked lines: saleLineId -> the serials coming back
   const [refunds, setRefunds] = useState(null); // null until the user touches them → follow the total
   const [till, setTill] = useState(preferredSession || "");
   const [reason, setReason] = useState("");
@@ -55,9 +55,12 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
 
   const lines = useMemo(() => (sale?.lines || []).map((l) => {
     const left = r2(Number(l.qty) - Number(l.qtyReturned || 0));
-    const q = Math.min(Math.max(Number(qty[l._id] || 0), 0), left);
-    return { ...l, left, q, refund: q > 0 ? refundForLine(l, q) : null };
-  }), [sale, qty]);
+    // serial-tracked: tick which units come back; the quantity is the number ticked
+    const back = new Set(l.serialsReturned || []);
+    const unitsLeft = l.serials?.length ? l.serials.filter((s) => !back.has(s)) : null;
+    const q = unitsLeft ? Math.min((picked[l._id] || []).length, left) : Math.min(Math.max(Number(qty[l._id] || 0), 0), left);
+    return { ...l, left, unitsLeft, q, refund: q > 0 ? refundForLine(l, q) : null };
+  }), [sale, qty, picked]);
   const total = r2(lines.reduce((s, l) => s + (l.refund?.lineTotal || 0), 0));
   const payLines = refunds ?? (sale ? defaultRefunds(sale, total) : []);
   const paid = r2(payLines.reduce((s, p) => s + Number(p.amount || 0), 0));
@@ -72,7 +75,10 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
   }, [methods]);
 
   const setPay = (i, k, v) => setRefunds(payLines.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
-  const returnAll = () => setQty(Object.fromEntries(lines.map((l) => [l._id, String(l.left)])));
+  const returnAll = () => {
+    setQty(Object.fromEntries(lines.map((l) => [l._id, String(l.left)])));
+    setPicked(Object.fromEntries(lines.filter((l) => l.unitsLeft).map((l) => [l._id, l.unitsLeft])));
+  };
 
   const submit = async () => {
     const chosen = lines.filter((l) => l.q > 0);
@@ -84,7 +90,7 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
     try {
       const body = {
         sale: sale._id,
-        lines: chosen.map((l) => ({ saleLine: l._id, qty: l.q, restock: !damaged[l._id] })),
+        lines: chosen.map((l) => ({ saleLine: l._id, qty: l.q, restock: !damaged[l._id], ...(l.unitsLeft ? { serials: picked[l._id] || [] } : {}) })),
         refunds: payLines.filter((p) => Number(p.amount) > 0).map((p) => ({ method: p.method, amount: Number(p.amount), ref: p.ref })),
         session: chosenTill || undefined,
         reason: reason.trim(),
@@ -149,7 +155,8 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
               </thead>
               <tbody>
                 {lines.map((l) => (
-                  <tr key={l._id} className={l.left <= 0 ? "text-slate-400" : ""}>
+                  <React.Fragment key={l._id}>
+                  <tr className={l.left <= 0 ? "text-slate-400" : ""}>
                     <td className={`${td} truncate`} title={l.productName}>
                       <span className="font-semibold text-slate-900">{l.productName}</span>
                       {l.sku && <span className="ml-1.5 text-slate-500">· {l.sku}</span>}
@@ -159,7 +166,8 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
                     <td className={`${td} text-right`}>
                       <input
                         type="number" min="0" max={l.left} step="any" disabled={l.left <= 0}
-                        value={qty[l._id] ?? ""} placeholder="0"
+                        readOnly={!!l.unitsLeft} title={l.unitsLeft ? "Tick the units coming back below" : undefined}
+                        value={l.unitsLeft ? (l.q || "") : qty[l._id] ?? ""} placeholder="0"
                         onChange={(e) => setQty((p) => ({ ...p, [l._id]: e.target.value }))}
                         className={`${tableInputClass} text-right`}
                       />
@@ -172,6 +180,15 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
                     </td>
                     <td className={`${td} text-right font-bold tabular-nums text-slate-900`}>{l.refund ? fmtAmt(l.refund.lineTotal) : ""}</td>
                   </tr>
+                  {l.unitsLeft && l.left > 0 && (
+                    <tr>
+                      <td colSpan={6} className="bg-slate-50/60 px-2 pb-1.5 pt-0.5">
+                        <SerialsBox mode="pick" value={picked[l._id] || []} options={l.unitsLeft} label="Units coming back"
+                          onChange={(v) => setPicked((p) => ({ ...p, [l._id]: v }))} />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
               <tfoot>
@@ -212,7 +229,7 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
           </Section>
 
           <Field label="Reason" required>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong size, expired, customer changed mind" className={inputClass} />
+            <TextArea maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong size, expired, customer changed mind" />
           </Field>
         </div>
       )}

@@ -2,6 +2,7 @@ import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { getPOSSettings, updatePOSSettings } from "../controllers/posSettingsController.js";
 import { getSettings as getEtimsSettings, updateSettings as updateEtimsSettings, testConnection as testEtimsConnection } from "../../clients/controllers/etimsController.js";
+import { orTill } from "./tillAccess.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -9,7 +10,7 @@ router.use(verifyUser, requireCompanyModule("inventory"));
 // configuration checkbox ("Create & manage tills").
 const can = (action) => requireCompanyPermission("inv-tills", action, "inventory");
 
-router.get("/",  can("view"), getPOSSettings);
+router.get("/",  orTill(can("view")), getPOSSettings);
 router.put("/",  can("manage"), updatePOSSettings);
 
 // The company's one KRA eTIMS device, also reachable from Inventory so a shop without

@@ -21,8 +21,10 @@ const fetchLocations = () => inventoryApi.listLocations();
 const matchLocation = (l, q) => [l.name, l.code, l.address, l.phone].some((v) => (v || "").toLowerCase().includes(q));
 const ALSO = ["inv-locations-ref"];
 
-const TYPE_LABELS = { warehouse: "Warehouse", retail: "Shop", counter: "Counter" };
+// A branch is a location you sell from (it can have tills); a warehouse only stores stock.
+const TYPE_LABELS = { retail: "Branch (shop)", warehouse: "Warehouse (storage)", counter: "Counter" };
 const TYPE_OPTIONS = Object.entries(TYPE_LABELS).map(([value, label]) => ({ value, label }));
+const SELLING_TYPE_OPTIONS = TYPE_OPTIONS.filter((o) => o.value !== "warehouse");
 
 const COLUMNS = [
   { label: "Location" },
@@ -34,7 +36,9 @@ const COLUMNS = [
 
 const emptyForm = () => ({ name: "", code: "", type: "retail", address: "", phone: "", isDefault: false });
 
-const LocationModal = ({ editing, onClose, onSave }) => {
+// also opened by "+ Add new location / branch" from other forms (invQuickCreate.jsx);
+// sellingOnly (a till's branch) leaves out the warehouse type, since warehouses don't sell
+export const LocationModal = ({ editing, sellingOnly = false, onClose, onSave }) => {
   const [form, setForm] = useState(() => (editing ? {
     name: editing.name, code: editing.code || "", type: editing.type || "retail",
     address: editing.address || "", phone: editing.phone || "", isDefault: !!editing.isDefault,
@@ -52,7 +56,7 @@ const LocationModal = ({ editing, onClose, onSave }) => {
 
   return (
     <Modal
-      title={editing ? `Edit location · ${editing.name}` : "New location"}
+      title={editing ? `Edit branch / location · ${editing.name}` : "New branch / location"}
       onClose={onClose}
       footer={
         <>
@@ -63,14 +67,14 @@ const LocationModal = ({ editing, onClose, onSave }) => {
       }
     >
       <form id="inv-location-form" onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2">
-        <Field label="Location name" required className="col-span-2">
-          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Main shop" />
+        <Field label="Branch / location name" required className="col-span-2">
+          <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Westlands branch" />
         </Field>
         <Field label="Code">
-          <input className={`${inputClass} uppercase placeholder:normal-case`} value={form.code} onChange={set("code")} placeholder="e.g. WH-01" />
+          <input className={`${inputClass} uppercase placeholder:normal-case`} value={form.code} onChange={set("code")} placeholder="Blank = Milik makes one" />
         </Field>
         <Field label="Type" required>
-          <AppSelect value={form.type} onChange={(v) => setForm((f) => ({ ...f, type: v || "retail" }))} options={TYPE_OPTIONS} size="sm" />
+          <AppSelect value={form.type} onChange={(v) => setForm((f) => ({ ...f, type: v || "retail" }))} options={sellingOnly ? SELLING_TYPE_OPTIONS : TYPE_OPTIONS} size="sm" />
         </Field>
         <Field label="Address" className="col-span-2">
           <input className={inputClass} value={form.address} onChange={set("address")} placeholder="Optional" />
@@ -171,7 +175,7 @@ const InvLocations = () => {
           ]}
         />
         <ListToolbar.Divider />
-        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Location</ListToolbar.Button>
+        <ListToolbar.Button onClick={() => setModal({ editing: null })} icon={FaPlus}>New Branch / Location</ListToolbar.Button>
       </ListToolbar>
 
       <div className="flex min-h-0 flex-1 flex-col border border-slate-200 bg-white shadow-sm">

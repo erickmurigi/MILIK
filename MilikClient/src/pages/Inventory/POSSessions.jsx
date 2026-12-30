@@ -15,14 +15,16 @@ import MilikLoader from "../../components/common/MilikLoader";
 import { useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
-import { inventoryApi, inventoryPages, toPage, normalizeList } from "../../services/inventoryApi";
+import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
 import {
-  NS_PAGE_SIZE, Section, Field, Pill, inputClass, cell, cellLast, actionBtn, footerBtn, footerPrimary,
+  NS_PAGE_SIZE, Section, Field, Pill, cell, cellLast, actionBtn, footerBtn, footerPrimary,
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { useInvLocations } from "./invStockPickers";
 import { printSessionReport } from "./invPrint";
 import CashCount from "./CashCount";
 import { cashCountRows, cashCountTotal } from "./cashCountMath";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/pos/sessions";
 const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }];
@@ -115,6 +117,7 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
             <p className="border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
               Blind close is on: takings and the expected cash are shown once the drawer has been counted.
               {" "}{s.salesCount} sale(s){s.refundCount ? `, ${s.refundCount} return(s)` : ""}{s.voidCount ? `, ${s.voidCount} void(s)` : ""} so far.
+              {(s.byCashier || []).length > 1 && <> By cashier: {s.byCashier.map((c) => `${c.name} ${c.salesCount}`).join(" · ")}.</>}
             </p>
           ) : (
           <div className="grid gap-2 sm:grid-cols-2">
@@ -145,6 +148,16 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
             </Section>
           </div>
           )}
+          {!blind && (s.byCashier || []).length > 1 && (
+            <Section title="By cashier">
+              {s.byCashier.map((c) => (
+                <div key={c.cashier || "none"} className="flex justify-between gap-2 py-0.5">
+                  <span className="truncate text-slate-600">{c.name} · {c.salesCount} sale(s){c.voidCount ? ` · ${c.voidCount} void(s)` : ""}</span>
+                  <span className="shrink-0 tabular-nums text-slate-800">cash {fmtAmt(c.cashSales)} · <b>{fmtAmt(c.totalSales)}</b></span>
+                </div>
+              ))}
+            </Section>
+          )}
           {closing && (
             <Section title="Count the drawer">
               {!byTotal && <div className="mb-2"><CashCount value={count} onChange={setCount} /></div>}
@@ -165,7 +178,7 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
                   {byTotal ? "Count note by note instead" : "Type one total instead"}
                 </button>
                 <Field label="Notes" className="col-span-2">
-                  <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. why the cash is short" />
+                  <TextArea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. why the cash is short" />
                 </Field>
               </div>
               <p className="mt-1.5 text-[11px] text-slate-600">Any difference is booked to Cash Short / Over when you close.</p>
@@ -201,12 +214,7 @@ const POSSessions = () => {
   const onError = useCallback(() => toast.error("Could not load sessions"), []);
   const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    enabled: !!business,
-    staleTime: 5 * 60_000,
-  });
+  const locations = useInvLocations();
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
   const renderRow = useCallback((s) => {

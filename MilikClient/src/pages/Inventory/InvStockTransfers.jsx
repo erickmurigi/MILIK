@@ -16,12 +16,15 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
 import {
-  NS_PAGE_SIZE, Section, Field, Pill, inputClass, tableInputClass, cell, cellLast,
+  NS_PAGE_SIZE, Section, Field, Pill, tableInputClass, cell, cellLast,
   actionBtn, actionBtnDanger, actionBtnOk, footerBtn, footerPrimary,
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
-import { useStockPickers } from "./invStockPickers";
+import { useStockPickers, useLocationOptions } from "./invStockPickers";
+import { useInvQuickCreate } from "./invQuickCreate";
+import SerialsBox from "./SerialsBox";
 import PdfPreviewModal from "../../components/common/PdfPreviewModal";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/inventory/transfers";
 const STATUS = {
@@ -34,7 +37,7 @@ const STATUS = {
 const STATUS_OPTIONS = Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }));
 const CANCELLABLE = ["draft", "in_transit", "partially_received"];
 const defaultFilters = () => ({ search: "", status: "", fromLocation: "", toLocation: "", from: "", to: "" });
-const emptyLine = () => ({ product: "", qty: "" });
+const emptyLine = () => ({ product: "", qty: "", serials: [] });
 
 const lineValue = (l) => Number(l.qtyDispatched || 0) * Number(l.unitCost || 0);
 const transferValue = (t) => (t.lines || []).reduce((s, l) => s + lineValue(l), 0);
@@ -51,17 +54,21 @@ const COLUMNS = [
 
 // ── Create / edit (drafts only) ──────────────────────────────────────────────
 const TransferFormModal = ({ editing, onClose, onSaved }) => {
-  const { locationOptions, trackedOptions } = useStockPickers();
+  const { locationOptions, trackedOptions, serialIds } = useStockPickers();
+  const quick = useInvQuickCreate();
   const blank = () => ({ fromLocation: "", toLocation: "", notes: "", lines: [emptyLine()] });
   const [form, setForm] = useState(() => (editing ? {
     fromLocation: editing.fromLocation?._id || editing.fromLocation || "",
     toLocation: editing.toLocation?._id || editing.toLocation || "",
     notes: editing.notes || "",
-    lines: (editing.lines || []).map((l) => ({ product: l.product?._id || l.product, qty: String(l.qtyDispatched) })),
+    lines: (editing.lines || []).map((l) => ({ product: l.product?._id || l.product, qty: String(l.qtyDispatched), serials: l.serials || [] })),
   } : blank()));
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const setLine = (i, k, v) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
+  // serial-tracked lines: pick the units at the sending location; the quantity is the number picked
+  const isSer = (l) => serialIds.has(String(l.product));
+  const setSerials = (i, list) => setForm((f) => ({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, serials: list, qty: list.length ? String(list.length) : "" } : l)) }));
 
   const save = async (e) => {
     e.preventDefault();
@@ -72,12 +79,14 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
     if (!lines.length) { toast.error("Add at least one item"); return; }
     if (!lines.every((l) => l.product && Number(l.qty) > 0)) { toast.error("Each line needs a product and a quantity above zero"); return; }
     if (new Set(lines.map((l) => l.product)).size !== lines.length) { toast.error("A product is listed twice: combine the quantities"); return; }
+    const offCount = lines.find((l) => isSer(l) && l.serials.length !== Number(l.qty));
+    if (offCount) { toast.error("Pick the serial numbers of each serial item"); return; }
     setSaving(true);
     const payload = {
       fromLocation: form.fromLocation,
       toLocation: form.toLocation,
       notes: form.notes.trim(),
-      lines: lines.map((l) => ({ product: l.product, qtyDispatched: Number(l.qty) })),
+      lines: lines.map((l) => ({ product: l.product, qtyDispatched: Number(l.qty), ...(isSer(l) ? { serials: l.serials } : {}) })),
     };
     try {
       if (editing) await inventoryApi.updateTransfer(editing._id, payload);
@@ -89,6 +98,9 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
       setSaving(false);
     }
   };
+
+  // a new "from" location clears the serials picked at the old one
+  const pickFrom = (v) => setForm((f) => ({ ...f, fromLocation: v ?? "", lines: f.lines.map((l) => (isSer(l) ? { ...l, serials: [], qty: "" } : l)) }));
 
   return (
     <Modal
@@ -107,13 +119,15 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
         <Section title="Transfer">
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
             <Field label="From" required>
-              <AppSelect value={form.fromLocation} onChange={(v) => set("fromLocation", v ?? "")} options={locationOptions} placeholder="Select…" searchable size="sm" />
+              <AppSelect value={form.fromLocation} onChange={pickFrom} options={locationOptions} placeholder="Select…" searchable size="sm"
+                createLabel="Add new location" onCreate={() => quick.open("location", { onCreated: (l) => pickFrom(l._id) })} />
             </Field>
             <Field label="To" required>
-              <AppSelect value={form.toLocation} onChange={(v) => set("toLocation", v ?? "")} options={locationOptions.filter((o) => o.value !== form.fromLocation)} placeholder="Select…" searchable size="sm" />
+              <AppSelect value={form.toLocation} onChange={(v) => set("toLocation", v ?? "")} options={locationOptions.filter((o) => o.value !== form.fromLocation)} placeholder="Select…" searchable size="sm"
+                createLabel="Add new location" onCreate={() => quick.open("location", { onCreated: (l) => set("toLocation", l._id) })} />
             </Field>
             <Field label="Notes" className="col-span-2">
-              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional reason or reference" />
+              <TextArea maxLength={1000} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional reason or reference" />
             </Field>
           </div>
         </Section>
@@ -129,12 +143,13 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
             </thead>
             <tbody>
               {form.lines.map((l, i) => (
-                <tr key={i} className="border-t border-slate-100">
+                <React.Fragment key={i}>
+                <tr className="border-t border-slate-100">
                   <td className="px-2 py-1">
-                    <AppSelect value={l.product} onChange={(v) => setLine(i, "product", v ?? "")} options={trackedOptions} placeholder="Search products…" searchable size="sm" />
+                    <AppSelect value={l.product} onChange={(v) => setForm((f) => ({ ...f, lines: f.lines.map((x, j) => (j === i ? { ...x, product: v ?? "", serials: [] } : x)) }))} options={trackedOptions} placeholder="Search products…" searchable size="sm" />
                   </td>
                   <td className="px-2 py-1">
-                    <input type="number" min="0" step="any" className={`${tableInputClass} text-right tabular-nums`} value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} placeholder="0" />
+                    <input type="number" min="0" step="any" className={`${tableInputClass} text-right tabular-nums`} value={l.qty} readOnly={isSer(l)} title={isSer(l) ? "One per unit picked below" : undefined} onChange={(e) => setLine(i, "qty", e.target.value)} placeholder={isSer(l) ? "Pick units" : "0"} />
                   </td>
                   <td className="px-1 py-1 text-center">
                     {form.lines.length > 1 && (
@@ -142,6 +157,16 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
                     )}
                   </td>
                 </tr>
+                {isSer(l) && (
+                  <tr className="bg-slate-50/60">
+                    <td colSpan={3} className="px-2 pb-1.5 pt-0.5">
+                      {form.fromLocation
+                        ? <SerialsBox mode="pick" value={l.serials} onChange={(v) => setSerials(i, v)} product={l.product} location={form.fromLocation} label="Units to send" />
+                        : <p className="text-[11px] text-slate-500">Pick the From location to choose the units.</p>}
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -151,6 +176,7 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
           </div>
         </Section>
       </form>
+      {quick.element}
     </Modal>
   );
 };
@@ -159,7 +185,10 @@ const TransferFormModal = ({ editing, onClose, onSaved }) => {
 const ReceiveTransferModal = ({ transfer, onClose, onSaved }) => {
   const start = () => (transfer.lines || []).map((l) => {
     const pending = Math.max(0, Number(l.qtyDispatched || 0) - Number(l.qtyReceived || 0));
-    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", sent: Number(l.qtyDispatched || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending) };
+    // serial-tracked: the units still on their way, all ticked (untick what didn't arrive)
+    const got = new Set(l.serialsReceived || []);
+    const onWay = (l.serials || []).filter((x) => !got.has(x));
+    return { lineId: l._id, name: l.product?.name || "-", sku: l.product?.sku || "", sent: Number(l.qtyDispatched || 0), got: Number(l.qtyReceived || 0), pending, now: String(pending), onWay, serials: onWay };
   });
   const [lines, setLines] = useState(start);
   const [saving, setSaving] = useState(false);
@@ -171,7 +200,7 @@ const ReceiveTransferModal = ({ transfer, onClose, onSaved }) => {
     if (!lines.some((l) => Number(l.now || 0) > 0)) { toast.error("Enter a quantity for at least one line"); return; }
     setSaving(true);
     try {
-      await inventoryApi.receiveTransfer(transfer._id, { lines: lines.map((l) => ({ lineId: l.lineId, qtyReceived: Number(l.now || 0) })) });
+      await inventoryApi.receiveTransfer(transfer._id, { lines: lines.map((l) => ({ lineId: l.lineId, qtyReceived: Number(l.now || 0), ...(l.onWay.length ? { serials: l.serials } : {}) })) });
       toast.success("Transfer received");
       onSaved();
     } catch (err) {
@@ -206,16 +235,26 @@ const ReceiveTransferModal = ({ transfer, onClose, onSaved }) => {
           </thead>
           <tbody>
             {lines.map((l, i) => (
-              <tr key={l.lineId} className="border-t border-slate-100">
+              <React.Fragment key={l.lineId}>
+              <tr className="border-t border-slate-100">
                 <td className="truncate px-2 py-1" title={l.sku}><span className="font-semibold text-slate-900">{l.name}</span>{l.sku && <span className="ml-1.5 text-slate-500">· {l.sku}</span>}</td>
                 <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.sent)}</td>
                 <td className="px-2 py-1 text-right tabular-nums text-slate-700">{fmtQty(l.got)}</td>
                 <td className="px-2 py-1 text-right font-bold tabular-nums text-slate-900">{fmtQty(l.pending)}</td>
                 <td className="px-2 py-1">
-                  <input type="number" min="0" max={l.pending} step="any" disabled={!l.pending} className={`${tableInputClass} text-right tabular-nums`}
+                  <input type="number" min="0" max={l.pending} step="any" disabled={!l.pending} readOnly={l.onWay.length > 0} className={`${tableInputClass} text-right tabular-nums`}
                     value={l.now} onChange={(e) => setLines((p) => p.map((x, j) => (j === i ? { ...x, now: e.target.value } : x)))} />
                 </td>
               </tr>
+              {l.onWay.length > 0 && l.pending > 0 && (
+                <tr className="bg-slate-50/60">
+                  <td colSpan={5} className="px-2 pb-1.5 pt-0.5">
+                    <SerialsBox mode="pick" value={l.serials} options={l.onWay} label="Units that arrived"
+                      onChange={(v) => setLines((p) => p.map((x, j) => (j === i ? { ...x, serials: v, now: String(v.length) } : x)))} />
+                  </td>
+                </tr>
+              )}
+              </React.Fragment>
             ))}
           </tbody>
         </table>
@@ -229,7 +268,7 @@ const InvStockTransfers = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const business = activeBusinessId(currentCompany);
   const confirm = useConfirm();
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
 
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);

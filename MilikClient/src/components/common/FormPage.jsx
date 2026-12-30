@@ -10,9 +10,12 @@ import React from "react";
  * side      — optional summary panel (totals, balances, previews)
  * footer    — the footer buttons, right-aligned
  * footerLeft— optional note at the left of the footer
+ * embedded  — opened over another form by "+ Add new …" (components/common/QuickCreate.jsx): the page
+ *             fills the quick-create panel, and the form's Save / Cancel call its onSaved / onCancel
+ *             instead of navigating, so the form underneath keeps everything typed in it
  */
-const FormPage = ({ formId, onSubmit, side, footer, footerLeft, children }) => (
-  <div className="flex h-full min-h-0 flex-col overflow-hidden border border-slate-200 bg-slate-50">
+const FormPage = ({ formId, onSubmit, side, footer, footerLeft, embedded = false, children }) => (
+  <div className={`flex h-full min-h-0 flex-col overflow-hidden bg-slate-50 ${embedded ? "border border-slate-300" : "border border-slate-200"}`}>
     <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
       <form id={formId} onSubmit={onSubmit} noValidate className={side ? "grid items-start gap-2.5 xl:grid-cols-[minmax(0,1fr)_300px]" : "space-y-2.5"}>
         {side ? (

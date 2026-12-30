@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { FlatList, RefreshControl } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import { ErrorBanner } from '../../../../components/ui/PmsStates';
 import {
-  Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, listStyles, theme,
+  Screen, SearchBar, FilterTabs, ListRow, RowSeparator, EmptyState, ErrorState, LoadingFooter, Fab, listStyles, theme,
   longList,
 } from '../../../../components/milik';
+import { useApprovals } from '../../../../hooks/useApprovals';
 import { useDebounced, usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { fmtDate, fmtKES } from '../../../../utils/pmsFormat';
 import { pageOf } from '../../../../utils/sales';
@@ -18,8 +19,10 @@ const parse = (data: any) => pageOf<PurchaseOrder>(data);
 
 export default function PurchaseOrdersScreen() {
   const router = useRouter();
+  const { status } = useLocalSearchParams<{ status?: string }>();
+  const { can } = useApprovals();
 
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => (PO_FILTERS.some(f => f.key === status) ? String(status) : ''));
   const [search,       setSearch]       = useState('');
   const debounced = useDebounced(search.trim(), 400);
 
@@ -69,7 +72,7 @@ export default function PurchaseOrdersScreen() {
             keyExtractor={po => po._id}
             renderItem={renderItem}
             ItemSeparatorComponent={RowSeparator}
-            contentContainerStyle={listStyles.contentNoFab}
+            contentContainerStyle={listStyles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} tintColor={theme.color.primary} />}
             {...longList}
@@ -80,7 +83,7 @@ export default function PurchaseOrdersScreen() {
                 <EmptyState
                   icon="document-text-outline"
                   title={statusFilter || debounced ? 'No matches' : 'No purchase orders yet'}
-                  message={statusFilter || debounced ? 'No purchase orders match your filters.' : 'Purchase orders raised on the web appear here.'}
+                  message={statusFilter || debounced ? 'No purchase orders match your filters.' : 'Tap + to raise your first order.'}
                 />
               )
             }
@@ -88,6 +91,9 @@ export default function PurchaseOrdersScreen() {
           />
         </>
       )}
+      {can('inv-purchase-orders', 'create', 'inventory') ? (
+        <Fab label="New purchase order" onPress={() => router.push('/inventory/purchase-orders/form' as any)} />
+      ) : null}
     </Screen>
   );
 }

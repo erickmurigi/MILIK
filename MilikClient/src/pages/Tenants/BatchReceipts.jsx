@@ -27,6 +27,7 @@ import { isCashbookAccount } from "../../utils/cashbookUtils";
 import AppSelect from "../../components/common/AppSelect";
 import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
+import TextArea from "../../components/common/TextArea";
 
 const MONTHS = [
   { value: 1,  label: "January"   }, { value: 2,  label: "February"  }, { value: 3,  label: "March"     },
@@ -717,12 +718,11 @@ const BatchReceipts = () => {
                               />
                             </td>
                             <td className="border-r border-gray-100 px-3 py-1.5">
-                              <input
-                                type="text"
+                              <TextArea
                                 placeholder="Optional"
                                 value={row.notes || ""}
                                 onChange={(e) => setManualRow(id, "notes", e.target.value)}
-                                className="w-full border border-slate-200 px-2 py-1 text-[12px] focus:border-emerald-500 focus:outline-none"
+                                maxRows={3}
                               />
                             </td>
                             <td className="px-3 py-1.5 text-center">

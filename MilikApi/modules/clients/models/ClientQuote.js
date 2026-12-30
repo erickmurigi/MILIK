@@ -44,5 +44,6 @@ const clientQuoteSchema = new mongoose.Schema(
 clientQuoteSchema.index({ business: 1, quoteNumber: 1 }, { unique: true, sparse: true });
 clientQuoteSchema.index({ business: 1, client: 1, status: 1 });
 clientQuoteSchema.index({ status: 1, validUntil: 1 });
+clientQuoteSchema.index({ business: 1, issueDate: -1 }); // the list's sort + date range
 
 export default mongoose.model("ClientQuote", clientQuoteSchema);

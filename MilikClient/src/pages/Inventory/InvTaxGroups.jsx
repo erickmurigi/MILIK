@@ -12,8 +12,9 @@ import { inventoryApi } from "../../services/inventoryApi";
 import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
 import { useInvSelection, runBulk } from "./useInvSelection";
 import { BulkActions } from "./invBulk";
+import TextArea from "../../components/common/TextArea";
 import {
-  Field, ActivePill, inputClass, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+  Field, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
 } from "./invUi";
 
 const NS = "/inventory/setup/tax-groups";
@@ -76,7 +77,7 @@ const TaxGroupModal = ({ editing, onClose, onSave }) => {
           <input type="number" min="0" max="100" step="0.01" className={inputClass} value={form.rate} onChange={set("rate")} disabled={form.type !== "standard"} placeholder="e.g. 16" />
         </Field>
         <Field label="Description" className="col-span-2">
-          <textarea rows={2} className={textareaClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+          <TextArea maxLength={500} value={form.description} onChange={set("description")} placeholder="Optional" />
         </Field>
       </form>
     </Modal>

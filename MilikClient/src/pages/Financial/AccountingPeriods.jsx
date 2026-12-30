@@ -16,6 +16,7 @@ import {
   updateAccountingPeriod,
 } from "../../redux/apiCalls/accountingPeriods";
 import { useConfirm } from "../../context/ConfirmContext";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
@@ -109,7 +110,7 @@ function PeriodFormModal({ period, onClose, onSaved }) {
           <input type="date" value={form.endDate} onChange={set("endDate")} disabled={datesLocked} className={`${inputClass} disabled:bg-slate-100`} />
         </label>
         <label className="col-span-2"><span className={labelClass}>Notes</span>
-          <input value={form.notes} onChange={set("notes")} placeholder="Optional" className={inputClass} />
+          <TextArea value={form.notes} onChange={set("notes")} placeholder="Optional" maxLength={500} />
         </label>
         {datesLocked && <p className="col-span-2 text-[11px] text-slate-500">Reopen the period to change its dates.</p>}
       </form>
@@ -232,7 +233,7 @@ function ReopenModal({ period, onClose, onDone }) {
     >
       <div className="border border-slate-200 bg-white p-2.5">
         <label><span className={labelClass}>Reason<Required /></span>
-          <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={500} placeholder="e.g. Supplier invoice for October arrived late" className="w-full border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" autoFocus />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Supplier invoice for October arrived late" autoFocus />
         </label>
         <p className="mt-1 text-[11px] text-slate-500">Recorded in the period history and the audit log.</p>
       </div>
@@ -277,7 +278,7 @@ function PostingWindowModal({ period, onClose, onDone }) {
           </div>
         </div>
         <label className="block"><span className={labelClass}>Reason<Required /></span>
-          <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} placeholder="e.g. Post the late October electricity bill" className="w-full border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" autoFocus />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Post the late October electricity bill" autoFocus />
         </label>
       </div>
     </Modal>

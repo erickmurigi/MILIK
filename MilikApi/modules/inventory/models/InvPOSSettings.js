@@ -20,10 +20,16 @@ const invPOSSettingsSchema = new mongoose.Schema(
     // created/edited. Never enforced or recalculated elsewhere.
     defaultMarkupPercent: { type: Number, default: 0, min: 0, max: 1000 },
     // Shelf prices already include VAT (most retail). Off = VAT is added on top at the till.
-    pricesIncludeVat:     { type: Boolean, default: false },
+    // new companies: shelf prices include VAT (how shops price). Existing companies keep their saved choice.
+    pricesIncludeVat:     { type: Boolean, default: true },
+    // every till PIN in the company has exactly this many digits, so the pad signs in on the last digit
+    pinLength:            { type: Number, enum: [4, 6], default: 4 },
     // Largest discount a cashier may give on a line, as % of its price. Bigger discounts and any
     // price change need the "Change prices / discount above the limit" permission (pos-terminal.override).
     maxDiscountPercent:   { type: Number, default: 100, min: 0, max: 100 },
+    // how the cashier's discount limit is set: a % of the item's price, or a fixed KES amount per item
+    maxDiscountType:      { type: String, enum: ["percent", "amount"], default: "percent" },
+    maxDiscountAmount:    { type: Number, default: 0, min: 0 },
     // Blind close: cashiers count the drawer without seeing what the till expects (stops "making the
     // count fit"). Only staff with "See expected cash" (pos-sessions.expected) see it before closing.
     blindClose:           { type: Boolean, default: true },

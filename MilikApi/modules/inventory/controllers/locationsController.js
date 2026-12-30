@@ -4,6 +4,30 @@ import InvStockEntry from "../models/InvStockEntry.js";
 import { createError } from "../../../utils/error.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex, parseBoolean } from "../services/inventoryScope.js";
 
+// Every branch / location has a code, unique in the company (the DB index allows each code once, and a
+// blank counts as a code — so a second blank-coded location used to fail). Blank = made from the name:
+// "Main Shop" → MS, "Westlands" → WEST, then MS2, MS3… if taken.
+const codeFromName = (name) => {
+  const words = String(name || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return "LOC";
+  return (words.length > 1 ? words.map((w) => w[0]).join("") : words[0]).slice(0, 6);
+};
+const resolveLocationCode = async (business, wanted, name, excludeId = null) => {
+  const taken = async (code) => InvLocation.findOne({ business, code, ...(excludeId && { _id: { $ne: excludeId } }) }).select("name").lean();
+  const clean = String(wanted || "").trim().toUpperCase();
+  if (clean) {
+    const other = await taken(clean);
+    if (other) throw createError(409, `Code ${clean} is already used by ${other.name}. Pick another, or leave it blank.`);
+    return clean;
+  }
+  const base = codeFromName(name);
+  for (let i = 1; i < 500; i += 1) {
+    const code = i === 1 ? base : `${base}${i}`;
+    if (!(await taken(code))) return code;
+  }
+  throw createError(409, "Could not make a code for this location. Type one in.");
+};
+
 export const listLocations = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -57,7 +81,7 @@ export const createLocation = async (req, res, next) => {
     const location = await InvLocation.create({
       business,
       name: String(name).trim(),
-      code: code ? String(code).trim().toUpperCase() : undefined,
+      code: await resolveLocationCode(business, code, name),
       type,
       address: address ? String(address).trim() : "",
       phone: phone ? String(phone).trim() : "",
@@ -87,7 +111,7 @@ export const updateLocation = async (req, res, next) => {
       }
       location.type = String(req.body.type);
     }
-    if (req.body.code !== undefined) location.code = req.body.code ? String(req.body.code).trim().toUpperCase() : "";
+    if (req.body.code !== undefined) location.code = await resolveLocationCode(business, req.body.code, location.name, location._id);
     if (req.body.address !== undefined) location.address = String(req.body.address).trim();
     if (req.body.phone !== undefined) location.phone = String(req.body.phone).trim();
     if (req.body.active !== undefined) location.active = Boolean(req.body.active);

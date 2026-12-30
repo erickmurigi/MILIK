@@ -56,6 +56,7 @@ export const createTill = async (req, res, next) => {
 
     const loc = await InvLocation.findOne({ _id: String(location), business }).lean();
     if (!loc) throw createError(404, "Location not found");
+    if (loc.type === "warehouse") throw createError(400, `${loc.name} is a warehouse (storage). Tills go at a branch that sells: a shop or a counter.`);
 
     const till = await InvTill.create({
       business,

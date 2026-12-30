@@ -10,8 +10,10 @@ import { round2 } from "../../../utils/math.js";
 import { currentUserId, resolveActiveBusinessId } from "../services/businessScope.js";
 import { recalculateOwnerCommission, RECALC_ELIGIBLE_STATUSES } from "../services/commissionRecalculateService.js";
 import { advocateDealScopeFilter } from "../middleware/advocateScope.js";
-import { andInto } from "../services/saleSearch.js";
+import { andInto, commissionSearchClause } from "../services/saleSearch.js";
+import SaleOwner from "../models/SaleOwner.js";
 import { tiersProblem } from "./settingsController.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // Deferred-amount / outstanding readout attached to each commission row — same math as
 // agencyCommissionOutstanding.js but joined onto the full list here (including non-deferred and
@@ -93,12 +95,10 @@ export const listOwnerCommissions = async (req, res, next) => {
       const wanted = collectionStatus.split(",").map((s) => s.trim()).filter((s) => ["not_earned", "earned", "partly_paid", "paid", "written_off"].includes(s));
       if (wanted.length) filter.collectionStatus = { $in: wanted };
     }
-    if (search.trim()) filter.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-    if (dateFrom || dateTo) {
-      filter.createdAt = {};
-      if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
-      if (dateTo)   filter.createdAt.$lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    // commission no., payer name / number or deal no., as the search box says
+    const searchClause = await commissionSearchClause(business, search, { partyModel: SaleOwner, partyField: "owner", partyNumberField: "ownerNumber", dealModel: SaleDeal });
+    if (searchClause) andInto(filter, searchClause);
+    withSaleDateRange(filter, "createdAt", dateFrom, dateTo);
     // advocate-scoped user (mandatory, ungated) can only see agency commissions on their own deals
     const advocateFilter = req.saleAdvocateId ? await advocateDealScopeFilter(req, business) : null;
     if (advocateFilter) andInto(filter, advocateFilter);
@@ -108,7 +108,10 @@ export const listOwnerCommissions = async (req, res, next) => {
       ...(filter.owner && { owner: toObjectId(filter.owner) }),
       ...(filter.deal && { deal: toObjectId(filter.deal) }),
       ...(filter.collectionStatus && { collectionStatus: filter.collectionStatus }),
+      // the tiles follow the date range and search too, so they add up to the list below them
+      ...(filter.createdAt && { createdAt: filter.createdAt }),
     };
+    if (searchClause) andInto(statsMatch, searchClause);
     if (advocateFilter) andInto(statsMatch, advocateFilter);
 
     const [commissions, total, statsRaw] = await Promise.all([

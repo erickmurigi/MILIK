@@ -13,6 +13,7 @@ import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { ownAdvocateDealIds } from "../middleware/advocateScope.js";
 import { outstandingAgencyCommissions } from "../services/agencyCommissionOutstanding.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // Deals a given advocate holds trust for — reuses the REAL scoping helper (middleware/advocateScope.js)
 // via a fake req, exactly like this session's own diagnostic scripts, for both the logged-in scoped
@@ -80,12 +81,13 @@ export const listOutstandingAgencyCommissions = async (req, res, next) => {
 export const listAgencyCommissionPayouts = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { advocate = "", page = 1, limit = 50 } = req.query;
+    const { advocate = "", dateFrom = "", dateTo = "", page = 1, limit = 50 } = req.query;
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
     const filter = { business };
     if (req.saleAdvocateId) filter.advocate = req.saleAdvocateId;
     else if (advocate && mongoose.isValidObjectId(String(advocate))) filter.advocate = advocate;
+    withSaleDateRange(filter, "date", dateFrom, dateTo);
 
     const [data, total] = await Promise.all([
       populatePayout(SaleAgencyCommissionPayout.find(filter).sort({ date: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum)).lean(),

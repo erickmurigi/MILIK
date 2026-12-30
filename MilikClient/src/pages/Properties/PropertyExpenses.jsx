@@ -9,7 +9,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import {
   FaPlus, FaSync, FaEdit, FaTrash, FaDownload,
-  FaSearch, FaTimes, FaReceipt, FaCalendarAlt,
+  FaSearch, FaTimes, FaReceipt, FaCalendarAlt, FaRedoAlt,
 } from 'react-icons/fa';
 import DashboardLayout from '../../components/Layout/DashboardLayout';
 import { selectCurrentUser, selectCurrentCompany, selectAllProperties, selectAllUnits } from '../../redux/selectors';
@@ -28,6 +28,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import { useTerm } from '../../hooks/useTerm';
+import TextArea from "../../components/common/TextArea";
 
 // ─── constants ────────────────────────────────────────────────────────────────
 const CATEGORIES = ['maintenance', 'repair', 'utility', 'tax', 'insurance', 'supplies', 'other'];
@@ -213,8 +214,12 @@ const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, o
 
                 <div className="col-span-2">
                   <label className={formLabelClass}>Description<span className="ml-0.5 font-black text-red-600">*</span></label>
-                  <input type="text" value={form.description} onChange={set('description')} required placeholder="What was this expense for?"
-                    className={formInputClass} />
+                  <TextArea
+                    value={form.description}
+                    onChange={set('description')}
+                    required
+                    placeholder="What was this expense for?"
+                  />
                 </div>
 
                 <div>
@@ -310,6 +315,8 @@ const PropertyExpenses = () => {
   const [deleting, setDeleting] = useState(null);
 
   const setFilter = (k) => (e) => { setFilters((f) => ({ ...f, [k]: e.target.value })); setPage(1); };
+  const filtersChanged = filters.startDate !== defaultStart || filters.endDate !== today() || !!filters.propertyId || !!filters.category || !!filters.search;
+  const resetFilters = () => { setFilters({ startDate: defaultStart, endDate: today(), propertyId: '', category: '', search: '' }); setPage(1); };
 
   useEffect(() => {
     if (!businessId) return;
@@ -542,6 +549,7 @@ const PropertyExpenses = () => {
             <FaSearch className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] text-slate-400" />
             <ListToolbar.Input type="text" value={filters.search} onChange={setFilter('search')} placeholder="Search description, property…" width="w-36" className="pl-5" />
           </div>
+          {filtersChanged && <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={resetFilters}>Reset</ListToolbar.Button>}
           <ListToolbar.Divider />
           <ListToolbar.Button icon={FaSync} variant="outline" onClick={load} title="Refresh">Refresh</ListToolbar.Button>
           <ListToolbar.Button icon={FaDownload} variant="outline" onClick={handleExport}>Export</ListToolbar.Button>

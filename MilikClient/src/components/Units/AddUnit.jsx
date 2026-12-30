@@ -17,6 +17,7 @@ import ListingImagesField from "../common/ListingImagesField";
 import AppSelect from "../common/AppSelect";
 import { useTerms } from "../../hooks/useTerm";
 import MilikLoader from "../common/MilikLoader";
+import TextArea from "../common/TextArea";
 
 // One-time starting guess only, applied when a unit is first created — never re-derived
 // at invoice time. See models/Unit.js's unitRentTaxSettingsSchema comment for why.
@@ -1244,13 +1245,11 @@ const AddUnit = () => {
                     </div>
                     <div>
                       <label className={labelClass}>Description</label>
-                      <textarea
+                      <TextArea
                         name="description"
                         value={formData.description}
                         onChange={handleInputChange}
                         placeholder="Additional details about the unit"
-                        rows={2}
-                        className={`${inputClass} h-auto py-1.5 resize-none`}
                         disabled={loading}
                       />
                     </div>

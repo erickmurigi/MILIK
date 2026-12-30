@@ -14,6 +14,7 @@ import { postEntry, postReversal } from "../../services/ledgerPostingService.js"
 import SequenceCounter from "../../models/SequenceCounter.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 import { escapeRegex } from "../../utils/escapeRegex.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 import { parsePagination } from "../../utils/pagination.js";
 import { claimPaymentReference, releasePaymentReference } from "../../services/paymentReferenceGuard.js";
 import { voucherReferenceKey } from "../../utils/voucherReference.js";
@@ -190,9 +191,9 @@ const resolveReceiptContext = async ({ businessId, propertyId, landlordId = null
   };
 };
 
-const buildListFilter = (req, businessId) => {
+const buildListFilter = async (req, businessId) => {
   const filter = { business: businessId };
-  const { landlord, property, status, category, search } = req.query || {};
+  const { landlord, property, status, category, search, from, to } = req.query || {};
 
   if (isValidObjectId(landlord)) filter.landlord = landlord;
   if (isValidObjectId(property)) filter.property = property;
@@ -203,13 +204,22 @@ const buildListFilter = (req, businessId) => {
     filter.status = { $ne: "reversed" };
   }
   if (category && RECEIPT_CATEGORIES.includes(String(category))) filter.category = category;
-  if (search) {
+  // whole East Africa business days, inclusive
+  const receiptDate = dayRangeFilter({ from, to });
+  if (receiptDate) filter.receiptDate = receiptDate;
+  if (search && String(search).trim()) {
     const pattern = escapeRegex(String(search).trim());
+    // the toolbar promises a landlord search too: match landlords by name/code
+    const landlordIds = await Landlord.find({
+      company: businessId,
+      $or: [{ landlordName: { $regex: pattern, $options: "i" } }, { landlordCode: { $regex: pattern, $options: "i" } }],
+    }).select("_id").limit(500).lean();
     filter.$or = [
       { receiptNumber: { $regex: pattern, $options: "i" } },
       { referenceNumber: { $regex: pattern, $options: "i" } },
       { narration: { $regex: pattern, $options: "i" } },
       { linkedDocumentRef: { $regex: pattern, $options: "i" } },
+      ...(landlordIds.length ? [{ landlord: { $in: landlordIds.map((l) => l._id) } }] : []),
     ];
   }
 
@@ -343,7 +353,7 @@ export const getLandlordReceipts = async (req, res, next) => {
       return next(createError(400, "Business context is required to fetch landlord receipts."));
     }
 
-    const filter = await applyPropertyScope(req, buildListFilter(req, businessId));
+    const filter = await applyPropertyScope(req, await buildListFilter(req, businessId));
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
 
     const [receipts, total] = await Promise.all([

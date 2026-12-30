@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useDeferredValue, useMemo } from "react";
 import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import { FaPrint, FaRedoAlt } from "react-icons/fa";
@@ -11,6 +11,7 @@ import { useTabState } from "../../hooks/useTabState";
 import { inventoryApi, normalizeList } from "../../services/inventoryApi";
 import { cell, cellLast } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty } from "./invHelpers";
+import { useInvLocations } from "./invStockPickers";
 import { printInvList } from "./invPrint";
 
 const NS = "/inventory/valuation";
@@ -29,12 +30,7 @@ const InvStockValuation = () => {
   const [location, setLocation] = useTabState(`${NS}:location`, "");
   const [search, setSearch] = useTabState(`${NS}:search`, "");
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    enabled: !!business,
-    staleTime: 5 * 60_000,
-  });
+  const locations = useInvLocations();
   const { data, isFetching, refetch } = useQuery({
     queryKey: ["inv-stock-valuation", business, location],
     queryFn: ({ signal }) => inventoryApi.getValuation({ location: location || undefined }, { signal }),
@@ -43,10 +39,12 @@ const InvStockValuation = () => {
   });
   // the helper unwraps to the rows; grandTotal is recomputed from them
   const allRows = useMemo(() => normalizeList(data, "data"), [data]);
+  // filtering a long report waits for the typing, so keystrokes never lag behind the table
+  const deferredSearch = useDeferredValue(search);
   const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return q ? allRows.filter((r) => `${r.product?.name} ${r.product?.sku || ""}`.toLowerCase().includes(q)) : allRows;
-  }, [allRows, search]);
+  }, [allRows, deferredSearch]);
   const totalValue = useMemo(() => rows.reduce((s, r) => s + Number(r.totalValue || 0), 0), [rows]);
   const transitValue = useMemo(() => rows.reduce((s, r) => s + (r.inTransit ? Number(r.totalValue || 0) : 0), 0), [rows]);
   const productCount = useMemo(() => new Set(rows.map((r) => String(r.product?._id))).size, [rows]);

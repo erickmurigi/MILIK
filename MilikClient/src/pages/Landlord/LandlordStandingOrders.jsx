@@ -47,8 +47,10 @@ import { isCashbookAccount } from "../../utils/cashbookUtils";
 import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
+import { fetchAllPages } from "../../utils/fetchAllPages";
 import MilikTable from "../../components/common/MilikTable";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const todayIso = () => new Date().toISOString().split("T")[0];
 
@@ -286,16 +288,17 @@ const LandlordStandingOrders = () => {
 
   // The on-screen table is server-paginated (one page at a time) — printing or exporting
   // the whole filtered register needs its own fetch with every matching row.
+  // every page of the filtered list (the server caps a page at 200, so one limit: 2000 request cut it short)
   const fetchAllFilteredOrders = async () => {
-    const result = await getLandlordStandingOrders({
+    const bodies = await fetchAllPages((page, limit) => getLandlordStandingOrders({
       business: currentCompany._id,
       company: currentCompany._id,
       ...filters,
       search: debouncedSearch,
-      page: 1,
-      limit: 2000,
-    });
-    return Array.isArray(result.data) ? result.data : [];
+      page,
+      limit,
+    }), 200);
+    return bodies.flatMap((b) => (Array.isArray(b?.data) ? b.data : []));
   };
 
   const PRINT_COLUMNS = [
@@ -387,6 +390,7 @@ const LandlordStandingOrders = () => {
 
   useChangeEffect(() => {
     setCurrentPage(1);
+    setSelectedIds([]); // a selection from the old filter may no longer be on screen
   }, [debouncedSearch, filters.status, filters.landlordId, filters.propertyId]);
 
   const closeModal = () => {
@@ -922,9 +926,9 @@ const LandlordStandingOrders = () => {
               />
               <ListToolbar.Divider />
               <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{stats.total} orders</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Active: {stats.active}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Processed: {money(stats.processed)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Pending: {stats.pendingPeriods}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Active orders on this page">Active (page): {stats.active}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Amount processed by the orders on this page">Processed (page): {money(stats.processed)}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Unprocessed periods of the orders on this page">Pending (page): {stats.pendingPeriods}</span>
               <ListToolbar.Divider />
               <ListToolbar.Button
                 icon={FaCheck}
@@ -1131,21 +1135,17 @@ const LandlordStandingOrders = () => {
 
               <label className="block xl:col-span-2">
                 <span className="mb-0.5 block text-xs font-semibold text-slate-700">Narration</span>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={form.narration}
                   onChange={(e) => setForm((prev) => ({ ...prev, narration: e.target.value }))}
-                  className="mt-1 w-full  border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                 />
               </label>
 
               <label className="block xl:col-span-2">
                 <span className="mb-0.5 block text-xs font-semibold text-slate-700">Internal Notes</span>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={form.notes}
                   onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
-                  className="mt-1 w-full  border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                 />
               </label>
 
@@ -1265,11 +1265,10 @@ const LandlordStandingOrders = () => {
 
                   <div className="col-span-2">
                     <label className={formLabelClass}>Narration <span className="font-normal text-slate-400">(optional)</span></label>
-                    <textarea
-                      rows={2}
+                    <TextArea
                       value={runModal.note}
                       onChange={(e) => setRunModal((prev) => ({ ...prev, note: e.target.value }))}
-                      className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                      maxLength={500}
                     />
                   </div>
                 </div>

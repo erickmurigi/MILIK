@@ -13,6 +13,31 @@ import { expiringSummary } from "./batchesController.js";
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ymd = (d) => new Date(d.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10); // EAT calendar day
 
+// Stock value, low and out-of-stock counts over the tracked, active products. Starts from the running
+// stock rows (summed per product, then one _id lookup each) instead of running a sub-pipeline for every
+// product in the catalogue. A product with no stock rows holds 0: it adds no value and is never "low",
+// so "out" = products with a reorder level − those of them with stock above zero. Same figures as before.
+async function stockFigures(biz) {
+  const tracked = { trackStock: { $ne: false }, active: { $ne: false } };
+  const [[row], withReorder] = await Promise.all([
+    InvStockLevel.aggregate([
+      { $match: { business: biz } },
+      { $group: { _id: "$product", onHand: { $sum: "$qty" } } },
+      { $lookup: { from: InvProduct.collection.name, localField: "_id", foreignField: "_id", as: "p" } },
+      { $unwind: "$p" },
+      { $match: { "p.business": biz, "p.trackStock": { $ne: false }, "p.active": { $ne: false } } },
+      { $group: {
+        _id: null,
+        value: { $sum: { $multiply: [{ $max: ["$onHand", 0] }, { $ifNull: ["$p.costPrice", 0] }] } },
+        low: { $sum: { $cond: [{ $and: [{ $gt: ["$p.reorderLevel", 0] }, { $gt: ["$onHand", 0] }, { $lte: ["$onHand", "$p.reorderLevel"] }] }, 1, 0] } },
+        inStockWithReorder: { $sum: { $cond: [{ $and: [{ $gt: ["$p.reorderLevel", 0] }, { $gt: ["$onHand", 0] }] }, 1, 0] } },
+      } },
+    ]),
+    InvProduct.countDocuments({ business: biz, ...tracked, reorderLevel: { $gt: 0 } }),
+  ]);
+  return [{ value: row?.value || 0, low: row?.low || 0, out: Math.max(0, withReorder - (row?.inStockWithReorder || 0)) }];
+}
+
 // One request for the Inventory dashboard: the day's takings and gross profit, payment mix, top
 // sellers, a 7-day trend, and correct counts (the page used to count the first 100 POs/transfers).
 export const getDashboard = async (req, res, next) => {
@@ -66,25 +91,7 @@ export const getDashboard = async (req, res, next) => {
         { $group: { _id: null, count: { $sum: 1 }, value: { $sum: { $ifNull: ["$totalAmount", 0] } } } },
       ]),
       InvStockTransfer.countDocuments({ business: biz, status: { $in: ["in_transit", "partially_received"] } }),
-      InvProduct.aggregate([
-        { $match: { business: biz, trackStock: { $ne: false }, active: { $ne: false } } },
-        { $lookup: {
-          from: InvStockLevel.collection.name,
-          let: { pid: "$_id" },
-          pipeline: [
-            { $match: { $expr: { $and: [{ $eq: ["$business", biz] }, { $eq: ["$product", "$$pid"] }] } } },
-            { $group: { _id: null, qty: { $sum: "$qty" } } },
-          ],
-          as: "lv",
-        } },
-        { $addFields: { onHand: { $ifNull: [{ $first: "$lv.qty" }, 0] } } },
-        { $group: {
-          _id: null,
-          value: { $sum: { $multiply: [{ $max: ["$onHand", 0] }, { $ifNull: ["$costPrice", 0] }] } },
-          low: { $sum: { $cond: [{ $and: [{ $gt: ["$reorderLevel", 0] }, { $gt: ["$onHand", 0] }, { $lte: ["$onHand", "$reorderLevel"] }] }, 1, 0] } },
-          out: { $sum: { $cond: [{ $and: [{ $gt: ["$reorderLevel", 0] }, { $lte: ["$onHand", 0] }] }, 1, 0] } },
-        } },
-      ]),
+      stockFigures(biz),
       POSSale.find({ business: biz, createdAt: { $gte: start, $lt: end } })
         .select("receiptNumber createdAt customerName customerPhone grandTotal status payments.method location cashier")
         .populate("location", "name").populate("cashier", "name username surname otherNames")

@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
+import { settingsChanged } from "../../utils/settingsSync";
 import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
 import { FaEdit, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
@@ -124,25 +125,29 @@ const InvPaymentMethods = () => {
   const [modal, setModal] = useState(null); // null | { editing }
   const sel = useInvSelection(list.rows, `${list.search}|${list.status}|${list.page}|${list.pageSize}`);
 
+  // the till's Return screen and the takings accounts follow every change at once
+  const announce = (ok) => { if (ok) settingsChanged("paymentMethods"); return ok; };
+
   const save = (body) => write(
     () => (modal.editing ? inventoryApi.updatePaymentMethod(modal.editing._id, body) : inventoryApi.createPaymentMethod(body)),
     modal.editing ? "Payment method updated" : "Payment method created",
-  ).then((ok) => { if (ok) setModal(null); return ok; });
+  ).then(announce).then((ok) => { if (ok) setModal(null); return ok; });
 
   const toggle = useCallback((m) => write(
     () => inventoryApi.updatePaymentMethod(m._id, { active: m.active === false }),
     `${m.name} ${m.active === false ? "turned on" : "turned off"}`,
-  ), [write]);
+  ).then(announce), [write]);
 
   const remove = useCallback(async (m) => {
     if (!(await confirm({ title: "Delete payment method", message: `Delete ${m.name}?`, confirmText: "Delete", isDangerous: true }))) return;
-    write(() => inventoryApi.deletePaymentMethod(m._id), "Payment method deleted", "Could not delete the payment method");
+    write(() => inventoryApi.deletePaymentMethod(m._id), "Payment method deleted", "Could not delete the payment method").then(announce);
   }, [confirm, write]);
 
   const bulkActive = async (active) => {
     await runBulk([...sel.selected], (id) => inventoryApi.updatePaymentMethod(id, { active }), { noun: "method", verb: active ? "turned on" : "turned off" });
     sel.clear();
     refresh();
+    settingsChanged("paymentMethods");
   };
 
   const renderRow = useCallback((m) => (

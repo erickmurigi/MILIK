@@ -27,6 +27,11 @@ import { voucherReferenceKey } from "../../../utils/voucherReference.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { attachResolvedCompany } from "../../../controllers/verifyToken.js";
 import { hasCompanyActionPermission, isSystemAdminUser } from "../../../utils/permissionControl.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
+import SaleBuyer from "../models/SaleBuyer.js";
+import { andInto, wordsSearchFilter } from "../services/saleSearch.js";
+import { cleanTerm } from "../../../utils/listSearch.js";
+import { escapeRegex } from "../../../utils/escapeRegex.js";
 
 const SOURCE_MODEL = "SalePayment";
 
@@ -141,24 +146,27 @@ export const listPayments = async (req, res, next) => {
     if (paymentType)   filter.paymentType   = paymentType;
     if (paymentMethod) filter.paymentMethod = paymentMethod;
     if (status)        filter.status        = status;
-    if (search)        filter.paymentNumber = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-    if (dateFrom || dateTo) {
-      filter.paymentDate = {};
-      if (dateFrom) filter.paymentDate.$gte = new Date(dateFrom);
-      if (dateTo)   filter.paymentDate.$lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    withSaleDateRange(filter, "paymentDate", dateFrom, dateTo);
 
     const scopedDealFilter = await dealScope(req, business);
-    if (scopedDealFilter.deal) filter.$and = [scopedDealFilter];
+    if (scopedDealFilter.deal) andInto(filter, scopedDealFilter);
+    // receipt no., reference, or the buyer (name / number / phone) — on the payment or on its deal
+    const term = cleanTerm(search);
+    if (term) {
+      const rx = new RegExp(escapeRegex(term), "i");
+      const buyerIds = await SaleBuyer.distinct("_id", { business, ...wordsSearchFilter(term, ["fullName", "buyerNumber", "phone"], { phoneFields: ["phone"] }) });
+      const dealIds = buyerIds.length ? await SaleDeal.distinct("_id", { business, buyer: { $in: buyerIds } }) : [];
+      andInto(filter, { $or: [{ paymentNumber: rx }, { reference: rx }, { buyer: { $in: buyerIds } }, { deal: { $in: dealIds } }] });
+    }
 
-    const collectedMatch = { business: bId, status: "paid" };
-    if (scopedDealFilter.deal) collectedMatch.$and = [scopedDealFilter];
-    if (deal) collectedMatch.deal = new mongoose.Types.ObjectId(String(deal));
+    // "Collected" follows every filter on the list (dates, type, method, search…) but only ever counts
+    // paid receipts, so a list filtered to another status has nothing collected.
+    const collectedMatch = { ...filter, business: bId, status: "paid" };
 
     const [payments, total, [agg]] = await Promise.all([
       populatePayment(SalePayment.find(filter).sort({ paymentDate: -1 }).skip(skip).limit(limit)).lean(),
       SalePayment.countDocuments(filter),
-      SalePayment.aggregate([
+      status && status !== "paid" ? [] : SalePayment.aggregate([
         { $match: collectedMatch },
         { $group: { _id: null, totalCollected: { $sum: "$amount" } } },
       ]),

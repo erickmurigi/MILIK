@@ -3,7 +3,8 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { FaTimes, FaHome, FaChevronLeft, FaChevronRight, FaWindowClose, FaThumbtack } from 'react-icons/fa';
 import { toast } from 'react-toastify';
-import { selectCurrentCompany } from '../../redux/selectors';
+import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
+import { canOpenRoute } from '../../utils/moduleLanding';
 import { getWorkspaceFromRoute } from '../../utils/workspaceRoutes';
 import {
   activeTabIdOf, getCompanyTabs, orderedTabs, otherTabsOf, removableTabsOf, subscribeTabs, tabHref, tabsOf,
@@ -64,7 +65,12 @@ const TabManager = ({ darkMode }) => {
   const currentWorkspace = useMemo(() => getWorkspaceFromRoute(location.pathname), [location.pathname]);
   const workspaceTabs = currentWorkspace ? tabsOf(tabState, currentWorkspace) : NO_TABS;
   const activeTab = currentWorkspace ? activeTabIdOf(tabState, currentWorkspace) : null;
-  const sortedTabs = useMemo(() => orderedTabs(workspaceTabs), [workspaceTabs]);
+  const currentUser = useSelector(selectCurrentUser);
+  // a role without the module's dashboard (a POS cashier) gets no blank Dashboard tab
+  const sortedTabs = useMemo(
+    () => orderedTabs(workspaceTabs).filter((t) => t.closable !== false || canOpenRoute(currentUser, currentCompany, t.route)),
+    [workspaceTabs, currentUser, currentCompany]
+  );
   const labelledTabs = useMemo(
     () => sortedTabs.map((tab) => ({ tab, label: resolveTitle(tab.route) || tab.title || getPageTitle(tab.route) })),
     [sortedTabs, resolveTitle]

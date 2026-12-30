@@ -13,6 +13,7 @@ import { ownDealIds } from "../middleware/agentScope.js";
 import { advocateProjectFilter, ownAdvocateDealIds, ownListingIds } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { PROJECT_WITH_AGENT, withEffectiveAgent } from "../services/listingAgent.js";
+import { saleDateRange } from "../services/saleDateRange.js";
 
 // Filter fragments restricting each report figure to the caller's own records when the company keeps agents to
 // their own data (req.saleAgentId), or when the caller is advocate-scoped (req.saleAdvocateId, mandatory,
@@ -657,11 +658,14 @@ export const getConversionFunnel = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const sc = await reportScope(req, business);
     const bId      = new mongoose.Types.ObjectId(String(business));
+    // ?dateFrom/?dateTo: leads by the day they came in, offers by offer date, deals by deal date
+    const range = saleDateRange(req.query?.dateFrom, req.query?.dateTo);
+    const inRange = (field) => (range ? { [field]: range } : {});
 
     const [leadStats, offerStats, dealStats] = await Promise.all([
-      SaleLead.aggregate([{ $match: { business: bId, ...sc.lead } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
-      SaleOffer.aggregate([{ $match: { business: bId, ...sc.offer } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
-      SaleDeal.aggregate([{ $match: { business: bId, ...sc.deal } }, { $group: { _id: "$status", count: { $sum: 1 }, value: { $sum: "$agreedPrice" } } }]),
+      SaleLead.aggregate([{ $match: { business: bId, ...sc.lead, ...inRange("createdAt") } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
+      SaleOffer.aggregate([{ $match: { business: bId, ...sc.offer, ...inRange("offerDate") } }, { $group: { _id: "$status", count: { $sum: 1 } } }]),
+      SaleDeal.aggregate([{ $match: { business: bId, ...sc.deal, ...inRange("dealDate") } }, { $group: { _id: "$status", count: { $sum: 1 }, value: { $sum: "$agreedPrice" } } }]),
     ]);
 
     const lm = Object.fromEntries(leadStats.map((s) => [s._id, s.count]));
@@ -821,6 +825,15 @@ export const getMonthlyDetail = async (req, res, next) => {
 //   totalRevenue = sum(agreedPrice) of closed deals; commPaid = paid commissions;
 //   commPending = pending + approved commissions; closeRate = round(closed / total * 100).
 // Agent-scoped users see only their own row (same rule as listDeals/listCommissions).
+//
+// ?dateFrom/?dateTo (YYYY-MM-DD, whole EAT days, inclusive) narrow it to a period:
+//   deal figures   -> deals whose deal date falls in the period;
+//   commPending    -> pending/approved commissions raised (created) in the period;
+//   commPaid       -> the payouts actually made in the period (each payout's own date, so a commission
+//                     paid in instalments counts only the slices paid inside the period, the same rows
+//                     the Commission Payouts page lists). Paying out is a cash event, so it is dated by
+//                     when the money went, not by when the commission was raised.
+// With no dates the figures stay all-time, exactly as before.
 export const getAgentsPerformance = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -830,10 +843,61 @@ export const getAgentsPerformance = async (req, res, next) => {
     // was written independently and must too, or an advocate-scoped caller sees company-wide
     // agent commission figures (the exact exposure hideCommissionFields exists to prevent).
     const sc = await reportScope(req, business);
+    const range = saleDateRange(req.query?.dateFrom, req.query?.dateTo);
+
+    const commissionPipeline = range
+      ? [
+          // Raised in the period and still owed, plus anything paid out in the period, in one pass.
+          { $match: { business: bId, agent: agentMatch, ...sc.commission, $or: [{ createdAt: range }, { "payouts.date": range }] } },
+          {
+            $group: {
+              _id: "$agent",
+              commPending: {
+                $sum: {
+                  $cond: [
+                    { $and: [
+                      { $in: ["$status", ["pending", "approved"]] },
+                      ...(range.$gte ? [{ $gte: ["$createdAt", range.$gte] }] : []),
+                      ...(range.$lte ? [{ $lte: ["$createdAt", range.$lte] }] : []),
+                    ] },
+                    "$commissionAmount",
+                    0,
+                  ],
+                },
+              },
+              commPaid: {
+                $sum: {
+                  $cond: [
+                    { $in: ["$status", ["cancelled", "reversed"]] },
+                    0,
+                    { $sum: { $map: {
+                      input: { $filter: { input: { $ifNull: ["$payouts", []] }, as: "p", cond: { $and: [
+                        ...(range.$gte ? [{ $gte: ["$$p.date", range.$gte] }] : []),
+                        ...(range.$lte ? [{ $lte: ["$$p.date", range.$lte] }] : []),
+                      ] } } },
+                      as: "p",
+                      in: { $ifNull: ["$$p.amount", 0] },
+                    } } },
+                  ],
+                },
+              },
+            },
+          },
+        ]
+      : [
+          { $match: { business: bId, agent: agentMatch, ...sc.commission } },
+          {
+            $group: {
+              _id: "$agent",
+              commPaid:    { $sum: { $cond: [{ $eq: ["$status", "paid"] }, "$commissionAmount", 0] } },
+              commPending: { $sum: { $cond: [{ $in: ["$status", ["pending", "approved"]] }, "$commissionAmount", 0] } },
+            },
+          },
+        ];
 
     const [dealRows, commRows] = await Promise.all([
       SaleDeal.aggregate([
-        { $match: { business: bId, agent: agentMatch, ...sc.deal } },
+        { $match: { business: bId, agent: agentMatch, ...sc.deal, ...(range && { dealDate: range }) } },
         {
           $group: {
             _id: "$agent",
@@ -844,16 +908,7 @@ export const getAgentsPerformance = async (req, res, next) => {
           },
         },
       ]),
-      SaleCommission.aggregate([
-        { $match: { business: bId, agent: agentMatch, ...sc.commission } },
-        {
-          $group: {
-            _id: "$agent",
-            commPaid:    { $sum: { $cond: [{ $eq: ["$status", "paid"] }, "$commissionAmount", 0] } },
-            commPending: { $sum: { $cond: [{ $in: ["$status", ["pending", "approved"]] }, "$commissionAmount", 0] } },
-          },
-        },
-      ]),
+      SaleCommission.aggregate(commissionPipeline),
     ]);
 
     const byAgent = new Map();

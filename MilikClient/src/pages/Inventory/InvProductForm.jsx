@@ -1,7 +1,8 @@
 // New / edit product — full page. Details, price & tax (markup ⇄ price), till rules (lowest price,
-// discounts, sold at the till), buying (preferred supplier, reorder level / quantity) and stock options.
+// discounts, sold at the till), buying (preferred supplier, reorder level / quantity) and the item type
+// (stock / batches / serial numbers / service).
 // Editing also shows stock at each branch, batches on hand and the latest movements.
-import React, { useMemo, useState } from "react";
+import React, { Fragment, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -11,10 +12,12 @@ import InventoryShell from "./InventoryShell";
 import FormPage from "../../components/common/FormPage";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
-import { inventoryApi, inventoryPages } from "../../services/inventoryApi";
-import { useSuppliers } from "./invStockPickers";
+import { inventoryApi, inventoryPages, normalizeList } from "../../services/inventoryApi";
+import { useInvQuickCreate } from "./invQuickCreate";
+import { useSuppliers, useInvCategories, usePosSettings } from "./invStockPickers";
 import { Section, Field, Toggle, Pill, inputClass, footerBtn, footerPrimary } from "./invUi";
-import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, batchText, lotText } from "./invHelpers";
+import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, batchText, lotText, ITEM_TYPES, itemTypeOf } from "./invHelpers";
+import TextArea from "../../components/common/TextArea";
 
 const LIST = "/inventory/products";
 const UOM_OPTIONS = ["pcs", "units", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "dozen", "bag", "roll", "sheet", "pair", "set"];
@@ -29,7 +32,7 @@ const emptyForm = () => ({
   name: "", brand: "", sku: "", barcode: "", category: "", unitOfMeasure: "pcs", description: "",
   costPrice: "", sellingPrice: "", markup: "", vatRate: "16", minPrice: "", allowDiscount: true, sellOnPos: true,
   preferredSupplier: "", supplierCode: "", reorderLevel: "0", reorderQty: "0",
-  trackStock: true, serialized: false, trackBatches: false,
+  itemType: "stock",
 });
 const markupOf = (cost, price) => (Number(cost) > 0 && price !== "" ? (((Number(price) - Number(cost)) / Number(cost)) * 100).toFixed(1) : "");
 const toForm = (p) => ({
@@ -40,7 +43,7 @@ const toForm = (p) => ({
   minPrice: Number(p.minPrice) > 0 ? String(p.minPrice) : "", allowDiscount: p.allowDiscount !== false, sellOnPos: p.sellOnPos !== false,
   preferredSupplier: p.preferredSupplier?._id || p.preferredSupplier || "", supplierCode: p.supplierCode || "",
   reorderLevel: String(p.reorderLevel ?? "0"), reorderQty: String(p.reorderQty ?? "0"),
-  trackStock: p.trackStock !== false, serialized: p.serialized === true, trackBatches: p.trackBatches === true,
+  itemType: itemTypeOf(p),
 });
 
 const Row = ({ label, children, strong, tone = "" }) => (
@@ -50,12 +53,18 @@ const Row = ({ label, children, strong, tone = "" }) => (
   </div>
 );
 
-const InvProductForm = () => {
-  const { id } = useParams();
+// embedded: { onSaved(record), onCancel } when opened by "+ Add new product" from another form
+const InvProductForm = ({ embedded = null }) => {
+  const params = useParams();
+  const id = embedded ? undefined : params.id;
+  const Shell = embedded ? Fragment : InventoryShell;
+  const formId = embedded ? "inv-product-form-quick" : "inv-product-form";
+  const quick = useInvQuickCreate();
   const isEdit = !!id;
   const navigate = useNavigate();
   const business = activeBusinessId(useSelector(selectCurrentCompany));
   const [form, setForm] = useState(emptyForm);
+  const leave = () => (embedded ? embedded.onCancel() : navigate(LIST, { replace: true }));
   const [saving, setSaving] = useState(false);
   // a new product's price follows the cost (default markup) until it is typed by hand
   const [priceTouched, setPriceTouched] = useState(isEdit);
@@ -69,18 +78,8 @@ const InvProductForm = () => {
   const [filledFrom, setFilledFrom] = useState(null);
   if (product && product !== filledFrom) { setFilledFrom(product); setForm(toForm(product)); }
 
-  const { data: categories = [] } = useQuery({
-    queryKey: ["inv-categories-ref", business],
-    queryFn: async () => { const d = await inventoryApi.listCategories({ active: true }); return Array.isArray(d) ? d : d?.data ?? []; },
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
-  const { data: posSettings } = useQuery({
-    queryKey: ["inv-pos-settings-ref", business],
-    queryFn: () => inventoryApi.getPOSSettings(),
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
+  const categories = useInvCategories();
+  const posSettings = usePosSettings();
   const supplierOptions = useSuppliers();
   const { data: batches } = useQuery({
     queryKey: ["inv-product-batches", id],
@@ -98,11 +97,22 @@ const InvProductForm = () => {
   const defaultMarkup = Number(posSettings?.defaultMarkupPercent || 0);
   const pricesIncludeVat = Boolean(posSettings?.pricesIncludeVat);
   const categoryOptions = useMemo(() => [{ value: "", label: "None" }, ...categories.map((c) => ({ value: c._id, label: c.name }))], [categories]);
-  const customUom = !UOM_OPTIONS.includes(form.unitOfMeasure);
+  // the standard units plus the company's own (Inventory → Setup → Units)
+  const { data: companyUnits } = useQuery({
+    queryKey: ["inv-units", business],
+    queryFn: async () => normalizeList(await inventoryApi.listUnits(), "data"),
+    staleTime: 60_000,
+    enabled: !!business,
+  });
+  const unitList = useMemo(() => {
+    const own = (companyUnits || []).filter((u) => u.active !== false).map((u) => String(u.abbreviation || u.name || "").trim()).filter(Boolean);
+    return [...new Set([...UOM_OPTIONS, ...own])];
+  }, [companyUnits]);
+  const customUom = !unitList.includes(form.unitOfMeasure);
   const uomOptions = useMemo(() => [
-    ...UOM_OPTIONS.map((u) => ({ value: u, label: u })),
+    ...unitList.map((u) => ({ value: u, label: u })),
     { value: "__custom", label: customUom && form.unitOfMeasure ? `${form.unitOfMeasure} (custom)` : "Other…" },
-  ], [customUom, form.unitOfMeasure]);
+  ], [customUom, form.unitOfMeasure, unitList]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const setVal = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -135,6 +145,7 @@ const InvProductForm = () => {
     });
   };
 
+  const isService = form.itemType === "service";
   const cost = Number(form.costPrice || 0);
   const price = Number(form.sellingPrice || 0);
   const vatPct = form.vatRate === "0z" ? 0 : Number(form.vatRate || 0);
@@ -169,13 +180,13 @@ const InvProductForm = () => {
       reorderQty: Number(form.reorderQty || 0),
       category: form.category || null,
       preferredSupplier: form.preferredSupplier || null,
-      serialized: form.trackStock ? form.serialized : false,
-      trackBatches: form.trackStock ? form.trackBatches : false,
+      // services keep no stock: nothing to reorder
+      ...(isService ? { reorderLevel: 0, reorderQty: 0 } : {}),
     };
     try {
-      if (isEdit) await inventoryApi.updateProduct(id, payload);
-      else await inventoryApi.createProduct(payload);
+      const saved = isEdit ? await inventoryApi.updateProduct(id, payload) : await inventoryApi.createProduct(payload);
       toast.success(isEdit ? "Product updated" : "Product created");
+      if (embedded) { await embedded.onSaved(saved); return; }
       navigate(LIST, { replace: true });
     } catch (err) {
       toast.error(apiError(err, "Could not save the product"));
@@ -197,6 +208,7 @@ const InvProductForm = () => {
   const lots = Array.isArray(batches) ? batches : [];
   const recent = moves?.data || [];
   const uom = form.unitOfMeasure || "";
+  const savedType = isEdit ? itemTypeOf(product) : null;
 
   const side = (
     <>
@@ -213,13 +225,18 @@ const InvProductForm = () => {
       </Section>
       {isEdit && product?.trackStock !== false && (
         <Section title="Stock">
-          <Row label="On hand" strong>{fmtQty(product?.stockBalance)} {uom}</Row>
+          <Row label="On hand" strong>{fmtQty(product?.stockBalance)} {savedType === "serial" ? (Number(product?.stockBalance) === 1 ? "unit" : "units") : uom}</Row>
           <Row label="Average cost">KES {fmtAmt(product?.costPrice)}</Row>
           <Row label="Stock value">KES {fmtAmt(Math.max(Number(product?.stockBalance || 0), 0) * Number(product?.costPrice || 0))}</Row>
           {byBranch.length > 0 && <div className="my-1 border-t border-slate-200" />}
           {byBranch.map((l) => <Row key={l.location} label={l.locationName}>{fmtQty(l.balance)}</Row>)}
           {Number(product?.reorderLevel) > 0 && Number(product?.stockBalance) <= Number(product?.reorderLevel) && (
             <p className="mt-1"><Pill tone="amber">Low: at or below {fmtQty(product.reorderLevel)}</Pill></p>
+          )}
+          {savedType === "serial" && (
+            <button type="button" onClick={() => navigate("/inventory/serials", { state: { product: id, productName: product?.name } })} className="mt-1 text-[11px] font-bold text-[#0B3B2E] hover:underline">
+              See its serial numbers
+            </button>
           )}
         </Section>
       )}
@@ -229,7 +246,7 @@ const InvProductForm = () => {
           {lots.length > 10 && <p className="text-[11px] text-slate-500">+{lots.length - 10} more</p>}
         </Section>
       )}
-      {!isEdit && (
+      {!isEdit && !isService && (
         <p className="border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
           Opening stock is entered under Stock Adjustments → Opening, or received on a purchase order. Cost then becomes the average of what you paid.
         </p>
@@ -238,17 +255,18 @@ const InvProductForm = () => {
   );
 
   return (
-    <InventoryShell>
+    <Shell>
       <FormPage
-        formId="inv-product-form"
+        embedded={!!embedded}
+        formId={formId}
         onSubmit={save}
         side={side}
         footerLeft={isEdit ? `Editing ${product?.name || ""}` : "New product"}
         footer={
           <>
-            <button type="button" onClick={() => navigate(LIST, { replace: true })} className={footerBtn} disabled={saving}>Cancel</button>
+            <button type="button" onClick={leave} className={footerBtn} disabled={saving}>Cancel</button>
             {!isEdit && <button type="button" onClick={() => { setForm(emptyForm()); setPriceTouched(false); }} className={footerBtn} disabled={saving}>Reset</button>}
-            <button type="submit" form="inv-product-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : isEdit ? "Save changes" : "Save product"}</button>
+            <button type="submit" form={formId} disabled={saving} className={footerPrimary}>{saving ? "Saving…" : isEdit ? "Save changes" : "Save product"}</button>
           </>
         }
       >
@@ -261,7 +279,8 @@ const InvProductForm = () => {
               <input className={inputClass} value={form.brand} onChange={set("brand")} placeholder="e.g. Brookside" />
             </Field>
             <Field label="Category">
-              <AppSelect value={form.category} onChange={(v) => setVal("category", v ?? "")} options={categoryOptions} placeholder="None" searchable size="sm" />
+              <AppSelect value={form.category} onChange={(v) => setVal("category", v ?? "")} options={categoryOptions} placeholder="None" searchable size="sm"
+                createLabel="Add new category" onCreate={() => quick.open("category", { onCreated: (c) => setVal("category", c._id) })} />
             </Field>
             <Field label="SKU / item code" hint="Your own code. Leave blank if you don't use one.">
               <input className={`${inputClass} uppercase placeholder:normal-case`} value={form.sku} onChange={set("sku")} placeholder="e.g. MLK-500" />
@@ -275,6 +294,9 @@ const InvProductForm = () => {
                 onChange={(v) => setVal("unitOfMeasure", v === "__custom" ? (customUom ? form.unitOfMeasure : "") : (v || "pcs"))}
                 options={uomOptions}
                 size="sm"
+                searchable
+                createLabel="Add new unit"
+                onCreate={() => quick.open("unit", { onCreated: (u) => setVal("unitOfMeasure", String(u.abbreviation || u.name || "").trim() || "pcs") })}
               />
             </Field>
             {customUom && (
@@ -283,14 +305,34 @@ const InvProductForm = () => {
               </Field>
             )}
             <Field label="Description" className={customUom ? "col-span-2 md:col-span-4" : "col-span-2 md:col-span-1"}>
-              <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Size, colour, model… (searchable)" />
+              <TextArea maxLength={1000} value={form.description} onChange={set("description")} placeholder="Size, colour, model… (searchable)" />
             </Field>
           </div>
         </Section>
 
+        <Section title="Item type">
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.entries(ITEM_TYPES).map(([value, t]) => {
+              const on = form.itemType === value;
+              return (
+                <label key={value} className={`flex cursor-pointer items-start gap-2 border px-2.5 py-1.5 ${on ? "border-[#0B3B2E] bg-[#0B3B2E]/5" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+                  <input type="radio" name="itemType" className="mt-0.5 h-3.5 w-3.5 accent-[#0B3B2E]" checked={on} onChange={() => setVal("itemType", value)} />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-bold text-slate-900">{t.label}</span>
+                    <span className="block text-[10px] leading-tight text-slate-600">{t.hint}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          {isEdit && savedType !== form.itemType && Number(product?.stockBalance) !== 0 && (
+            <p className="mt-1 text-[11px] text-amber-700">This product has stock on hand. {form.itemType === "serial" ? "Serial numbers can only be turned on with no stock: write it off or sell it first, then enter it again with its serials." : "Check the change before saving."}</p>
+          )}
+        </Section>
+
         <Section title="Price and tax">
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Cost price" hint={isEdit ? "Changing it with stock on hand revalues that stock." : "Average cost updates as you receive stock."}>
+            <Field label="Cost price" hint={isService ? "What it costs you each time (e.g. the rider). Used for profit." : isEdit ? "Changing it with stock on hand revalues that stock." : "Average cost updates as you receive stock."}>
               <CurrencyInput value={form.costPrice} onChange={setCost} />
             </Field>
             <Field label="Markup %" hint="Type a markup or a price; the other follows.">
@@ -317,39 +359,25 @@ const InvProductForm = () => {
           </div>
         </Section>
 
+        {!isService && (
         <Section title="Buying">
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
             <Field label="Preferred supplier" hint="Low Stock orders it from them.">
-              <AppSelect value={form.preferredSupplier} onChange={(v) => setVal("preferredSupplier", v ?? "")} options={supplierOptions} placeholder="None" searchable clearable size="sm" />
+              <AppSelect value={form.preferredSupplier} onChange={(v) => setVal("preferredSupplier", v ?? "")} options={supplierOptions} placeholder="None" searchable clearable size="sm"
+                createLabel="Add new supplier" onCreate={() => quick.open("supplier", { onCreated: (s) => setVal("preferredSupplier", s._id) })} />
             </Field>
             <Field label="Supplier's item code" hint="Shown on purchase orders.">
               <input className={inputClass} value={form.supplierCode} onChange={set("supplierCode")} placeholder="Their code for it" />
             </Field>
-            {form.trackStock && (
-              <>
-                <Field label="Reorder level" hint="Shows in Low Stock at or below this.">
-                  <input type="number" min="0" step="1" className={inputClass} value={form.reorderLevel} onChange={set("reorderLevel")} />
-                </Field>
-                <Field label="Reorder quantity" hint="How many to order. 0 = Low Stock suggests.">
-                  <input type="number" min="0" step="1" className={inputClass} value={form.reorderQty} onChange={set("reorderQty")} />
-                </Field>
-              </>
-            )}
+            <Field label="Reorder level" hint="Shows in Low Stock at or below this.">
+              <input type="number" min="0" step="1" className={inputClass} value={form.reorderLevel} onChange={set("reorderLevel")} />
+            </Field>
+            <Field label="Reorder quantity" hint="How many to order. 0 = Low Stock suggests.">
+              <input type="number" min="0" step="1" className={inputClass} value={form.reorderQty} onChange={set("reorderQty")} />
+            </Field>
           </div>
         </Section>
-
-        <Section title="Stock">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-            <Toggle checked={form.trackStock} onChange={(v) => setVal("trackStock", v)} label="Track stock" title="Turn off for services and other items you don't count" />
-            {form.trackStock && <Toggle checked={form.serialized} onChange={(v) => setVal("serialized", v)} label="Serial / IMEI per unit" title="Each unit has its own serial or IMEI number" />}
-            {form.trackStock && <Toggle checked={form.trackBatches} onChange={(v) => setVal("trackBatches", v)} label="Batches & expiry" title="Ask for a batch number and expiry date when stock arrives; the till sells the earliest expiry first and won't sell expired stock. Stock already on hand shows as Unbatched." />}
-          </div>
-          <p className="mt-1 text-[11px] text-slate-600">
-            {!form.trackStock ? "Not counted: sales of this item never touch stock."
-              : form.trackBatches ? "Deliveries ask for a batch number and expiry date. The till sells the earliest expiry first and refuses expired stock."
-              : "Stock goes down with every sale and up with every delivery."}
-          </p>
-        </Section>
+        )}
 
         {isEdit && recent.length > 0 && (
           <Section title="Latest stock movements" bodyClass="p-0">
@@ -382,7 +410,8 @@ const InvProductForm = () => {
           </Section>
         )}
       </FormPage>
-    </InventoryShell>
+      {quick.element}
+    </Shell>
   );
 };
 

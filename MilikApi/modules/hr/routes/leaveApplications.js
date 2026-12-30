@@ -9,6 +9,7 @@ import User from '../../../models/User.js';
 import { enforceDifferentApprover } from '../../../utils/approvalControls.js';
 import { resolveCompanyId, currentUserId, escapeRegex, parsePage, parseLimit, requireOid, toOid } from '../services/hrScope.js';
 import { matchEmployeeIds } from '../services/hrSearch.js';
+import { dayStart, dayEnd } from '../../../utils/dateFilters.js';
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
@@ -76,7 +77,7 @@ router.get('/stats', verifyUser, can('view'), async (req, res) => {
 router.get('/', verifyUser, can('view'), async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
-    const { employee, leaveType, status, search, page, limit } = req.query;
+    const { employee, leaveType, status, search, from, to, page, limit } = req.query;
     const safePage  = parsePage(page);
     const safeLimit = parseLimit(limit);
 
@@ -84,6 +85,9 @@ router.get('/', verifyUser, can('view'), async (req, res) => {
     if (employee)  query.employee  = employee;
     if (leaveType) query.leaveType = leaveType;
     if (status && status !== 'all') query.status = status;
+    // leave that overlaps the chosen East Africa days (starts before the range ends, ends after it starts)
+    if (to) query.startDate = { $lt: dayEnd(to) };
+    if (from) query.endDate = { $gte: dayStart(from) };
     // search = the employee's name / number / phone / department
     const matchedIds = search ? await matchEmployeeIds(companyId, search) : null;
     if (matchedIds) {

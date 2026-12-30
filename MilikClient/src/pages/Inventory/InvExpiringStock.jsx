@@ -19,7 +19,7 @@ import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast, actionBtnDanger } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort } from "./invHelpers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
-import { useStockPickers } from "./invStockPickers";
+import { useLocationOptions } from "./invStockPickers";
 
 const NS = "/inventory/expiring";
 const WINDOW_OPTIONS = [
@@ -47,7 +47,7 @@ const status = (b) => {
 const InvExpiringStock = () => {
   const company = useSelector(selectCurrentCompany);
   const business = activeBusinessId(company);
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
   const [days, setDays] = useTabState(`${NS}:days`, "30");
   const [location, setLocation] = useTabState(`${NS}:location`, "");
   const [searchText, setSearchText] = useTabState(`${NS}:search`, "");

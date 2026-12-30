@@ -4,6 +4,7 @@ import InvStockLevel from "../models/InvStockLevel.js";
 import InvProduct from "../models/InvProduct.js";
 import { createError } from "../../../utils/error.js";
 import { syncBatchBuckets, moveBatches } from "./stockBatches.js";
+import { checkSerialRows, moveSerials } from "./stockSerials.js";
 
 // ─── The stock engine ────────────────────────────────────────────────────────────────────────
 // Every stock movement in the module goes through postStockEntries. In ONE transaction it:
@@ -51,7 +52,11 @@ export const runInvTransaction = async (fn, { retries = 3 } = {}) => {
     const session = await mongoose.startSession();
     try {
       let out;
-      await session.withTransaction(async () => { out = await fn(session); });
+      await session.withTransaction(async () => {
+        // which businesses had complete running rows BEFORE this attempt's snapshot (see companyOnHand)
+        session.invSeeded = new Set(seededBusinesses);
+        out = await fn(session);
+      });
       return out;
     } catch (err) {
       if (attempt < retries && isStockLevelDupKey(err)) continue;
@@ -79,6 +84,8 @@ const seedLevel = async (business, location, product, session) => {
  * Batch-tracked products (trackBatches) also take per entry: `batch` + `expiryDate`, or
  * `batches: [{ batchNumber, expiryDate, qty }]`, `requireBatch` and `blockExpired` (stockBatches.js);
  * the saved entry carries `batchAllocations`.
+ * Serial-tracked products (serialized) take `serials: [..]` per entry, exactly |qty| of them
+ * (stockSerials.js); the saved entry carries them.
  */
 export const postStockEntries = async (entries = [], { session = null, allowNegative = false } = {}) => {
   if (!entries.length) return [];
@@ -99,9 +106,10 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
 
   // Products, with the current average cost, read inside the transaction.
   const productIds = [...new Set(rows.map((r) => r.product))];
-  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice trackStock trackBatches").session(session);
+  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice trackStock trackBatches serialized").session(session);
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   for (const id of productIds) if (!productMap.has(id)) throw createError(404, `Product ${id} not found`);
+  checkSerialRows(rows, productMap); // serial-tracked: exactly |qty| serials per entry
 
   // Make sure every touched (location, product) has its running row.
   const pairs = [...new Map(rows.map((r) => [pairKey(r.location, r.product), r])).values()];
@@ -119,14 +127,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
 
   // Company-wide on-hand, needed only to blend an arriving cost into the average.
   const costProducts = [...new Set(rows.filter((r) => r.costMode === "in" || r.costMode === "reverse_in").map((r) => r.product))];
-  const onHand = new Map();
-  if (costProducts.length) {
-    const totals = await InvStockEntry.aggregate([
-      { $match: { business: oid(business), product: { $in: costProducts.map(oid) } } },
-      { $group: { _id: "$product", qty: { $sum: "$qty" } } },
-    ]).session(session);
-    for (const t of totals) onHand.set(String(t._id), Number(t.qty) || 0);
-  }
+  const onHand = costProducts.length ? await companyOnHand(business, costProducts, session) : new Map();
 
   // Walk the entries in order, costing each and moving the average.
   const avg = new Map(products.map((p) => [String(p._id), Number(p.costPrice) || 0]));
@@ -173,6 +174,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
 
   // Batch quantities move with the level (FEFO out, named batch in) — see stockBatches.js.
   await moveBatches({ business, rows, productMap, session, allowNegative });
+  await moveSerials({ business, rows, productMap, session });
 
   const saved = await InvStockEntry.insertMany(
     rows.map((r) => ({
@@ -190,6 +192,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
       batch: String(r.batch || "").trim(),
       expiryDate: r.expiryDate || null,
       batchAllocations: r.batchAllocations || [],
+      serials: r.serials || [],
       notes: String(r.notes || "").trim(),
       createdBy: r.createdBy || null,
     })),
@@ -242,6 +245,29 @@ export const ensureBusinessSeeded = async (business) => {
     }
   }
   seededBusinesses.add(key);
+};
+
+/**
+ * productId -> company-wide on hand (every location), read inside `session` when given. Once the business's
+ * running rows are known to be complete in this process (ensureBusinessSeeded ran, and every pair touched
+ * since got its row from seedLevel), this sums a handful of InvStockLevel rows instead of the product's
+ * whole movement history — the delivery hot path stays flat as history grows. Before that it sums the
+ * history, exactly as it always did.
+ */
+export const companyOnHand = async (business, productIds = [], session = null) => {
+  const ids = [...new Set(productIds.map(String))].map(oid);
+  const out = new Map();
+  if (!ids.length) return out;
+  // a transaction trusts only what was seeded before it started (its snapshot may predate a seed run)
+  const seeded = session?.invSeeded ? session.invSeeded.has(String(business)) : seededBusinesses.has(String(business));
+  const Model = seeded ? InvStockLevel : InvStockEntry;
+  const q = Model.aggregate([
+    { $match: { business: oid(business), product: { $in: ids } } },
+    { $group: { _id: "$product", qty: { $sum: "$qty" } } },
+  ]);
+  if (session) q.session(session);
+  for (const t of await q) out.set(String(t._id), Number(t.qty) || 0);
+  return out;
 };
 
 /** Test hook: forget which businesses were seeded (the test database is wiped between files). */

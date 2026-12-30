@@ -26,6 +26,7 @@ import printTabularList from "../../utils/printList";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
 import { invalidateServiceProvidersCache } from "../../utils/serviceProvidersCache";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const formatMoney = (value) =>
   Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -442,7 +443,7 @@ const ServiceProviders = () => {
             </div>
             <div>
               <label className={labelClass}>Notes</label>
-              <textarea rows={2} value={takeOnForm.notes} onChange={(e) => setTakeOnForm((prev) => ({ ...prev, notes: e.target.value }))} className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} placeholder="e.g. Carried over from previous accounting system" />
+              <TextArea value={takeOnForm.notes} onChange={(e) => setTakeOnForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder="e.g. Carried over from previous accounting system" />
             </div>
           </div>
         </Modal>

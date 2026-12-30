@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import ChartOfAccount from "../models/ChartOfAccount.js";
 import Company from "../models/Company.js";
+import { escapeRegex } from "../utils/escapeRegex.js";
 
 const SYSTEM_CHART_TEMPLATE = [
   { code: "1100", name: "Cash on Hand", type: "asset", group: "assets", subGroup: "Cashbooks", isSystem: true, isHeader: false, isPosting: true },
@@ -342,7 +343,7 @@ export const findChartOfAccounts = async ({
   }
 
   if (search) {
-    const pattern = String(search).trim();
+    const pattern = escapeRegex(String(search).trim());
     query.$and = [
       ...(query.$and || []),
       {

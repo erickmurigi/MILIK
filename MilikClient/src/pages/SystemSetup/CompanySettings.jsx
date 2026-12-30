@@ -3,6 +3,7 @@ import { useTabState } from "../../hooks/useTabState";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { useQueryClient } from "@tanstack/react-query";
+import { settingsChanged, tellOtherTabs } from "../../utils/settingsSync";
 import { selectCurrentCompany } from "../../redux/selectors";
 import { selectCompanySettings, fetchCompanySettings, getSettingsSuccess } from "../../redux/companySettingsRedux";
 import { SALE_PLURAL_OF, SALE_TERM_KEYS, TERM_DEFAULTS } from "../../hooks/useTerm";
@@ -784,8 +785,8 @@ const INV_POS_DEFAULTS = {
   receiptHeader: "", receiptFooter: "Thank you for your business!",
   showVATBreakdown: true, showCashierName: true, showReceiptNumber: true,
   autoReceiptPrint: true, receiptPaper: "80", currency: "KES", currencySymbol: "Ksh",
-  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, pricesIncludeVat: false, maxDiscountPercent: 100,
-  blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5,
+  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, pricesIncludeVat: true, maxDiscountPercent: 100, maxDiscountType: "percent", maxDiscountAmount: 0,
+  blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5, pinLength: "4",
   allowExpiredSale: false,
 };
 
@@ -1288,6 +1289,7 @@ const TerminologyPanel = ({ currentCompany }) => {
       const freshTerminology = result?.data?.terminology ?? {};
       if (companySettings) {
         dispatch(getSettingsSuccess({ ...companySettings, terminology: freshTerminology }));
+        tellOtherTabs("companySettings");
       } else {
         dispatch(fetchCompanySettings(currentCompany._id));
       }
@@ -1660,6 +1662,7 @@ const CompanySettings = () => {
       // own local `settings` state and never otherwise touches that cache, so without this an
       // edit made here wouldn't show up on those pages until something else happened to refetch it.
       dispatch(getSettingsSuccess(response.data));
+      tellOtherTabs("companySettings");
       setTaxConfig(normalizeTaxConfiguration(response.data || {}));
       setAccountingDefaults(normalizeAccountingDefaults(response.data || {}));
       setHrAccountingDefaults(normalizeHrAccountingDefaults(response.data || {}));
@@ -1828,10 +1831,13 @@ const CompanySettings = () => {
           defaultMarkupPercent: d.defaultMarkupPercent ?? 0,
           pricesIncludeVat:  d.pricesIncludeVat  ?? false,
           maxDiscountPercent: d.maxDiscountPercent ?? 100,
+          maxDiscountType:   d.maxDiscountType === "amount" ? "amount" : "percent",
+          maxDiscountAmount: d.maxDiscountAmount ?? 0,
           blindClose:        d.blindClose        ?? true,
           cashierPins:       d.cashierPins       ?? false,
           requirePinPerSale: d.requirePinPerSale ?? false,
           pinIdleLockMinutes: d.pinIdleLockMinutes ?? 5,
+          pinLength: String(d.pinLength ?? 4),
           allowExpiredSale:  d.allowExpiredSale  ?? false,
         });
         setInvEtimsCompany(d.etimsCompany || null);
@@ -1895,6 +1901,7 @@ const CompanySettings = () => {
         numberPrefixes: cwNumberPrefixes,
       });
       toast.success("Car Wash settings saved.");
+      settingsChanged("carWash");
       setDirtyCW(false);
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save Car Wash settings");
@@ -1909,10 +1916,15 @@ const CompanySettings = () => {
         decimalPlaces: Number(invPOSForm.decimalPlaces),
         defaultMarkupPercent: Number(invPOSForm.defaultMarkupPercent) || 0,
         maxDiscountPercent: Math.min(100, Math.max(0, Number(invPOSForm.maxDiscountPercent) || 0)),
+        maxDiscountType: invPOSForm.maxDiscountType === "amount" ? "amount" : "percent",
+        maxDiscountAmount: Math.max(0, Number(invPOSForm.maxDiscountAmount) || 0),
         pinIdleLockMinutes: Math.min(240, Math.max(0, Math.round(Number(invPOSForm.pinIdleLockMinutes) || 0))),
+        pinLength: Number(invPOSForm.pinLength) === 6 ? 6 : 4,
       });
       toast.success("POS settings saved.");
       setDirtyInvPOS(false);
+      // every screen holding a copy (product form, till, receipts) picks up the new rules at once
+      settingsChanged("inventoryPos");
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save POS settings");
     } finally { setSavingInvPOS(false); }
@@ -2644,6 +2656,7 @@ const CompanySettings = () => {
       const freshIncomeRules = result?.data?.incomeRules ?? incomeRules;
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({ ...reduxCompanySettings, incomeRules: freshIncomeRules }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Income rules saved.");
     } catch (err) {
@@ -2662,6 +2675,7 @@ const CompanySettings = () => {
       setPmsBillingForm(fresh);
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({ ...reduxCompanySettings, pmsBilling: fresh }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Document numbering prefixes saved.");
     } catch (err) {
@@ -2680,6 +2694,7 @@ const CompanySettings = () => {
       setInvoiceDueDateSettings(fresh);
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({ ...reduxCompanySettings, invoiceDueDateSettings: fresh }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Invoice due-date settings saved.");
     } catch (err) {
@@ -2698,6 +2713,7 @@ const CompanySettings = () => {
       setReceiptPriorityOrder(fresh);
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({ ...reduxCompanySettings, receiptAllocationPriority: { order: fresh } }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Receipt allocation priority saved.");
     } catch (err) {
@@ -2727,6 +2743,7 @@ const CompanySettings = () => {
       const freshThreshold = result?.data?.expenseApprovalThreshold;
       if (reduxCompanySettings) {
         dispatch(getSettingsSuccess({ ...reduxCompanySettings, expenseApprovalThreshold: freshThreshold ?? null }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Expense approval settings saved.");
     } catch (err) {
@@ -2758,6 +2775,7 @@ const CompanySettings = () => {
           approvalDocuments: result?.data?.approvalDocuments ?? reduxCompanySettings.approvalDocuments,
           differentApproverEnforcedFor: result?.data?.differentApproverEnforcedFor ?? reduxCompanySettings.differentApproverEnforcedFor,
         }));
+        tellOtherTabs("companySettings");
       }
       toast.success("Approval controls saved.");
     } catch (err) {
@@ -2987,6 +3005,7 @@ const CompanySettings = () => {
       setDepositHolder({ saved, value: saved });
       setDepositHolderPreview(res?.data?.lockedTenants?.length ? { holder: saved, propertiesToUpdate: 0, tenantsToUpdate: 0, lockedTenants: res.data.lockedTenants, applied: true } : null);
       if (reduxCompanySettings) dispatch(getSettingsSuccess({ ...reduxCompanySettings, depositHolderDefault: saved }));
+      tellOtherTabs("companySettings");
       dispatch(getProperties({ business: currentCompany._id })); // tenant forms read each property's holder
       toast.success(`Deposit holder saved. ${res?.data?.propertiesUpdated || 0} properties and ${res?.data?.tenantsUpdated || 0} tenants updated.`);
     } catch (err) {
@@ -3944,6 +3963,7 @@ const CompanySettings = () => {
     try {
       await adminRequests.put(url, body);
       toast.success(message);
+      tellOtherTabs("propertySales");
       await Promise.all([
         loadSaleSettings(),
         queryClient.invalidateQueries({ queryKey: ["sale-settings", currentCompany?._id] }),
@@ -4549,10 +4569,27 @@ const CompanySettings = () => {
           >
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Most a cashier can discount (%)</label>
-                <Input type="number" min="0" max="100" step="1"
-                  value={invPOSForm.maxDiscountPercent} onChange={setInvPOSVal("maxDiscountPercent")} placeholder="e.g. 10" />
-                <p className="mt-0.5 text-[10px] text-slate-400">More than this, or changing a price, needs the "Change prices / discount above the limit" permission, or a manager's PIN.</p>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Most a cashier can discount</label>
+                <div className="flex gap-1.5">
+                  <select className="h-7 w-[150px] shrink-0 border border-slate-300 bg-white px-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                    value={invPOSForm.maxDiscountType} onChange={setInvPOSVal("maxDiscountType")}>
+                    <option value="percent">% of the item's price</option>
+                    <option value="amount">Fixed KES per item</option>
+                  </select>
+                  {invPOSForm.maxDiscountType === "amount" ? (
+                    <Input type="number" min="0" step="1"
+                      value={invPOSForm.maxDiscountAmount} onChange={setInvPOSVal("maxDiscountAmount")} placeholder="e.g. 50" />
+                  ) : (
+                    <Input type="number" min="0" max="100" step="1"
+                      value={invPOSForm.maxDiscountPercent} onChange={setInvPOSVal("maxDiscountPercent")} placeholder="e.g. 10" />
+                  )}
+                </div>
+                <p className="mt-0.5 text-[10px] text-slate-400">
+                  {invPOSForm.maxDiscountType === "amount"
+                    ? `Up to KES ${Number(invPOSForm.maxDiscountAmount) || 0} off each item, whatever its price.`
+                    : `Up to ${Number(invPOSForm.maxDiscountPercent) || 0}% off each item's price.`}
+                  {" "}More, or changing a price, needs the "Change prices / discount above the limit" permission or a manager's PIN.
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Default markup (%)</label>
@@ -4593,6 +4630,15 @@ const CompanySettings = () => {
                   <Input type="number" min="0" max="240" step="1" disabled={!invPOSForm.cashierPins}
                     value={invPOSForm.pinIdleLockMinutes} onChange={setInvPOSVal("pinIdleLockMinutes")} placeholder="e.g. 5" />
                   <p className="mt-0.5 text-[10px] text-slate-400">0 = never lock by time. The cashier types their PIN to carry on.</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Till PIN length</label>
+                  <select className="h-7 w-full border border-slate-300 bg-white px-2.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                    value={invPOSForm.pinLength} onChange={setInvPOSVal("pinLength")}>
+                    <option value="4">4 digits</option>
+                    <option value="6">6 digits (harder to guess)</option>
+                  </select>
+                  <p className="mt-0.5 text-[10px] text-slate-400">The till signs in on the last digit. Changing it means everyone resets their PIN.</p>
                 </div>
               </div>
             </div>

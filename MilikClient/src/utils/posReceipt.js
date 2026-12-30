@@ -1,4 +1,5 @@
 import { escapeHtml as esc, getCompanyDetails } from "./printKitCore";
+import { onSettingsChanged } from "./settingsSync";
 import { inventoryApi } from "../services/inventoryApi";
 
 const fmt = (n) =>
@@ -50,6 +51,9 @@ const kraHtml = (etims, qrSvg) => {
 // The company's Receipt Settings (header, footer, what to show, paper width), kept for a minute so a
 // run of reprints doesn't ask each time. ctx.settings (the till already has them) skips the request.
 let settingsCache = { at: 0, data: null };
+/** After POS settings are saved: the next receipt reads them fresh. */
+export const forgetReceiptSettings = () => { settingsCache = { at: 0, data: null }; };
+onSettingsChanged("inventoryPos", forgetReceiptSettings);
 const receiptSettings = (given) => {
   if (given) return Promise.resolve(given);
   if (settingsCache.data && Date.now() - settingsCache.at < 60000) return Promise.resolve(settingsCache.data);
@@ -112,12 +116,17 @@ function receiptHtml(sale, company = {}, ctx = {}, kra = null) {
              <td class="r text-muted">-${fmt(l.discount * l.qty)}</td>
            </tr>`
         : "";
+      // serial-tracked: the units sold (warranty), small under the item
+      const sn = Array.isArray(l.serials) && l.serials.length
+        ? `<tr class="sn-row"><td colspan="3" class="indent text-muted">S/N: ${l.serials.map(esc).join(", ")}</td></tr>`
+        : "";
       return `
         <tr class="item-row">
           <td class="product-name">${esc(l.productName)}</td>
           <td class="r qty-cell">×${esc(l.qty)}</td>
           <td class="r amount-cell">${fmt(l.lineTotal)}</td>
         </tr>
+        ${sn}
         ${discLine}`;
     })
     .join("");
@@ -244,6 +253,7 @@ function receiptHtml(sale, company = {}, ctx = {}, kra = null) {
     .qty-cell { white-space: nowrap; padding: 0 6px; }
     .amount-cell { white-space: nowrap; }
     .item-row + .disc-row td { font-size: 9.5px; }
+    .sn-row td { font-size: 9px; padding-top: 0; word-break: break-all; }
 
     .totals-table  { width: 100%; border-collapse: collapse; }
     .totals-table td { padding: 1px 0; font-size: 10.5px; }

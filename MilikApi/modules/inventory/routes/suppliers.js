@@ -4,7 +4,7 @@ import InvSupplier from "../models/InvSupplier.js";
 import { resolveActiveBusinessId } from "../services/inventoryScope.js";
 import { resolveSupplierApAccount } from "../services/inventoryAccountingService.js";
 import {
-  listSuppliers, getSupplier, createSupplier, updateSupplier, deleteSupplier,
+  listSuppliers, getSupplier, createSupplier, updateSupplier, deleteSupplier, getSupplierStatement,
 } from "../controllers/suppliersController.js";
 
 const router = express.Router();
@@ -30,6 +30,7 @@ router.post("/backfill-ap-accounts", can("manage"), async (req, res, next) => {
 });
 
 router.get("/",       can("view"), listSuppliers);
+router.get("/:id/statement", can("view"), getSupplierStatement);
 router.get("/:id",    can("view"), getSupplier);
 router.post("/",      can("manage"), createSupplier);
 router.put("/:id",    can("manage"), updateSupplier);

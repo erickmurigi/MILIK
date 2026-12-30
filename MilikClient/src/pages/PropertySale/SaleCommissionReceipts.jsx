@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import { FaBan, FaLink, FaPlus, FaRedoAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
-import SaleFilterBar from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import Modal from "../../components/common/Modal";
@@ -432,6 +432,8 @@ export default function SaleCommissionReceipts() {
   const [ownerFilt, setOwnerFilt] = useTabState(`${R}:owner`, "");
   const [status, setStatus] = useTabState(`${R}:status`, "active");
   const [onAccountOnly, setOnAccountOnly] = useTabState(`${R}:onAccount`, false);
+  const [dateFrom, setDateFrom] = useTabState(`${R}:dateFrom`, "");
+  const [dateTo, setDateTo] = useTabState(`${R}:dateTo`, "");
   const [page, setPage] = useTabState(`${R}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${R}:pageSize`, PAGE_SIZE);
   const [dialog, setDialog] = useState(null); // { kind: "record" | "allocate" | "void", receipt? }
@@ -454,11 +456,13 @@ export default function SaleCommissionReceipts() {
   const cashbookOptions = useMemo(() => cashbookAccounts.map((a) => ({ value: a._id, label: `${a.code ? `${a.code} — ` : ""}${a.name}` })), [cashbookAccounts]);
 
   const { data, isLoading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-commission-receipts", biz, ownerFilt, status, onAccountOnly, page, pageSize],
+    queryKey: ["sale-commission-receipts", biz, ownerFilt, status, onAccountOnly, dateFrom, dateTo, page, pageSize],
     queryFn: () => saleApi.listCommissionReceipts({
       business: biz, page, limit: pageSize, status,
       ...(ownerFilt && { owner: ownerFilt }),
       ...(onAccountOnly && { onAccount: "true" }),
+      ...(dateFrom && { dateFrom }),
+      ...(dateTo && { dateTo }),
     }),
     enabled: !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
@@ -494,7 +498,7 @@ export default function SaleCommissionReceipts() {
   const [exporting, setExporting] = useState(false);
   const exportReceipts = async () => {
     setExporting(true);
-    const filters = { business: biz, status, ...(ownerFilt && { owner: ownerFilt }), ...(onAccountOnly && { onAccount: "true" }) };
+    const filters = { business: biz, status, ...(ownerFilt && { owner: ownerFilt }), ...(onAccountOnly && { onAccount: "true" }), ...(dateFrom && { dateFrom }), ...(dateTo && { dateTo }) };
     await exportAfterFetch(() => fetchAllPages(saleApi.listCommissionReceipts, filters), ({ rows: all }) => ({
       filename: "commission-receipts",
       columns: [
@@ -515,8 +519,8 @@ export default function SaleCommissionReceipts() {
     setExporting(false);
   };
 
-  const resetFilters = () => { setOwnerFilt(""); setStatus("active"); setOnAccountOnly(false); setPage(1); };
-  const activeCount = [ownerFilt, status !== "active", onAccountOnly].filter(Boolean).length;
+  const resetFilters = () => { setOwnerFilt(""); setStatus("active"); setOnAccountOnly(false); setDateFrom(""); setDateTo(""); setPage(1); };
+  const activeCount = [ownerFilt, status !== "active", onAccountOnly, dateFrom, dateTo].filter(Boolean).length;
   const ft = "px-3 py-1.5 border-r border-slate-200 text-right font-mono tabular-nums";
 
   return (
@@ -543,6 +547,7 @@ export default function SaleCommissionReceipts() {
           <ListToolbar.Button variant={onAccountOnly ? "dark" : "outline"} onClick={() => { setOnAccountOnly((v) => !v); setPage(1); }}>
             On account only
           </ListToolbar.Button>
+          <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
         </SaleFilterBar>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">

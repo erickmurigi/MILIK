@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "react-toastify";
 import { FaBan, FaCheck, FaEdit, FaEllipsisV, FaHandshake, FaPlus, FaPrint, FaRedoAlt, FaTimes, FaTrash, FaUnlockAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
-import SaleFilterBar, { FilterSearch } from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange, FilterSearch } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
@@ -581,12 +581,14 @@ const SaleOffers = () => {
   const queryClient = useQueryClient();
 
   // Opened from a dashboard figure: start with exactly the filters it names (Dec 2026)
-  useArrivalFilters("/sale/offers", useLocation().state?.listFilters, (f) => ({ search: "", statusFilter: f.status || "", listingFilt: "", buyerFilt: "", page: 1 }));
+  useArrivalFilters("/sale/offers", useLocation().state?.listFilters, (f) => ({ search: "", statusFilter: f.status || "", listingFilt: "", buyerFilt: "", dateFrom: "", dateTo: "", page: 1 }));
   const [search, setSearch] = useTabState("/sale/offers:search", "");
   const debouncedSearch = useDebounce(search, 400);
   const [statusFilter, setStatusFilter] = useTabState("/sale/offers:statusFilter", "");
   const [listingFilt, setListingFilt] = useTabState("/sale/offers:listingFilt", "");
   const [buyerFilt,   setBuyerFilt]   = useTabState("/sale/offers:buyerFilt", "");
+  const [dateFrom,    setDateFrom]    = useTabState("/sale/offers:dateFrom", "");
+  const [dateTo,      setDateTo]      = useTabState("/sale/offers:dateTo", "");
   const [page, setPage] = useTabState("/sale/offers:page", 1);
   const [pageSize, setPageSize] = useTabState("/sale/offers:pageSize", LIMIT);
 
@@ -601,13 +603,15 @@ const SaleOffers = () => {
 
   // ── Queries ────────────────────────────────────────────────────────────────
   const { data: offersPage, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-offers", biz, debouncedSearch, statusFilter, listingFilt, buyerFilt, page, pageSize],
+    queryKey: ["sale-offers", biz, debouncedSearch, statusFilter, listingFilt, buyerFilt, dateFrom, dateTo, page, pageSize],
     queryFn: () => saleApi.listOffers({
       business: biz, limit: pageSize, page,
       ...(statusFilter     && { status:    statusFilter }),
       ...(debouncedSearch  && { search:    debouncedSearch }),
       ...(listingFilt      && { listingId: listingFilt }),
       ...(buyerFilt        && { buyerId:   buyerFilt }),
+      ...(dateFrom         && { dateFrom }),
+      ...(dateTo           && { dateTo }),
     }),
     enabled: !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
@@ -975,6 +979,8 @@ const SaleOffers = () => {
     ...(debouncedSearch && { search:    debouncedSearch }),
     ...(listingFilt     && { listingId: listingFilt }),
     ...(buyerFilt       && { buyerId:   buyerFilt }),
+    ...(dateFrom        && { dateFrom }),
+    ...(dateTo          && { dateTo }),
   });
   const reportColumns = [
     { label: `${T.saleOffer} No.`, value: (o) => o.offerNumber },
@@ -994,6 +1000,7 @@ const SaleOffers = () => {
       statusFilter && `Status: ${statusFilter}`,
       listingFilt && await fetchSaleRecordLabel("listing", listingFilt),
       buyerFilt && await fetchSaleRecordLabel("buyer", buyerFilt),
+      (dateFrom || dateTo) && `${dateFrom ? shortDate(dateFrom) : "…"} – ${dateTo ? shortDate(dateTo) : "…"}`,
       debouncedSearch && `Search: ${debouncedSearch}`,
     ].filter(Boolean);
     await printAfterFetch(() => fetchAllPages(saleApi.listOffers, buildReportFilters()), ({ rows }) => ({
@@ -1024,8 +1031,8 @@ const SaleOffers = () => {
         {/* Filter bar */}
         <SaleFilterBar
           leading={overdueCount > 0 ? <span className="shrink-0 font-mono text-[9px] font-black text-rose-600">{overdueCount} past validity</span> : null}
-          onReset={() => { setSearch(""); setStatusFilter(""); setListingFilt(""); setBuyerFilt(""); setPage(1); }}
-          activeCount={[search, statusFilter, listingFilt, buyerFilt].filter(Boolean).length}
+          onReset={() => { setSearch(""); setStatusFilter(""); setListingFilt(""); setBuyerFilt(""); setDateFrom(""); setDateTo(""); setPage(1); }}
+          activeCount={[search, statusFilter, listingFilt, buyerFilt, dateFrom, dateTo].filter(Boolean).length}
           trailing={
             <>
               <SalePrintButton onClick={printReport} busy={printing} disabled={isFetching || total === 0} />
@@ -1098,6 +1105,7 @@ const SaleOffers = () => {
           <AppSelect value={statusFilter} onChange={(v) => { setStatusFilter(v ?? ""); setPage(1); }} options={OFFER_STATUS_FILTER_OPTIONS} placeholder="All Statuses" clearable compact />
           <SaleRecordPicker kind="listing" value={listingFilt} onChange={(v) => { setListingFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleListings}`} clearable compact />
           <SaleRecordPicker kind="buyer" value={buyerFilt} onChange={(v) => { setBuyerFilt(v ?? ""); setPage(1); }} placeholder={`All ${T.saleBuyers}`} clearable compact />
+          <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
         </SaleFilterBar>
 
         {/* Table */}

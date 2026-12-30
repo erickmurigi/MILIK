@@ -3,6 +3,7 @@ import { FaCalendarAlt } from "react-icons/fa";
 import { useTerms } from "../../hooks/useTerm";
 import Modal from "../common/Modal";
 import FormField from "../common/FormField";
+import TextArea from "../common/TextArea";
 
 const GenerateStatementModal = ({ isOpen, properties = [], landlords = [], onClose, onGenerateDraft, loading = false }) => {
   const { property: termProperty, landlord: termLandlord } = useTerms("property", "landlord");
@@ -82,9 +83,11 @@ const GenerateStatementModal = ({ isOpen, properties = [], landlords = [], onClo
         </div>
 
         <FormField label="Notes (Optional)">
-          <textarea value={formData.notes} onChange={(e) => set("notes", e.target.value)} rows={3}
+          <TextArea
+            value={formData.notes}
+            onChange={(e) => set("notes", e.target.value)}
             placeholder="Add any notes…"
-            className="w-full border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#0B3B2E] resize-none" />
+          />
         </FormField>
       </form>
     </Modal>

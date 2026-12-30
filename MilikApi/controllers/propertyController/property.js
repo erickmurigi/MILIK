@@ -872,28 +872,28 @@ export const getProperties = async (req, res, next) => {
       query._id = { $in: foPropertyIds };
     }
 
-    const orConditions = [];
+    // search and location must BOTH match when both are given (one shared $or made either enough)
+    const andConditions = [];
 
     if (search) {
-      orConditions.push(
+      andConditions.push({ $or: [
         { propertyCode: { $regex: search, $options: "i" } },
         { propertyName: { $regex: search, $options: "i" } },
-        { lrNumber: { $regex: search, $options: "i" } }
-      );
+        { lrNumber: { $regex: search, $options: "i" } },
+      ] });
     }
 
     if (location) {
-      orConditions.push(
+      andConditions.push({ $or: [
         { address: { $regex: location, $options: "i" } },
         { townCityState: { $regex: location, $options: "i" } },
         { estateArea: { $regex: location, $options: "i" } },
-        { roadStreet: { $regex: location, $options: "i" } }
-      );
+        { roadStreet: { $regex: location, $options: "i" } },
+      ] });
     }
 
-    if (orConditions.length > 0) {
-      query.$or = orConditions;
-    }
+    if (andConditions.length === 1) Object.assign(query, andConditions[0]);
+    else if (andConditions.length > 1) query.$and = andConditions;
 
     if (status) query.status = status;
     if (zone) query.zoneRegion = { $regex: zone, $options: "i" };

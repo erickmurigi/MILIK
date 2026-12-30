@@ -12,6 +12,7 @@ import { createError } from "../../../utils/error.js";
 import { round2 } from "../../../utils/math.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex, dayRangeFilter } from "../services/inventoryScope.js";
 import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
+import { cleanSerials, markSerialsReturned } from "../services/stockSerials.js";
 import { pickFromAllocations } from "../services/stockBatches.js";
 import { computeSessionTotals } from "../services/posSessionTotals.js";
 import { refundForLine } from "../services/posPricing.js";
@@ -67,14 +68,14 @@ export const createReturn = async (req, res, next) => {
       if (!Number.isFinite(qty) || qty <= 0) continue;
       const left = round2(Number(line.qty) - Number(line.qtyReturned || 0));
       if (qty > left + EPS) throw createError(400, `Only ${left} of ${line.productName} can still be returned`);
-      wanted.push({ line, qty, restock: r.restock !== false });
+      wanted.push({ line, qty, restock: r.restock !== false, serials: r.serials });
     }
     if (!wanted.length) throw createError(400, "Enter how many of each item are coming back");
 
     const products = await InvProduct.find({ _id: { $in: wanted.map((w) => w.line.product) }, business }).select("trackStock").lean();
     const tracked = new Set(products.filter((p) => p.trackStock).map((p) => String(p._id)));
 
-    const priced = wanted.map(({ line, qty, restock }) => ({
+    const priced = wanted.map(({ line, qty, restock, serials }) => ({
       saleLine: line._id,
       product: line.product,
       productName: line.productName,
@@ -83,6 +84,7 @@ export const createReturn = async (req, res, next) => {
       ...refundForLine(line, qty),
       costPrice: Number(line.costPrice || 0),
       restock: restock && tracked.has(String(line.product)),
+      wantedSerials: serials,
     }));
     const totalRefund = round2(priced.reduce((s, l) => s + l.lineTotal, 0));
     const totalVat = round2(priced.reduce((s, l) => s + l.vatAmount, 0));
@@ -163,6 +165,23 @@ export const createReturn = async (req, res, next) => {
         const picks = pickFromAllocations(line.batches, l.qty, { used: (a) => a.qtyReturned, fromEnd: true });
         for (const p of picks) if (p.index >= 0) line.batches[p.index].qtyReturned = round2(Number(line.batches[p.index].qtyReturned || 0) + p.qty);
         l.batches = picks.map(({ batchNumber, expiryDate, qty }) => ({ batchNumber, expiryDate, qty }));
+        // serial-tracked: which of the units sold are coming back (all of what's left when it's all of them)
+        if (line.serials?.length) {
+          const back = new Set(line.serialsReturned || []);
+          const left = line.serials.filter((x) => !back.has(x));
+          const asked = cleanSerials(l.wantedSerials);
+          let pick = asked;
+          if (!asked.length) {
+            if (l.qty !== left.length) throw createError(400, `Pick which ${line.productName} serial numbers are coming back`);
+            pick = left;
+          }
+          const bad = pick.find((x) => !left.includes(x));
+          if (bad) throw createError(400, `${bad} was not sold on this receipt (or is already back)`);
+          if (pick.length !== l.qty || new Set(pick).size !== pick.length) throw createError(400, `Pick ${l.qty} ${line.productName} serial number${l.qty === 1 ? "" : "s"}`);
+          line.serialsReturned = [...(line.serialsReturned || []), ...pick];
+          l.serials = pick;
+        }
+        delete l.wantedSerials;
       }
       doc.returnedTotal = round2(Number(doc.returnedTotal || 0) + totalRefund);
       await doc.save({ session: txn });
@@ -180,6 +199,7 @@ export const createReturn = async (req, res, next) => {
             unitCost: l.costPrice,
             costMode: "in",
             batches: l.batches || [],
+            serials: l.serials || [],
             reference: returnNumber,
             posSale: sale._id,
             notes: `Customer return ${returnNumber} of ${sale.receiptNumber}: ${why}`,
@@ -187,6 +207,11 @@ export const createReturn = async (req, res, next) => {
           })),
           { session: txn }
         );
+      }
+
+      // damaged units don't go back on the shelf, but the record shows they came back
+      for (const l of priced.filter((x) => !x.restock && x.serials?.length)) {
+        await markSerialsReturned({ business, product: l.product, serials: l.serials, reference: returnNumber, session: txn });
       }
 
       const [created] = await POSReturn.create([{

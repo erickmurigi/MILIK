@@ -25,6 +25,8 @@ import {
   parseDate,
   round2,
 } from "../../utils/recurringSchedule.js";
+import { escapeRegex } from "../../utils/escapeRegex.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 
 const ADVANCE_TYPES = ["against_payable", "future_recoverable"];
 const LEGACY_STATUSES = ["draft", "active", "paused", "completed", "cancelled"];
@@ -1337,8 +1339,11 @@ export const getLandlordAdvancements = async (req, res, next) => {
     if (req.query?.property && isValidObjectId(req.query.property)) filter.property = req.query.property;
     await applyPropertyScope(req, filter);
     if (req.query?.advanceType && req.query.advanceType !== "all") filter.advanceType = req.query.advanceType;
+    // disbursed between two East Africa business days
+    const disbursed = dayRangeFilter({ from: req.query?.from, to: req.query?.to });
+    if (disbursed) filter.disbursementDate = disbursed;
     if (req.query?.search) {
-      const term = String(req.query.search).trim();
+      const term = escapeRegex(String(req.query.search).trim());
       filter.$or = [
         { referenceNo: { $regex: term, $options: "i" } },
         { title: { $regex: term, $options: "i" } },

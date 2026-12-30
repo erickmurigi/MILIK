@@ -241,6 +241,7 @@ ExpenseRequisitionSchema.pre("validate", function syncCompatibilityFields(next) 
 });
 
 ExpenseRequisitionSchema.index({ business: 1, createdAt: -1 });
+ExpenseRequisitionSchema.index({ business: 1, requestDate: -1 }); // the list's date range
 ExpenseRequisitionSchema.index({ business: 1, property: 1, status: 1, createdAt: -1 });
 ExpenseRequisitionSchema.index({ business: 1, referenceNo: 1 }, { unique: true });
 ExpenseRequisitionSchema.index({ business: 1, requisitionNo: 1 });

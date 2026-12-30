@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable, RefreshControl, KeyboardAvoidingView, Platform } from 'react-native';
 import Modal from '../../../../components/milik/Modal';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import api from '../../../../services/api';
 import MilikLoader from '../../../../components/ui/MilikLoader';
 import {
   Screen, SummaryHeader, Section, KeyValue, StatStrip, Notice, ActionBar, Button, IconButton, Segmented, TextField, FieldLabel,
-  ErrorState, theme, tones,
+  ListRow, RowSeparator, ErrorState, theme, tones,
   SheetFoot,
 } from '../../../../components/milik';
 import type { Tone } from '../../../../components/milik';
 import { useApprovals } from '../../../../hooks/useApprovals';
-import { cleanDecimal, fmtKES } from '../../../../utils/pmsFormat';
+import { useReloadOnFocus } from '../../../../hooks/usePmsList';
+import { refreshSettings, useSettingsOnFocus, useSettingsVersion } from '../../../../utils/settingsSync';
+import { getPosPricing, listSerials, type PosPricing } from '../../../../services/inventoryLookups';
+import { cleanDecimal, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import {
-  MANUAL_TYPES, MANUAL_TYPE_HELP, fmtQty, invError, isLowStock, marginPct, nameOf, priceInclVat,
-  stockEntryBody, toNum, type ManualType, type Product,
+  ITEM_TYPES, MANUAL_TYPES, MANUAL_TYPE_HELP, MOVEMENT_STYLE, batchText, fmtQty, invError, isLowStock, isSerialProduct, itemTypeOf, lotText,
+  nameOf, perUnit, productToForm, stockEntryBody, toNum, vatText,
+  type InvBatch, type ManualType, type Product, type SerialUnit, type StockMovement,
 } from '../../../../utils/inventory';
 import { milikAlert } from '../../../../components/milik/dialog';
 
@@ -22,7 +26,12 @@ const TYPE_LABEL: Record<ManualType, string> = { adjustment: 'Adjustment', write
 
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const { can } = useApprovals();
+  const [pricing, setPricing] = useState<PosPricing>({ defaultMarkupPercent: 0, pricesIncludeVat: false });
+  const [batches, setBatches] = useState<InvBatch[]>([]);
+  const [moves, setMoves] = useState<StockMovement[] | null>(null);
+  const [units, setUnits] = useState<{ rows: SerialUnit[]; total: number } | null>(null);
 
   const [product,    setProduct]    = useState<Product | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -47,8 +56,23 @@ export default function ProductDetailScreen() {
     try {
       const { data } = await api.get(`/inventory/products/${id}`, { params: { withStock: 'true' } });
       if (rid !== reqRef.current) return;
-      setProduct(data?.data ?? null);
-      setError(data?.data ? null : 'Product not found.');
+      const p: Product | null = data?.data ?? null;
+      setProduct(p);
+      setError(p ? null : 'Product not found.');
+      // the rest fills in after: batches on hand and the latest movements (stock card, with the balance after each)
+      if (p?.trackBatches) {
+        api.get('/inventory/stock-movements/batches', { params: { product: id } })
+          .then(r => { if (rid === reqRef.current) setBatches(Array.isArray(r.data?.data) ? r.data.data : []); }).catch(() => {});
+      } else setBatches([]);
+      // serial-tracked: the units on the shelf now (one page; the Serial numbers screen has the rest)
+      if (isSerialProduct(p)) {
+        listSerials({ product: String(id), status: 'in_stock', limit: 30 })
+          .then(r => { if (rid === reqRef.current) setUnits({ rows: r.rows, total: r.total }); }).catch(() => { if (rid === reqRef.current) setUnits({ rows: [], total: 0 }); });
+      } else setUnits(null);
+      if (p && p.trackStock !== false) {
+        api.get('/inventory/stock-movements', { params: { product: id, page: 1, limit: 8 } })
+          .then(r => { if (rid === reqRef.current) setMoves(Array.isArray(r.data?.data) ? r.data.data : []); }).catch(() => { if (rid === reqRef.current) setMoves([]); });
+      } else setMoves([]);
     } catch (e) {
       if (rid !== reqRef.current) return;
       setError(invError(e, 'Could not load this product.'));
@@ -58,6 +82,11 @@ export default function ProductDetailScreen() {
   }, [id]);
 
   useEffect(() => { load('initial'); }, [load]);
+  const posVer = useSettingsVersion('inventoryPos');
+  useSettingsOnFocus('inventoryPos');
+  useEffect(() => { getPosPricing().then(setPricing).catch(() => {}); }, [posVer]);
+  // back from the edit screen: show the saved product
+  useReloadOnFocus(useCallback(() => { load('silent'); }, [load]));
 
   if (loading) return <MilikLoader fullscreen />;
   if (!product) return <Screen><ErrorState message={error ?? 'Product not found.'} onRetry={() => load('initial')} /></Screen>;
@@ -65,10 +94,11 @@ export default function ProductDetailScreen() {
   const locations = product.stockByLocation ?? [];
   const totalStock = Number(product.stockBalance ?? 0);
   const low = isLowStock(product);
-  const margin = marginPct(product);
   const cat = nameOf(product.category);
   const uom = product.unitOfMeasure || 'pcs';
-  const vat = Number(product.vatRate || 0);
+  const u = perUnit(productToForm(product), pricing.pricesIncludeVat);
+  const canEdit = can('inv-products', 'update', 'inventory');
+  const supplier = nameOf(product.preferredSupplier);
 
   const selectedLoc = locations.find(l => l.location === locId);
   const balance = selectedLoc?.balance ?? 0;
@@ -80,7 +110,13 @@ export default function ProductDetailScreen() {
   const allowedTypes = MANUAL_TYPES.filter(t => can('inv-stock', t === 'writeoff' ? 'writeoff' : 'adjust', 'inventory'));
   const canOpenAdjust = !!product.trackStock && product.active !== false && locations.length > 0 && allowedTypes.length > 0;
 
+  const serial = isSerialProduct(product);
   const openAdjust = () => {
+    // serial units are named one by one: the full stock entry screen asks for them
+    if (serial) {
+      router.push({ pathname: '/inventory/stock-entries/new', params: { type: allowedTypes[0] ?? 'adjustment', product: product._id, location: locations[0]?.location ?? '' } } as any);
+      return;
+    }
     setLocId(locations[0]?.location ?? '');
     setType(allowedTypes[0] ?? 'adjustment'); setDirection('in'); setQtyText(''); setReason('');
     setAdjOpen(true);
@@ -127,16 +163,16 @@ export default function ProductDetailScreen() {
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load('refresh')} tintColor={theme.color.primary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { refreshSettings(['inventoryPos'], { force: true }); load('refresh'); }} tintColor={theme.color.primary} />}
       >
         <SummaryHeader
-          overline={product.sku ? `SKU ${product.sku}` : undefined}
+          overline={[product.brand, product.sku ? `SKU ${product.sku}` : null].filter(Boolean).join(' · ') || undefined}
           title={product.name}
           subtitle={[cat, product.barcode ? `Barcode ${product.barcode}` : null].filter(Boolean).join(' · ') || undefined}
-          status={product.active === false ? 'Inactive' : low ? (totalStock <= 0 ? 'Out of stock' : 'Low stock') : 'Active'}
-          statusTone={product.active === false ? 'neutral' : low ? (totalStock <= 0 ? 'danger' : 'warning') : 'success'}
+          status={product.active === false ? 'Inactive' : low ? (totalStock <= 0 ? 'Out of stock' : 'Low stock') : product.sellOnPos === false ? 'Not at till' : 'Active'}
+          statusTone={product.active === false ? 'neutral' : low ? (totalStock <= 0 ? 'danger' : 'warning') : product.sellOnPos === false ? 'neutral' : 'success'}
           amount={fmtKES(product.sellingPrice)}
-          amountCaption="selling price"
+          amountCaption={pricing.pricesIncludeVat ? 'selling price incl. VAT' : 'selling price excl. VAT'}
         />
 
         {low ? (
@@ -146,49 +182,105 @@ export default function ProductDetailScreen() {
           />
         ) : null}
 
-        <Section title="Pricing">
-          <View style={styles.body}>
-            <StatStrip items={[
-              { label: 'Selling', value: fmtKES(product.sellingPrice) },
-              { label: 'Cost', value: fmtKES(product.costPrice) },
-              ...(margin !== null ? [{ label: 'Margin', value: `${margin.toFixed(1)}%`, tone: (margin >= 0 ? 'success' : 'danger') as Tone }] : []),
-            ]} />
+        <Section title="Per unit" padded={false}>
+          <StatStrip items={[
+            { label: 'Profit', value: fmtKES(u.profit), tone: (u.profit < 0 ? 'danger' : 'success') as Tone },
+            { label: 'Margin', value: u.margin === null ? '—' : `${u.margin.toFixed(1)}%` },
+            { label: 'Markup', value: Number(product.costPrice) > 0 ? `${(((Number(product.sellingPrice) - Number(product.costPrice)) / Number(product.costPrice)) * 100).toFixed(1)}%` : '—' },
+          ]} />
+          <View style={styles.pad}>
+            <KeyValue label={pricing.pricesIncludeVat ? 'Customer pays (incl. VAT)' : 'Selling price (excl. VAT)'} value={fmtKES(u.price)} strong />
+            {u.vatPct > 0 ? <KeyValue label={`VAT ${u.vatPct}%`} value={fmtKES(u.vat)} /> : null}
+            {!pricing.pricesIncludeVat && u.vatPct > 0 ? <KeyValue label="Customer pays" value={fmtKES(u.gross)} /> : null}
+            <KeyValue label="Average cost" value={fmtKES(u.cost)} />
+            <KeyValue label="Lowest price" value={Number(product.minPrice) > 0 ? fmtKES(product.minPrice) : 'No limit'} last />
           </View>
-        </Section>
-
-        <Section title="Product details">
-          <KeyValue label="Category" value={cat} />
-          <KeyValue label="Unit of measure" value={uom} />
-          <KeyValue label="VAT" value={vat > 0 ? `${vat}%` : 'No VAT (0%)'} />
-          {vat > 0 ? <KeyValue label="Price incl. VAT" value={fmtKES(priceInclVat(product))} /> : null}
-          <KeyValue label="Stock tracking" value={product.trackStock ? `Tracked · reorder at ${fmtQty(product.reorderLevel)}` : 'Not tracked'} />
-          <KeyValue label="Serialized" value={product.serialized ? 'Yes' : 'No'} last={!product.description} />
-          {product.description ? <Text style={styles.note}><Text style={styles.noteLabel}>Description  </Text>{product.description}</Text> : null}
         </Section>
 
         {product.trackStock ? (
           <Section
-            title="Stock on hand"
+            title="Stock by branch"
             right={<Text style={[styles.total, low && { color: tones.warning.fg }]}>{fmtQty(totalStock)} {uom}</Text>}
           >
             {locations.length === 0 ? (
               <Text style={styles.muted}>No active locations set up.</Text>
-            ) : locations.map((loc, i) => (
+            ) : locations.map((loc) => (
               <KeyValue
                 key={loc.location}
                 label={loc.locationName}
                 value={`${fmtQty(loc.balance)} ${uom}`}
-                tone={loc.balance <= 0 ? 'danger' : undefined}
-                last={i === locations.length - 1}
+                tone={loc.balance < 0 ? 'danger' : undefined}
               />
             ))}
+            <KeyValue label="Stock value" value={fmtKES(Math.max(totalStock, 0) * Number(product.costPrice || 0))} strong last />
+          </Section>
+        ) : null}
+
+        {units ? (
+          <Section title="Units in stock" padded={false}
+            right={<Pressable hitSlop={8} onPress={() => router.push({ pathname: '/inventory/serials', params: { product: product._id, name: product.name } } as any)}><Text style={styles.link}>All</Text></Pressable>}>
+            {units.rows.length === 0 ? <Text style={[styles.muted, styles.pad]}>No units on the shelf.</Text> : units.rows.map((u2, i) => (
+              <View key={u2._id}>
+                {i > 0 ? <RowSeparator /> : null}
+                <ListRow title={u2.serial} subtitle={[nameOf(u2.location), u2.lastRef].filter(Boolean).join(' · ')}
+                  onPress={() => router.push({ pathname: '/inventory/serials/[serial]', params: { serial: u2.serial } } as any)} />
+              </View>
+            ))}
+            {units.total > units.rows.length ? <Text style={[styles.muted, styles.pad]}>+{units.total - units.rows.length} more</Text> : null}
+          </Section>
+        ) : null}
+
+        {batches.length > 0 ? (
+          <Section title="Batches on hand" right={<Text style={styles.total}>{batches.length}</Text>}>
+            {batches.slice(0, 12).map((b, i) => (
+              <KeyValue key={b._id || `${b.batchNumber}-${i}`} label={nameOf(b.location) || '—'} value={lotText(b)}
+                tone={b.daysLeft !== null && b.daysLeft !== undefined && b.daysLeft < 0 ? 'danger' : undefined} last={i === Math.min(batches.length, 12) - 1} />
+            ))}
+            {batches.length > 12 ? <Text style={styles.muted}>+{batches.length - 12} more</Text> : null}
+          </Section>
+        ) : null}
+
+        <Section title="Product details">
+          <KeyValue label="Category" value={cat || 'None'} />
+          <KeyValue label="Unit of measure" value={uom} />
+          <KeyValue label="VAT" value={vatText(product)} />
+          <KeyValue label="Sell at the till" value={product.sellOnPos === false ? 'No' : 'Yes'} />
+          <KeyValue label="Discounts" value={product.allowDiscount === false ? 'Need a manager' : 'Allowed'} />
+          <KeyValue label="Preferred supplier" value={supplier ? `${supplier}${product.supplierCode ? ` · ${product.supplierCode}` : ''}` : 'None'} />
+          <KeyValue label="Item type" value={ITEM_TYPES.find(t => t.key === itemTypeOf(product))?.label ?? 'Stock item'} />
+          <KeyValue label="Reorder" value={product.trackStock !== false ? `At ${fmtQty(product.reorderLevel)}${Number(product.reorderQty) > 0 ? `, order ${fmtQty(product.reorderQty)}` : ''}` : 'Not counted'} last={!product.description} />
+          {product.description ? <Text style={styles.note}><Text style={styles.noteLabel}>Description  </Text>{product.description}</Text> : null}
+        </Section>
+
+        {product.trackStock ? (
+          <Section title="Latest stock movements" padded={false}
+            right={<Pressable hitSlop={8} onPress={() => router.push({ pathname: '/inventory/stock-movements', params: { product: product._id, name: product.name } } as any)}><Text style={styles.link}>All</Text></Pressable>}>
+            {moves === null ? <Text style={[styles.muted, styles.pad]}>…</Text>
+              : moves.length === 0 ? <Text style={[styles.muted, styles.pad]}>No stock movements for this product yet.</Text>
+                : moves.map((m, i) => {
+                  const tc = MOVEMENT_STYLE[m.type] ?? MOVEMENT_STYLE.adjustment;
+                  const q = Number(m.qty) || 0;
+                  return (
+                    <View key={m._id}>
+                      {i > 0 ? <RowSeparator /> : null}
+                      <ListRow
+                        title={tc.label}
+                        subtitle={[fmtDateTime(m.createdAt), nameOf(m.location), m.reference, batchText(m)].filter(Boolean).join(' · ')}
+                        amount={`${q > 0 ? '+' : '−'}${fmtQty(Math.abs(q))}`}
+                        amountTone={q > 0 ? 'success' : 'danger'}
+                        meta={m.balanceAfter !== undefined ? `Balance ${fmtQty(m.balanceAfter)} ${uom}` : null}
+                      />
+                    </View>
+                  );
+                })}
           </Section>
         ) : null}
       </ScrollView>
 
-      {canOpenAdjust ? (
+      {canOpenAdjust || canEdit ? (
         <ActionBar>
-          <Button title="Adjust stock" icon="create-outline" flex onPress={openAdjust} />
+          {canEdit ? <Button title="Edit" icon="create-outline" variant="outline" flex onPress={() => router.push({ pathname: '/inventory/products/form', params: { id: product._id } } as any)} /> : null}
+          {canOpenAdjust ? <Button title="Adjust stock" icon="swap-vertical-outline" flex onPress={openAdjust} /> : null}
         </ActionBar>
       ) : null}
 
@@ -286,7 +378,8 @@ function Chip({ label, active, onPress }: { label: string; active: boolean; onPr
 const { color, space, radius } = theme;
 const styles = StyleSheet.create({
   scroll:    { padding: space.lg, gap: space.md, paddingBottom: space.xxl },
-  body:      { paddingVertical: space.md },
+  pad:       { paddingHorizontal: space.lg },
+  link:      { fontSize: 12, fontWeight: '700', color: color.primary },
   note:      { fontSize: 13.5, lineHeight: 20, color: color.textSecondary, paddingVertical: space.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.divider },
   noteLabel: { fontSize: 13, color: color.textMuted },
   muted:     { fontSize: 13, color: color.textMuted, paddingVertical: space.md },

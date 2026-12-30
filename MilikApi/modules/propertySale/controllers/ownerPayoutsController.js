@@ -16,6 +16,7 @@ import { generateOwnerStatementData } from "../services/ownerStatementService.js
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { ownAdvocateDealIds, ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 const resolveCashbook = async (businessId, cashbookId) => {
   if (!cashbookId || !mongoose.isValidObjectId(String(cashbookId))) return null;
@@ -123,12 +124,13 @@ export const getAdvocateOwnerTrustSummary = async (req, res, next) => {
 export const listOwnerPayouts = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { owner = "", deal = "", page = 1, limit = 50 } = req.query;
+    const { owner = "", deal = "", dateFrom = "", dateTo = "", page = 1, limit = 50 } = req.query;
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
     const filter = { business };
     if (owner && mongoose.isValidObjectId(String(owner))) filter.owner = owner;
     if (deal && mongoose.isValidObjectId(String(deal))) filter.deal = deal;
+    withSaleDateRange(filter, "date", dateFrom, dateTo);
     // advocate-scoped user (mandatory, ungated): a payout isn't attributable to any one advocate
     // unless it touches one of their own deals — via the single `deal` field (legacy/single-deal
     // payout) OR `allocations.deal` (a combined multi-deal payout they created). Payouts with neither
@@ -145,11 +147,26 @@ export const listOwnerPayouts = async (req, res, next) => {
       filter.$or = [{ deal: { $in: scopedDealIds } }, { "allocations.deal": { $in: scopedDealIds } }];
     }
 
-    const [data, total] = await Promise.all([
+    // Totals over every payout the filters match (not just this page), for the toolbar figures.
+    // aggregate() does not cast, so the ids go in as ObjectIds.
+    const oidOf = (v) => new mongoose.Types.ObjectId(String(v));
+    const totalsMatch = {
+      business: oidOf(business),
+      ...(filter.owner && { owner: oidOf(filter.owner) }),
+      ...(filter.deal && { deal: oidOf(filter.deal) }),
+      ...(filter.date && { date: filter.date }),
+      ...(filter.$or && { $or: filter.$or.map((clause) => Object.fromEntries(Object.entries(clause).map(([k, v]) => [k, { $in: v.$in.map(oidOf) }]))) }),
+    };
+    const [data, total, [sums]] = await Promise.all([
       populatePayout(SaleOwnerPayout.find(filter).sort({ date: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum)).lean(),
       SaleOwnerPayout.countDocuments(filter),
+      SaleOwnerPayout.aggregate([
+        { $match: totalsMatch },
+        { $group: { _id: null, amount: { $sum: "$amount" }, cgtAmount: { $sum: { $ifNull: ["$cgtAmount", 0] } } } },
+      ]),
     ]);
-    res.status(200).json({ data, total, page: pageNum, pages: Math.ceil(total / limitNum) || 1 });
+    const totals = { amount: Math.round((sums?.amount || 0) * 100) / 100, cgtAmount: Math.round((sums?.cgtAmount || 0) * 100) / 100 };
+    res.status(200).json({ data, total, page: pageNum, pages: Math.ceil(total / limitNum) || 1, totals });
   } catch (err) {
     next(err);
   }

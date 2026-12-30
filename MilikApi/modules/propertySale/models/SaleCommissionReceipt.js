@@ -46,6 +46,7 @@ saleCommissionReceiptSchema.pre("validate", function (next) {
 
 saleCommissionReceiptSchema.index({ business: 1, receiptNumber: 1 }, { unique: true });
 saleCommissionReceiptSchema.index({ business: 1, owner: 1, status: 1, date: -1 });
+saleCommissionReceiptSchema.index({ business: 1, status: 1, date: -1 }); // list date range
 saleCommissionReceiptSchema.index({ business: 1, "allocations.ownerCommission": 1 });
 
 export default mongoose.model("SaleCommissionReceipt", saleCommissionReceiptSchema);

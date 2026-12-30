@@ -18,6 +18,7 @@ import { fmtDate } from "../../utils/dates";
 import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import Spinner from "../../components/common/Spinner";
+import TextArea from "../../components/common/TextArea";
 
 // Move-out deposit settlement. Every posting goes through the flow that already owns it:
 //   open charges + move-out charges  <- one "deposit_applied" receipt (server routes it by who holds the deposit)
@@ -452,7 +453,7 @@ export default function DepositSettlementModal({ tenantId, businessId, canRefund
                     {charges.length === 0 && <p className="pb-1.5 text-xs text-slate-500">Anything else the tenant owes at move-out. Each charge is billed to the tenant and paid from the deposit.</p>}
                     {charges.map((row) => (
                       <div key={row.key} className="mb-1.5 grid grid-cols-[1fr_130px_120px_28px] items-center gap-1.5">
-                        <input className={inputClass} placeholder="e.g. Repaint bedroom, broken window" value={row.description} onChange={(e) => setCharge(row.key, "description", e.target.value)} />
+                        <TextArea placeholder="e.g. Repaint bedroom, broken window" value={row.description} onChange={(e) => setCharge(row.key, "description", e.target.value)} maxRows={3} />
                         <CurrencyInput prefix={null} value={row.amount} inputClassName={cellInputClass} onChange={(e) => setCharge(row.key, "amount", e.target.value)} />
                         <AppSelect size="sm" value={row.owner} options={OWNER_OPTIONS.map((o) => ({ ...o, label: `Kept by ${o.label}` }))} onChange={(v) => setCharge(row.key, "owner", v)} />
                         <button type="button" onClick={() => setCharges((prev) => prev.filter((r) => r.key !== row.key))} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800"><FaTrash size={11} /></button>
@@ -531,7 +532,7 @@ export default function DepositSettlementModal({ tenantId, businessId, canRefund
                           </div>
                           <div className="col-span-2 md:col-span-3">
                             <label className={labelClass}>Notes</label>
-                            <input className={inputClass} placeholder="Optional" value={refund.notes} onChange={(e) => setRefund((prev) => ({ ...prev, notes: e.target.value }))} />
+                            <TextArea placeholder="Optional" value={refund.notes} onChange={(e) => setRefund((prev) => ({ ...prev, notes: e.target.value }))} />
                           </div>
                         </div>
                         <p className="text-[11px] text-slate-500">

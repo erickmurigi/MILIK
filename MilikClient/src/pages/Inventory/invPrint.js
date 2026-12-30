@@ -76,6 +76,17 @@ export const printSessionReport = (s, xr, company) => {
           { __subtotal: ["Total refunded", fmtAmt(sm.totalRefunds)] },
         ],
       }] : []),
+      ...((sm.byCashier || []).length > 1 ? [{
+        heading: "By cashier",
+        columns: [
+          { label: "Cashier", key: "name" },
+          { label: "Sales", align: "right", value: (r) => String(r.salesCount || 0) },
+          { label: "Cash KES", align: "right", value: (r) => fmtAmt(r.cashSales) },
+          { label: "Takings KES", align: "right", bold: true, value: (r) => fmtAmt(r.totalSales) },
+          { label: "Voids", align: "right", value: (r) => String(r.voidCount || 0) },
+        ],
+        rows: sm.byCashier,
+      }] : []),
       ...movementsSection,
     ],
     signatures: [{ label: "Cashier", name: personName(s.openedBy) }, { label: "Supervisor" }],

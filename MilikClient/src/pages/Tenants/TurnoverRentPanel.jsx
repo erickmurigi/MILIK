@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import { FaChartLine, FaPlus } from "react-icons/fa";
 import { adminRequests } from "../../utils/requestMethods";
 import { fmtDate } from "../../utils/dates";
+import TextArea from "../../components/common/TextArea";
 
 const money = (n) => `KES ${Number(n || 0).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -136,7 +137,7 @@ export default function TurnoverRentPanel({ lease, canEdit = true, onChanged }) 
           </div>
           <div>
             <label className={labelCls}>Note</label>
-            <input className={inputCls} value={report.note} onChange={(e) => setReport((p) => ({ ...p, note: e.target.value }))} placeholder="e.g. per tenant's certified sales report" />
+            <TextArea value={report.note} onChange={(e) => setReport((p) => ({ ...p, note: e.target.value }))} placeholder="e.g. per tenant's certified sales report" />
           </div>
           <button onClick={submitReport} disabled={busy === "report"} className="flex h-7 items-center gap-1.5 bg-[#0B3B2E] px-3 text-[11px] font-black text-white disabled:opacity-60">
             <FaPlus size={9} /> {busy === "report" ? "Billing…" : report.grossSales !== "" ? `Record · bill ${money(preview)}` : "Record sales"}

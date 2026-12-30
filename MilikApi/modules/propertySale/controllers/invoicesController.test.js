@@ -173,7 +173,7 @@ describe("buyer invoices", () => {
   it("filters by issueDate range", async () => {
     const { call, deal } = await setup();
     const res = await call(createInvoice, { body: { deal: String(deal._id) } });
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10); // today in EAT, the day filters use
     const future = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 
     const inRange = await call(listInvoices, { query: { dateFrom: todayStr, dateTo: todayStr } });

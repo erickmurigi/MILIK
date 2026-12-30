@@ -230,7 +230,7 @@ const Units = () => {
     const f = overrideFilters || appliedFilters;
     const params = { business: currentCompany?._id, page: overridePage, limit: pageSize };
     if (f.property && f.property !== "any") params.property = f.property;
-    if (f.status && f.status !== "active" && f.status !== "any") params.status = f.status;
+    if (f.status && f.status !== "any") params.status = f.status; // "active" hides archived units
     if (f.unitType && f.unitType !== "any") params.unitType = f.unitType;
     if (f.unitNo) params.unitNumber = f.unitNo.trim();
     if (f.tenant) params.tenantName = f.tenant.trim();
@@ -703,12 +703,21 @@ const Units = () => {
     });
   };
 
-  const handleExportToExcel = () => {
-    if (!unitsData || unitsData.length === 0) {
+  // exports every unit that matches the filters (same as Print), not just the page on screen
+  const handleExportToExcel = async () => {
+    let raw;
+    try {
+      const bodies = await fetchAllPages((page, limit) => fetchUnitPage({ ...buildUnitParams(page), limit }), 500);
+      raw = bodies.flatMap((body) => (Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : []));
+    } catch {
+      toast.error(`Could not load the ${termUnits.toLowerCase()} to export`);
+      return;
+    }
+    if (!raw.length) {
       toast.warning(`No ${termUnits.toLowerCase()} to export`);
       return;
     }
-    exportUnitsToExcel(unitsData);
+    exportUnitsToExcel(raw);
     toast.success(`${termUnits} exported successfully!`);
   };
 

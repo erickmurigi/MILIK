@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { FaPlus, FaRedoAlt } from "react-icons/fa";
 import PropertySaleShell from "./PropertySaleShell";
-import SaleFilterBar from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import AppSelect from "../../components/common/AppSelect";
@@ -52,13 +52,19 @@ const SaleOwnerPayouts = () => {
   const { ownerFormOptions } = useSaleFormOptions(biz);
 
   const [ownerFilt, setOwnerFilt] = useTabState("/sale/owner-payouts:owner", "");
+  const [dateFrom,  setDateFrom]  = useTabState("/sale/owner-payouts:dateFrom", "");
+  const [dateTo,    setDateTo]    = useTabState("/sale/owner-payouts:dateTo", "");
   const [page,      setPage]      = useTabState("/sale/owner-payouts:page", 1);
   const [pageSize,  setPageSize]  = useTabState("/sale/owner-payouts:pageSize", PAGE_SIZE);
   const [showRecord, setShowRecord] = useState(false);
+  // one set of filters for the list, its totals, the print and the export
+  const listFilters = { business: biz, owner: ownerFilt || undefined, dateFrom: dateFrom || undefined, dateTo: dateTo || undefined };
+  const resetFilters = () => { setOwnerFilt(""); setDateFrom(""); setDateTo(""); setPage(1); };
+  const activeCount = [ownerFilt, dateFrom, dateTo].filter(Boolean).length;
 
   const { data, isLoading: loading, isFetching, isPlaceholderData } = useQuery({
-    queryKey: ["sale-owner-payouts-all", biz, ownerFilt, page, pageSize],
-    queryFn: () => saleApi.listOwnerPayouts({ business: biz, owner: ownerFilt || undefined, page, limit: pageSize }),
+    queryKey: ["sale-owner-payouts-all", biz, ownerFilt, dateFrom, dateTo, page, pageSize],
+    queryFn: () => saleApi.listOwnerPayouts({ ...listFilters, page, limit: pageSize }),
     enabled: !!biz,
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey?.[1] === biz ? prev : undefined),
     staleTime: 15_000,
@@ -66,7 +72,8 @@ const SaleOwnerPayouts = () => {
   const payouts = data?.data ?? NO_ROWS;
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const totalPaid = useMemo(() => payouts.reduce((s, p) => s + Number(p.amount ?? 0), 0), [payouts]);
+  // every payout the filters match, from the server (older servers without totals: this page only)
+  const totalPaid = useMemo(() => (data?.totals ? Number(data.totals.amount || 0) : payouts.reduce((s, p) => s + Number(p.amount ?? 0), 0)), [data, payouts]);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["sale-owner-payouts-all", biz] });
@@ -86,10 +93,12 @@ const SaleOwnerPayouts = () => {
   const [printing, setPrinting] = useState(false);
   const printReport = async () => {
     setPrinting(true);
-    const filters = { business: biz, owner: ownerFilt || undefined };
-    await printAfterFetch(() => fetchAllPages(saleApi.listOwnerPayouts, filters), ({ rows }) => ({
+    await printAfterFetch(() => fetchAllPages(saleApi.listOwnerPayouts, listFilters), ({ rows }) => ({
       title: "Owner Payouts",
-      subtitle: ownerFilt ? ownerFormOptions.find((o) => o.value === ownerFilt)?.label : "All owners",
+      subtitle: [
+        ownerFilt ? ownerFormOptions.find((o) => o.value === ownerFilt)?.label : "All owners",
+        (dateFrom || dateTo) && `${dateFrom ? shortDate(dateFrom) : "…"} – ${dateTo ? shortDate(dateTo) : "…"}`,
+      ].filter(Boolean).join(" · "),
       company: currentCompany,
       columns: reportColumns,
       rows,
@@ -101,8 +110,7 @@ const SaleOwnerPayouts = () => {
   const [exporting, setExporting] = useState(false);
   const exportReport = async () => {
     setExporting(true);
-    const filters = { business: biz, owner: ownerFilt || undefined };
-    await exportAfterFetch(() => fetchAllPages(saleApi.listOwnerPayouts, filters), ({ rows }) => ({
+    await exportAfterFetch(() => fetchAllPages(saleApi.listOwnerPayouts, listFilters), ({ rows }) => ({
       filename: "owner-payouts",
       columns: reportColumns,
       rows,
@@ -114,7 +122,9 @@ const SaleOwnerPayouts = () => {
     <PropertySaleShell>
       <div className="flex h-full flex-col gap-1.5">
         <SaleFilterBar
-          leading={<span className="shrink-0 font-mono text-[9px] font-black text-emerald-700">{fmtKES(totalPaid)} on this page</span>}
+          leading={<span className="shrink-0 font-mono text-[9px] font-black text-emerald-700">{fmtKES(totalPaid)} paid out</span>}
+          onReset={resetFilters}
+          activeCount={activeCount}
           trailing={
             <>
               <SalePrintButton onClick={printReport} busy={printing} disabled={loading || total === 0} />
@@ -129,6 +139,7 @@ const SaleOwnerPayouts = () => {
           }
         >
           <AppSelect value={ownerFilt} onChange={(v) => { setOwnerFilt(v ?? ""); setPage(1); }} options={ownerFormOptions} placeholder={`All ${T.saleOwners.toLowerCase()}`} clearable compact searchable />
+          <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
         </SaleFilterBar>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">

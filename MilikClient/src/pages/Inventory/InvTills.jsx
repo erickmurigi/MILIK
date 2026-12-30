@@ -1,9 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { useSelector } from "react-redux";
-import { useQuery } from "@tanstack/react-query";
 import { FaEdit, FaPlus, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
-import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
 import ListToolbar from "../../components/common/ListToolbar";
 import MilikTable from "../../components/common/MilikTable";
@@ -13,16 +10,20 @@ import Modal from "../../components/common/Modal";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useTabState } from "../../hooks/useTabState";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
-import { inventoryApi, normalizeList } from "../../services/inventoryApi";
+import { inventoryApi } from "../../services/inventoryApi";
 import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
 import { useInvSelection, runBulk } from "./useInvSelection";
 import { BulkActions } from "./invBulk";
 import {
   Field, Pill, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
 } from "./invUi";
-import { activeBusinessId, personName } from "./invHelpers";
+import { personName } from "./invHelpers";
+import { useInvLocations } from "./invStockPickers";
+import { useInvQuickCreate } from "./invQuickCreate";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/inventory/tills";
+const ALSO = ["pos-my-tills"]; // the till's own list of tills (POS Terminal)
 const fetchTills = () => inventoryApi.listTills();
 const matchTill = (t, q) => [t.name, t.description, t.location?.name].some((v) => (v || "").toLowerCase().includes(q));
 const tillActive = (t) => t.isActive !== false;
@@ -42,6 +43,7 @@ const TillModal = ({ editing, locationOptions, defaultLocation, onClose, onSave 
   const [form, setForm] = useState(() => (editing
     ? { location: editing.location?._id || editing.location || "", name: editing.name, description: editing.description || "" }
     : { ...emptyForm(), location: defaultLocation }));
+  const quick = useInvQuickCreate();
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -69,47 +71,45 @@ const TillModal = ({ editing, locationOptions, defaultLocation, onClose, onSave 
       }
     >
       <form id="inv-till-form" onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2">
-        <Field label="Location" required hint={editing ? "Can't be moved to another location" : undefined}>
+        <Field label="Branch" required hint={editing ? "Can't be moved to another branch" : "Only shops and counters. Warehouses don't sell."}>
           {editing
             ? <input className={inputClass} value={editing.location?.name || "-"} disabled />
-            : <AppSelect value={form.location} onChange={(v) => setForm((f) => ({ ...f, location: v ?? "" }))} options={locationOptions} placeholder="Choose location" size="sm" searchable />}
+            : <AppSelect value={form.location} onChange={(v) => setForm((f) => ({ ...f, location: v ?? "" }))} options={locationOptions} placeholder="Choose branch" size="sm" searchable
+                createLabel="Add new branch" onCreate={() => quick.open("branch", { onCreated: (l) => setForm((f) => ({ ...f, location: l._id })) })} />}
         </Field>
         <Field label="Till name" required>
           <input autoFocus className={inputClass} value={form.name} onChange={set("name")} placeholder="e.g. Till 1, Counter" />
         </Field>
         <Field label="Description" className="col-span-2">
-          <input className={inputClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+          <TextArea maxLength={500} value={form.description} onChange={set("description")} placeholder="Optional" />
         </Field>
         <p className="col-span-2 text-[11px] text-slate-600">
           A till is one cash register. A cashier opens a shift on it before selling and closes it at the end of the day.
         </p>
       </form>
+      {quick.element}
     </Modal>
   );
 };
 
 const InvTills = () => {
   const confirm = useConfirm();
-  const business = activeBusinessId(useSelector(selectCurrentCompany));
   const [location, setLocation] = useTabState(`${NS}:location`, "");
   const byLocation = useCallback((t) => String(t.location?._id || t.location) === location, [location]);
   const list = useInvSetupList({
     ns: NS, queryKey: "inv-tills", fetchList: fetchTills, matches: matchTill, isActive: tillActive,
-    where: location ? byLocation : undefined,
+    where: location ? byLocation : undefined, alsoInvalidate: ALSO,
   });
   const { write, refresh, setPage } = list;
   useChangeEffect(() => setPage(1), [location]);
   const [modal, setModal] = useState(null); // null | { editing }
   const sel = useInvSelection(list.rows, `${list.search}|${list.status}|${location}|${list.page}|${list.pageSize}`);
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
-  const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
-  const defaultLocation = location || locations.find((l) => l.isDefault)?._id || locations[0]?._id || "";
+  const locations = useInvLocations();
+  // tills only sit where you sell: a warehouse (storage) never has a cash register
+  const sellingLocations = useMemo(() => locations.filter((l) => l.type !== "warehouse"), [locations]);
+  const locationOptions = useMemo(() => sellingLocations.map((l) => ({ value: l._id, label: l.name })), [sellingLocations]);
+  const defaultLocation = location || sellingLocations.find((l) => l.isDefault)?._id || sellingLocations[0]?._id || "";
   const openCount = useMemo(() => list.all.filter((t) => t.openSession).length, [list.all]);
 
   const save = (body) => write(

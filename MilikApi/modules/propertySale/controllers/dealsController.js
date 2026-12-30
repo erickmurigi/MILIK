@@ -48,6 +48,7 @@ import { tiersProblem } from "./settingsController.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { assertDiscountApproved } from "../services/discountGate.js";
 import { isAcceptedClaimLive } from "./offersController.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 const fillPlaceholders = (text, vars) =>
   String(text || "").replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
@@ -352,11 +353,7 @@ export const listDeals = async (req, res, next) => {
     }
     // advocate-scoped user (mandatory, ungated) can only see deals under their own assigned project(s)
     if (req.saleAdvocateId) andInto(filter, await advocateProjectFilter(req, business, "listing"));
-    if (dateFrom || dateTo) {
-      filter.dealDate = {};
-      if (dateFrom) filter.dealDate.$gte = new Date(dateFrom);
-      if (dateTo)   filter.dealDate.$lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    withSaleDateRange(filter, "dealDate", dateFrom, dateTo);
     // A deal is found by its number, its buyer (name / number / phone) or its listing (title / number / unit / location);
     // every word typed must be found, each in any of those (so "karen wanjiru" = listing word + buyer word)
     const words = searchWords(String(search));

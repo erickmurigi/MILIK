@@ -12,7 +12,9 @@ import { clearClientSessionStorage } from "./utils/sessionCleanup";
 import { hasSessionTimedOut, getLastActivityAt, getEffectiveInactivityTimeoutMs, SIGNOUT_BROADCAST_KEY, notifyServerLogout } from "./utils/sessionTimeout";
 import "./App.css";
 import { checkUserModuleAccess, hasCompanyPermission } from "./utils/permissions";
+import { moduleLandingRoute } from "./utils/moduleLanding";
 import { selectCurrentUser, selectCurrentCompany } from "./redux/selectors";
+import { SettingsSync, onSettingsChanged } from "./utils/settingsSync";
 import { GL_ACCESS_MODULES, hasAnyCompanyModule, hasCompanyModule, isPropertyManagerCompany, isSelfManagingLandlordCompany } from "./utils/companyModules";
 import { ConfirmProvider } from "./context/ConfirmContext";
 import { ESSContextProvider } from "./context/ESSContext";
@@ -229,6 +231,7 @@ const InvLowStock          = lazy(() => import("./pages/Inventory/InvLowStock"))
 const InvExpiringStock     = lazy(() => import("./pages/Inventory/InvExpiringStock"));
 const InvTills              = lazy(() => import("./pages/Inventory/InvTills"));
 const InvEtimsSettings      = lazy(() => import("./pages/Inventory/InvEtimsSettings"));
+const InvSerials            = lazy(() => import("./pages/Inventory/InvSerials"));
 const POSPins               = lazy(() => import("./pages/Inventory/POSPins"));
 const POSTerminal           = lazy(() => import("./pages/Inventory/POSTerminal"));
 const POSSalesHistory       = lazy(() => import("./pages/Inventory/POSSalesHistory"));
@@ -240,6 +243,9 @@ const InvStockEntryForm     = lazy(() => import("./pages/Inventory/InvStockEntry
 const POSSessions           = lazy(() => import("./pages/Inventory/POSSessions"));
 const InvTaxGroups          = lazy(() => import("./pages/Inventory/InvTaxGroups"));
 const InvUnitsOfMeasure     = lazy(() => import("./pages/Inventory/InvUnitsOfMeasure"));
+const InvCostTypes          = lazy(() => import("./pages/Inventory/InvCostTypes"));
+const InvReceiveGoods       = lazy(() => import("./pages/Inventory/InvReceiveGoods"));
+const InvSupplierStatement  = lazy(() => import("./pages/Inventory/InvSupplierStatement"));
 const InvPaymentMethods     = lazy(() => import("./pages/Inventory/InvPaymentMethods"));
 
 // HR module
@@ -449,6 +455,7 @@ function Guard({
 }) {
   const currentUser    = useSelector(selectCurrentUser);
   const currentCompany = useSelector(selectCurrentCompany);
+  const { pathname } = useLocation();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const storedSession = useMemo(() => getStoredAuthSession(), []);
   const resolvedUser  = getResolvedAuthUser(currentUser, storedSession);
@@ -513,7 +520,12 @@ function Guard({
   //      routes and all HR / Property Sale routes.
   if (resource) {
     if (!hasCompanyPermission(resolvedUser, activeCompany, resource, action, moduleKey)) {
-      return <Navigate to={fallback} replace />;
+      // Refused this page but allowed others in the module (e.g. a cashier opening Inventory lands on
+      // the till): go there instead of back to the module chooser.
+      const landing = fallback === "/moduleDashboard" && typeof moduleKey === "string"
+        ? moduleLandingRoute(resolvedUser, activeCompany, moduleKey, pathname)
+        : null;
+      return <Navigate to={landing || fallback} replace />;
     }
   } else if (moduleKey) {
     const key = Array.isArray(moduleKey) ? moduleKey[0] : moduleKey;
@@ -620,6 +632,17 @@ function AppInactivityGuard() {
       </div>
     </div>
   );
+}
+
+// Saved settings reach every open screen (and other Milik tabs) without a refresh — utils/settingsSync.js.
+function AppSettingsSync() {
+  const dispatch = useDispatch();
+  const companyId = useSelector((state) => selectCurrentCompany(state)?._id || null);
+  useEffect(() => {
+    if (!companyId) return undefined;
+    return onSettingsChanged("companySettings", () => dispatch(refreshCompanySettings(companyId)));
+  }, [companyId, dispatch]);
+  return <SettingsSync />;
 }
 
 function PublicEntryRoute() {
@@ -819,6 +842,7 @@ function App() {
         <ScrollToTop />
         <AppDocumentTitleGuard />
         <AppInactivityGuard />
+        <AppSettingsSync />
         <StepUpPrompt />
         <ViewAsBanner />
         <ErrorBoundary>
@@ -942,7 +966,7 @@ function App() {
 
               {/* ── Car Wash module ───────────────────────────────────────── */}
               {/* Dashboard falls back to /carwash/jobs so users without dashboard access don't get ejected from the module */}
-              <Route path="/carwash/dashboard"                  element={<Guard moduleKey="carwash" resource="carwash-dashboard" fallback="/carwash/jobs"><CarWashDashboard /></Guard>} />
+              <Route path="/carwash/dashboard"                  element={<Guard moduleKey="carwash" resource="carwash-dashboard"><CarWashDashboard /></Guard>} />
               <Route path="/carwash/jobs"                       element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashJobs /></Guard>} />
               <Route path="/carwash/washboard"                  element={<Guard moduleKey="carwash" resource="carwash-jobs"><CarWashWashboard /></Guard>} />
               <Route path="/carwash/jobs/new"                   element={<Guard moduleKey="carwash" resource="carwash-jobs" action="create"><CarWashAddJob /></Guard>} />
@@ -981,9 +1005,11 @@ function App() {
               <Route path="/inventory/products/:id/edit" element={<Guard moduleKey="inventory" resource="inv-products" action="update"><InvProductForm /></Guard>} />
               <Route path="/inventory/suppliers"       element={<Guard moduleKey="inventory" resource="inv-suppliers"><InvSuppliers /></Guard>} />
               <Route path="/inventory/suppliers/new"   element={<Guard moduleKey="inventory" resource="inv-suppliers" action="manage"><InvSupplierForm /></Guard>} />
+              <Route path="/inventory/suppliers/:id/statement" element={<Guard moduleKey="inventory" resource="inv-suppliers"><InvSupplierStatement /></Guard>} />
               <Route path="/inventory/suppliers/:id/edit" element={<Guard moduleKey="inventory" resource="inv-suppliers" action="manage"><InvSupplierForm /></Guard>} />
               <Route path="/inventory/purchase-orders" element={<Guard moduleKey="inventory" resource="inv-purchase-orders"><InvPurchaseOrders /></Guard>} />
               <Route path="/inventory/purchase-orders/new" element={<Guard moduleKey="inventory" resource="inv-purchase-orders" action="create"><InvPurchaseOrderForm /></Guard>} />
+              <Route path="/inventory/purchase-orders/:id/receive" element={<Guard moduleKey="inventory" resource="inv-purchase-orders" action="receive"><InvReceiveGoods /></Guard>} />
               <Route path="/inventory/purchase-orders/:id/edit" element={<Guard moduleKey="inventory" resource="inv-purchase-orders" action="create"><InvPurchaseOrderForm /></Guard>} />
               <Route path="/inventory/transfers"       element={<Guard moduleKey="inventory" resource="inv-transfers"><InvStockTransfers /></Guard>} />
               <Route path="/inventory/stock-movements" element={<Guard moduleKey="inventory" resource="inv-stock"><InvStockMovements /></Guard>} />
@@ -993,6 +1019,7 @@ function App() {
               <Route path="/inventory/valuation"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvStockValuation /></Guard>} />
               <Route path="/inventory/low-stock"       element={<Guard moduleKey="inventory" resource="inv-reports"><InvLowStock /></Guard>} />
               <Route path="/inventory/expiring"        element={<Guard moduleKey="inventory" resource="inv-stock"><InvExpiringStock /></Guard>} />
+              <Route path="/inventory/serials"         element={<Guard moduleKey="inventory" resource="inv-stock"><InvSerials /></Guard>} />
               <Route path="/inventory/tills"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvTills /></Guard>} />
               <Route path="/inventory/etims"           element={<Guard moduleKey="inventory" resource="inv-tills"><InvEtimsSettings /></Guard>} />
               <Route path="/inventory/pos-pins"        element={<Guard moduleKey="inventory" resource="pos-pins" action="manage"><POSPins /></Guard>} />
@@ -1002,6 +1029,7 @@ function App() {
               <Route path="/pos/sessions"              element={<Guard moduleKey="inventory" resource="pos-sessions"><POSSessions /></Guard>} />
               <Route path="/inventory/setup/tax-groups"      element={<Guard moduleKey="inventory" resource="inv-locations"><InvTaxGroups /></Guard>} />
               <Route path="/inventory/setup/units"           element={<Guard moduleKey="inventory" resource="inv-locations"><InvUnitsOfMeasure /></Guard>} />
+              <Route path="/inventory/setup/cost-types"      element={<Guard moduleKey="inventory" resource="inv-categories"><InvCostTypes /></Guard>} />
               <Route path="/inventory/setup/payment-methods" element={<Guard moduleKey="inventory" resource="inv-locations"><InvPaymentMethods /></Guard>} />
 
               {/* ── HR module ─────────────────────────────────────────────── */}

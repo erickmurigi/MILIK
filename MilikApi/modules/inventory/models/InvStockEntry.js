@@ -15,10 +15,11 @@ const ENTRY_TYPES = [
 
 const invStockEntrySchema = new mongoose.Schema(
   {
-    business:       { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true, index: true },
-    location:       { type: mongoose.Schema.Types.ObjectId, ref: "InvLocation", required: true, index: true },
-    product:        { type: mongoose.Schema.Types.ObjectId, ref: "InvProduct", required: true, index: true },
-    type:           { type: String, enum: ENTRY_TYPES, required: true, index: true },
+    // no single-field indexes: every query starts with business, so the compound indexes below cover them
+    business:       { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+    location:       { type: mongoose.Schema.Types.ObjectId, ref: "InvLocation", required: true },
+    product:        { type: mongoose.Schema.Types.ObjectId, ref: "InvProduct", required: true },
+    type:           { type: String, enum: ENTRY_TYPES, required: true },
     qty:            { type: Number, required: true },   // positive = in, negative = out
     unitCost:       { type: Number, default: 0, min: 0 },
     totalCost:      { type: Number, default: 0 },
@@ -36,17 +37,24 @@ const invStockEntrySchema = new mongoose.Schema(
       expiryDate:  { type: Date, default: null },
       qty:         { type: Number, default: 0 },
     }],
+    // serial-tracked products: exactly which units this entry moved (services/stockSerials.js)
+    serials:        { type: [String], default: undefined },
     notes:          { type: String, trim: true, default: "" },
     createdBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true }
 );
 
+// the Movements Ledger (newest first, optional date range) and the Adjustments page (manual types): both sort
+// { createdAt: -1, _id: -1 }, so _id is in the key or every page sorts the whole company's history in memory
+invStockEntrySchema.index({ business: 1, createdAt: -1, _id: -1 });
+invStockEntrySchema.index({ business: 1, type: 1, createdAt: -1, _id: -1 });
 invStockEntrySchema.index({ business: 1, location: 1, product: 1, createdAt: -1 });
 invStockEntrySchema.index({ business: 1, location: 1, type: 1, createdAt: -1 });
 invStockEntrySchema.index({ business: 1, product: 1, createdAt: -1 });
 invStockEntrySchema.index({ business: 1, stockTransfer: 1 });
 invStockEntrySchema.index({ business: 1, purchaseOrder: 1 });
 invStockEntrySchema.index({ business: 1, posSale: 1 });
+invStockEntrySchema.index({ business: 1, serials: 1 }, { sparse: true });
 
 export default mongoose.model("InvStockEntry", invStockEntrySchema);

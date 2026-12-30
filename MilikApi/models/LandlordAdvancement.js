@@ -367,6 +367,7 @@ LandlordAdvancementSchema.index({ business: 1, landlord: 1, property: 1, "recove
 // business+landlord/property and sorts by createdAt. None of the indexes above cover that
 // shape without `status` sitting in the key ahead of createdAt.
 LandlordAdvancementSchema.index({ business: 1, createdAt: -1 });
+LandlordAdvancementSchema.index({ business: 1, disbursementDate: -1 }); // the list's date range
 
 const LandlordAdvancement =
   mongoose.models.LandlordAdvancement ||

@@ -16,7 +16,9 @@ const takeLineSchema = new mongoose.Schema(
     barcode:        { type: String, trim: true, default: "" },
     unitOfMeasure:  { type: String, trim: true, default: "pcs" },
     expectedQty:    { type: Number, default: 0 },           // on hand when the take was started
+    serialized:     { type: Boolean, default: false },       // serial-tracked: counted by scanning units
     countedQty:     { type: Number, default: null, min: 0 }, // null = not counted yet
+    countedSerials: { type: [String], default: undefined },  // serial-tracked: the units scanned on the shelf
     unitCost:       { type: Number, default: 0, min: 0 },    // average cost (snapshot; refreshed at posting)
     expectedAtPost: { type: Number, default: null },         // on hand at the moment of posting
     variance:       { type: Number, default: null },         // counted − expectedAtPost (posted takes)

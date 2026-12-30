@@ -25,6 +25,7 @@ import {
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
+import TextArea from "../../components/common/TextArea";
 const fmt = (v) => Number(v || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const localDate = (d) => { const dt = new Date(d); const y = dt.getFullYear(); const m = String(dt.getMonth()+1).padStart(2,"0"); const day = String(dt.getDate()).padStart(2,"0"); return `${y}-${m}-${day}`; };
 const todayStr  = () => localDate(new Date());
@@ -595,7 +596,7 @@ const BankReconciliation = () => {
                 </div>
                 <div className="w-44">
                   <label className={labelCls}>Notes</label>
-                  <input type="text" value={formNotes} onChange={(e) => setFormNotes(e.target.value)} placeholder="Optional notes…" className={inputCls} />
+                  <TextArea value={formNotes} onChange={(e) => setFormNotes(e.target.value)} placeholder="Optional notes…" />
                 </div>
                 <button
                   onClick={handleCreate} disabled={creating}

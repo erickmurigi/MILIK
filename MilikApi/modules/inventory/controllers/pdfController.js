@@ -40,6 +40,8 @@ const sendPdf = (req, res, pdf, filename) => {
 export const purchaseOrderHtml = (po, company) => {
   const sup = po.supplier || {};
   const currency = company?.baseCurrency || "KES";
+  const withVat = po.vatMode === "exclusive" || po.vatMode === "inclusive";
+  const priceLabel = po.vatMode === "inclusive" ? "Unit cost (incl. VAT)" : withVat ? "Unit cost (excl. VAT)" : "Unit cost";
   return documentPageHtml({
     company,
     docType: "Purchase Order",
@@ -60,12 +62,19 @@ export const purchaseOrderHtml = (po, company) => {
         { label: "#", narrow: true, value: (_, i) => i + 1 },
         { label: "Item", value: (l) => itemName(l.product) + (l.product?.supplierCode ? ` · your code ${l.product.supplierCode}` : "") },
         { label: "Qty", align: "right", value: (l) => `${qty(l.qtyOrdered)} ${l.product?.unitOfMeasure || ""}`.trim() },
-        { label: "Unit cost", align: "right", value: (l) => amt(l.unitCost) },
+        { label: priceLabel, align: "right", value: (l) => amt(l.unitCost) },
+        ...(withVat ? [{ label: "VAT", align: "right", value: (l) => (Number(l.vatRate) ? `${Number(l.vatRate)}%` : "Exempt") }] : []),
         { label: `Amount (${currency})`, align: "right", value: (l) => amt(l.totalCost || Number(l.qtyOrdered || 0) * Number(l.unitCost || 0)) },
       ],
       rows: po.lines || [],
     },
-    totals: [{ label: `Order total (${currency})`, value: amt(po.totalAmount), hero: true }],
+    totals: [
+      ...(withVat ? [
+        { label: `Subtotal excl. VAT (${currency})`, value: amt(po.subtotal) },
+        { label: `VAT (${currency})`, value: amt(po.vatTotal) },
+      ] : []),
+      { label: `Order total (${currency})`, value: amt(po.totalAmount), hero: true },
+    ],
     amountWords: { amount: Number(po.totalAmount || 0), currency },
     notes: po.notes ? [{ heading: "Notes", text: po.notes }] : [],
     signatures: [{ label: "Prepared by", name: personName(po.createdBy) }, { label: "Approved by" }],

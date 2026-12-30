@@ -1,6 +1,7 @@
 import express from "express";
 import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../../../controllers/verifyToken.js";
 import { listPaymentMethods, listTakingsAccounts, createPaymentMethod, updatePaymentMethod, deletePaymentMethod } from "../controllers/paymentMethodsController.js";
+import { orTill } from "./tillAccess.js";
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule("inventory"));
@@ -8,7 +9,7 @@ router.use(verifyUser, requireCompanyModule("inventory"));
 // configuration checkbox ("Create & manage tills").
 const can = (action) => requireCompanyPermission("inv-tills", action, "inventory");
 
-router.get("/",       can("view"), listPaymentMethods);
+router.get("/",       orTill(can("view")), listPaymentMethods);
 router.get("/accounts", can("view"), listTakingsAccounts);
 router.post("/",      can("manage"), createPaymentMethod);
 router.put("/:id",    can("manage"), updatePaymentMethod);

@@ -43,8 +43,10 @@ import Modal from "../../components/common/Modal";
 import { useTerms } from "../../hooks/useTerm";
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
+const EMPTY_REQ_FILTERS = { search: "", status: "all", propertyId: "all", from: "", to: "" };
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
@@ -145,7 +147,7 @@ const ExpenseRequisition = () => {
   useArrivalFilters(tabRoute, location.state?.listFilters, (f) => ({ filters: { search: "", status: "all", propertyId: "all", ...f } }));
   const [pageSize, setPageSize] = useTabState(`${tabRoute}:pageSize`, DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useTabState(`${tabRoute}:currentPage`, 1);
-  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, { search: "", status: "all", propertyId: "all" });
+  const [filters, setFilters] = useTabState(`${tabRoute}:filters`, EMPTY_REQ_FILTERS);
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const debouncedSearch = useDebounce(filters.search, 400);
   const [form, setForm] = useState(blankForm);
@@ -194,8 +196,10 @@ const ExpenseRequisition = () => {
       search: debouncedSearch || undefined,
       status: filters.status !== "all" ? filters.status : undefined,
       propertyId: filters.propertyId !== "all" ? filters.propertyId : undefined,
+      from: filters.from || undefined,
+      to: filters.to || undefined,
     };
-  }, [currentCompany?._id, currentPage, pageSize, debouncedSearch, filters.status, filters.propertyId]);
+  }, [currentCompany?._id, currentPage, pageSize, debouncedSearch, filters.status, filters.propertyId, filters.from, filters.to]);
   const onListError = useCallback(
     (error) => toast.error(error?.response?.data?.message || "Failed to load expense requisitions"),
     []
@@ -203,7 +207,7 @@ const ExpenseRequisition = () => {
   const {
     rows, pages: serverPages, total: serverTotal, loading, reload: loadRows, prefetchPage,
   } = usePagedList(tabRoute, listParams, getExpenseRequisitions, { onError: onListError });
-  useChangeEffect(() => { setCurrentPage(1); }, [debouncedSearch, filters.status, filters.propertyId, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); setSelectedIds([]); }, [debouncedSearch, filters.status, filters.propertyId, filters.from, filters.to, pageSize]);
 
   useEffect(() => {
     if (!currentCompany?._id) return;
@@ -537,7 +541,7 @@ const ExpenseRequisition = () => {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
               <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Requisitions: {stats.total}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Submitted: {stats.submitted}</span>
+              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Submitted requisitions on this page">Submitted (page): {stats.submitted}</span>
               {stats.approvedReady > 0 && (
                 <span className="shrink-0 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">Ready to Pay: {stats.approvedReady}</span>
               )}
@@ -578,9 +582,10 @@ const ExpenseRequisition = () => {
                 compact
                 clearable
               />
+              <ListToolbar.DateRange from={filters.from || ""} to={filters.to || ""} onChange={({ from, to }) => setFilters((prev) => ({ ...prev, from, to }))} />
 
               <ListToolbar.Divider />
-              <ListToolbar.Button icon={FaUndo} variant="outline" onClick={() => setFilters({ search: "", status: "all", propertyId: "all" })}>Reset</ListToolbar.Button>
+              <ListToolbar.Button icon={FaUndo} variant="outline" onClick={() => setFilters(EMPTY_REQ_FILTERS)}>Reset</ListToolbar.Button>
               <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={loadRows} title="Refresh" />
 
               <ListToolbar.Divider />
@@ -756,11 +761,11 @@ const ExpenseRequisition = () => {
               <div className="space-y-2.5">
                 <div>
                   <label className={labelClass}>Description</label>
-                  <textarea rows={3} value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} />
+                  <TextArea value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} />
                 </div>
                 <div>
                   <label className={labelClass}>Internal Notes</label>
-                  <textarea rows={2} value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} className={`${inputClass.replace("h-7", "h-auto")} py-1.5`} />
+                  <TextArea value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} />
                 </div>
               </div>
             </Section>
@@ -798,26 +803,24 @@ const ExpenseRequisition = () => {
               )}
               <div>
                 <label className={labelClass}>{fieldLabel}{isReject && <Required />}</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
-                  className={`${inputClass.replace("h-7", "h-auto")} py-1.5`}
                   placeholder={isApprove ? "Optional approval note…" : isReject ? "Required — reason for rejection…" : "Reason for cancellation…"}
                   value={statusModal.reason}
                   onChange={(e) => setStatusModal((prev) => ({ ...prev, reason: e.target.value }))}
                   disabled={statusModal.loading}
+                  maxLength={500}
                 />
               </div>
               {isApprove && statusModal.budgetCheck && (
                 <div>
                   <label className={labelClass}>Budget Override Note<Required /></label>
-                  <textarea
-                    rows={2}
-                    className={`${inputClass.replace("h-7", "h-auto")} py-1.5`}
+                  <TextArea
                     placeholder="Required — why approve despite exceeding available budget…"
                     value={statusModal.overrideNote}
                     onChange={(e) => setStatusModal((prev) => ({ ...prev, overrideNote: e.target.value }))}
                     disabled={statusModal.loading}
+                    maxLength={500}
                   />
                 </div>
               )}

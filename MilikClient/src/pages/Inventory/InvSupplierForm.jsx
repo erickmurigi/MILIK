@@ -1,6 +1,6 @@
 // New / edit supplier — full page. Contact, terms (credit days, delivery lead time), where to pay them,
 // and (when editing) what we owe them and their open orders.
-import React, { useState } from "react";
+import React, { Fragment, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "react-toastify";
@@ -33,10 +33,14 @@ const Row = ({ label, children, strong }) => (
   </div>
 );
 
-const InvSupplierForm = () => {
-  const { id } = useParams();
+// embedded: { onSaved(record), onCancel } when opened by "+ Add new supplier" from another form
+const InvSupplierForm = ({ embedded = null }) => {
+  const params = useParams();
+  const id = embedded ? undefined : params.id;
   const isEdit = !!id;
   const navigate = useNavigate();
+  const Shell = embedded ? Fragment : InventoryShell;
+  const leave = () => (embedded ? embedded.onCancel() : navigate(LIST, { replace: true }));
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
 
@@ -69,9 +73,9 @@ const InvSupplierForm = () => {
       bankDetails: Object.fromEntries(Object.entries(form.bankDetails).map(([k, v]) => [k, String(v || "").trim()])),
     };
     try {
-      if (isEdit) await inventoryApi.updateSupplier(id, payload);
-      else await inventoryApi.createSupplier(payload);
+      const saved = isEdit ? await inventoryApi.updateSupplier(id, payload) : await inventoryApi.createSupplier(payload);
       toast.success(isEdit ? "Supplier updated" : "Supplier created");
+      if (embedded) { await embedded.onSaved(saved); return; }
       navigate(LIST, { replace: true });
     } catch (err) {
       toast.error(apiError(err, "Could not save the supplier"));
@@ -116,17 +120,18 @@ const InvSupplierForm = () => {
   );
 
   return (
-    <InventoryShell>
+    <Shell>
       <FormPage
-        formId="inv-supplier-form"
+        embedded={!!embedded}
+        formId={embedded ? "inv-supplier-form-quick" : "inv-supplier-form"}
         onSubmit={save}
         side={side}
         footerLeft={isEdit ? `Editing ${supplier?.name || ""}` : "New supplier"}
         footer={
           <>
-            <button type="button" onClick={() => navigate(LIST, { replace: true })} className={footerBtn} disabled={saving}>Cancel</button>
+            <button type="button" onClick={leave} className={footerBtn} disabled={saving}>Cancel</button>
             {!isEdit && <button type="button" onClick={() => setForm(emptyForm())} className={footerBtn} disabled={saving}>Reset</button>}
-            <button type="submit" form="inv-supplier-form" disabled={saving} className={footerPrimary}>{saving ? "Saving…" : isEdit ? "Save changes" : "Save supplier"}</button>
+            <button type="submit" form={embedded ? "inv-supplier-form-quick" : "inv-supplier-form"} disabled={saving} className={footerPrimary}>{saving ? "Saving…" : isEdit ? "Save changes" : "Save supplier"}</button>
           </>
         }
       >
@@ -173,7 +178,7 @@ const InvSupplierForm = () => {
           <textarea rows={3} className={textareaClass} value={form.notes} onChange={set("notes")} placeholder="Anything the team should know: delivery days, minimum order, account rep…" />
         </Section>
       </FormPage>
-    </InventoryShell>
+    </Shell>
   );
 };
 

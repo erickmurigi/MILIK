@@ -3,6 +3,7 @@ import { FaEdit } from "react-icons/fa";
 import { useTerms } from "../../hooks/useTerm";
 import Modal from "../common/Modal";
 import FormField from "../common/FormField";
+import TextArea from "../common/TextArea";
 
 const CreateRevisionModal = ({ isOpen, statement, onClose, onCreateRevision, loading = false }) => {
   const { rent: termRent } = useTerms("rent");
@@ -64,12 +65,12 @@ const CreateRevisionModal = ({ isOpen, statement, onClose, onCreateRevision, loa
 
         {/* Reason */}
         <FormField label="Reason for Revision" required>
-          <textarea
+          <TextArea
             value={revisionReason}
             onChange={(e) => { setRevisionReason(e.target.value); setValidationError(""); }}
-            rows={5}
             placeholder={`Describe why this statement needs revision:\n- Corrected ${termRent.toLowerCase()} amount\n- Added missing payment\n- Adjusted opening balance`}
-            className={`w-full border px-3 py-2 text-sm focus:outline-none focus:border-[#0B3B2E] resize-none ${validationError ? "border-red-500" : "border-slate-300"}`}
+            maxLength={500}
+            minRows={3}
           />
           {validationError && <p className="text-red-600 text-xs mt-1">{validationError}</p>}
           <p className="text-xs text-slate-400 mt-1">{revisionReason.length}/500</p>

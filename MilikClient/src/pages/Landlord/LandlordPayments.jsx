@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useTabState } from "../../hooks/useTabState";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
@@ -195,6 +196,10 @@ const LandlordPayments = () => {
     });
   }, [landlordData, filters]);
 
+  // a filter change goes back to page 1 and drops the selection (it may no longer be on screen)
+  useChangeEffect(() => { setCurrentPage(1); setSelectedLandlords([]); }, [filters.search, filters.status, filters.paymentStatus]);
+  const filtersSet = Boolean(filters.search || filters.status || filters.paymentStatus);
+
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filteredLandlords.length / pageSize));
   const currentPageData = filteredLandlords.slice(
@@ -362,6 +367,7 @@ const LandlordPayments = () => {
               compact
               clearable
             />
+            {filtersSet && <ListToolbar.Button icon={FaTimes} variant="outline" onClick={() => setFilters({ search: "", status: "", paymentStatus: "" })}>Reset</ListToolbar.Button>}
             <ListToolbar.Divider />
             <span className="shrink-0 border border-slate-200 bg-white px-1 py-0.5 text-[8px] font-bold text-slate-600">{stats.totalLandlords} landlords</span>
             <span className="shrink-0 border border-green-200 bg-green-50 px-1 py-0.5 text-[8px] font-bold text-green-700">Paid: Ksh {stats.totalPaid.toLocaleString()}</span>

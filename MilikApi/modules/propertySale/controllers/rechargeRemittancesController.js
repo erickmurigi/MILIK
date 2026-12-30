@@ -15,6 +15,7 @@ import { ownAdvocateOwnerIds } from "../middleware/advocateScope.js";
 import { dealAdvocateTrustBalance } from "../services/dealProgress.js";
 import { outstandingRecoverableExpenseVouchers, outstandingRecoverableExpenseVouchersByOwner } from "../services/recoverableExpense.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // Same resolution ownAdvocateOwnerIds does for the logged-in scoped caller (middleware/advocateScope.js),
 // but for an arbitrary advocate id a STAFF caller picks explicitly — mirrors the existing Trust
@@ -107,13 +108,14 @@ export const listOutstandingRecharges = async (req, res, next) => {
 export const listRechargeRemittances = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const { advocate = "", owner = "", page = 1, limit = 50 } = req.query;
+    const { advocate = "", owner = "", dateFrom = "", dateTo = "", page = 1, limit = 50 } = req.query;
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
     const filter = { business };
     if (req.saleAdvocateId) filter.advocate = req.saleAdvocateId;
     else if (advocate && mongoose.isValidObjectId(String(advocate))) filter.advocate = advocate;
     if (owner && mongoose.isValidObjectId(String(owner))) filter.owner = owner;
+    withSaleDateRange(filter, "date", dateFrom, dateTo);
 
     const [data, total] = await Promise.all([
       populateRechargeRemittance(SaleAdvocateRechargeRemittance.find(filter).sort({ date: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum)).lean(),

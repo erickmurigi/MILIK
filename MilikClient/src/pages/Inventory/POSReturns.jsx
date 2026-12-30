@@ -1,7 +1,6 @@
 // Customer returns & refunds — every return, what came back, how the money went back, who did it.
 import React, { useCallback, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { useQuery } from "@tanstack/react-query";
 import { FaPrint, FaRedoAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { selectCurrentCompany } from "../../redux/selectors";
@@ -15,9 +14,10 @@ import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { todayISO } from "../../utils/dates";
-import { inventoryApi, inventoryPages, toPage, normalizeList } from "../../services/inventoryApi";
+import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty, personName, payLabel, fmtDateShort, fmtTime } from "./invHelpers";
+import { useInvLocations } from "./invStockPickers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
 
 const NS = "/pos/returns";
@@ -101,12 +101,7 @@ const POSReturns = () => {
   const onError = useCallback(() => toast.error("Could not load returns"), []);
   const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
 
-  const { data: locations = [] } = useQuery({
-    queryKey: ["inv-locations-ref", business],
-    queryFn: async () => normalizeList(await inventoryApi.listLocations({ active: true }), "data"),
-    enabled: !!business,
-    staleTime: 5 * 60_000,
-  });
+  const locations = useInvLocations();
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
   const renderRow = useCallback((r) => (

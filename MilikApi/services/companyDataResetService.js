@@ -105,6 +105,7 @@ const TRANSACTIONS = [
   ["InvStockEntry", "Inventory", "Stock entries"],
   ["InvStockLevel", "Inventory", "Stock on hand"],
   ["InvBatch", "Inventory", "Batch stock"],
+  ["InvSerial", "Inventory", "Serial numbers"],
   ["InvPurchaseOrder", "Inventory", "Purchase orders"],
 
   ["HRPayslip", "HR", "Payslips"],
@@ -181,7 +182,7 @@ const SETUP = [
   "ClientCollectionSettings", "ClientEtimsSettings",
   "LegalSettings",
   "CarWashBranch", "CarWashService", "CarWashCommissionRule", "CarWashLoyaltyProgram", "CarWashExpenseCategoryConfig",
-  "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure", "InvStaffBranch",
+  "InvCategory", "InvLocation", "InvPaymentMethod", "InvPOSSettings", "InvTaxGroup", "InvUnitOfMeasure", "InvCostType", "InvStaffBranch",
   "HRDepartment", "HRDesignation", "HRKpi", "HRLeaveType", "HRLetterTemplate", "HRPayComponent", "HRSignatory",
   "HRStatutoryConfig", "HRHoliday", "SaleSettings", "Role",
 ];

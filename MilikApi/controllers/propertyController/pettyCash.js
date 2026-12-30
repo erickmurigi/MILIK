@@ -16,6 +16,7 @@ import { assertPeriodOpen } from "../../services/ledgerPostingService.js";
 import { getPettyCashBalance, getPettyCashBalances } from "../../services/pettyCashBalanceService.js";
 import { addDocumentNumbers } from "../../services/ledgerReferences.js";
 import { cancelLandlordCharges, chargeLandlords } from "../../services/landlordChargeService.js";
+import { escapeRegex } from "../../utils/escapeRegex.js";
 
 const LANDLORD_EXPENSE_CATEGORY = { maintenance: "maintenance", utilities: "utility" };
 
@@ -444,7 +445,7 @@ export const getDisbursements = async (req, res, next) => {
     const { page: pageNum, limit: limitNum, skip } = parsePagination(req, { defaultLimit: 50, maxLimit: 200 });
 
     if (req.query.search) {
-      const term = req.query.search.trim();
+      const term = escapeRegex(req.query.search.trim());
       filter.$or = [
         { voucherNumber: { $regex: term, $options: "i" } },
         { description: { $regex: term, $options: "i" } },

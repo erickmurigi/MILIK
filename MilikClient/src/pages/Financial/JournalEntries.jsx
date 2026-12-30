@@ -42,6 +42,7 @@ import ListToolbar from '../../components/common/ListToolbar';
 import CurrencyInput from '../../components/common/CurrencyInput';
 import StatusBadge from '../../components/common/StatusBadge';
 import { useTerms } from "../../hooks/useTerm";
+import TextArea from "../../components/common/TextArea";
 
 const JOURNAL_TYPES = [
   {
@@ -254,10 +255,12 @@ const JournalEntries = () => {
       journalType: filters.journalType,
       propertyId: filters.propertyId,
       search: debouncedSearch,
+      startDate: filters.from || undefined,
+      endDate: filters.to || undefined,
       page: currentPage,
       limit: pageSize,
     };
-  }, [currentCompany?._id, isAccountsWorkspace, debouncedSearch, filters.status, filters.journalType, filters.propertyId, currentPage, pageSize]);
+  }, [currentCompany?._id, isAccountsWorkspace, debouncedSearch, filters.status, filters.journalType, filters.propertyId, filters.from, filters.to, currentPage, pageSize]);
   const onJournalListError = useCallback(
     (error) => toast.error(error?.response?.data?.message || "Failed to load journal entries"),
     []
@@ -697,10 +700,15 @@ const JournalEntries = () => {
                 placeholder="Journal no, reference, narration"
                 width="w-44"
               />
+              <ListToolbar.DateRange
+                from={filters.from || ""}
+                to={filters.to || ""}
+                onChange={({ from, to }) => { setFilters((p) => ({ ...p, from, to })); setCurrentPage(1); }}
+              />
               <ListToolbar.Button
                 icon={FaFilter}
                 variant="outline"
-                onClick={() => { setFilters({ search: "", status: "all", journalType: "all", propertyId: "all" }); setCurrentPage(1); }}
+                onClick={() => { setFilters({ search: "", status: "all", journalType: "all", propertyId: "all", from: "", to: "" }); setCurrentPage(1); }}
               >
                 Reset
               </ListToolbar.Button>
@@ -865,12 +873,11 @@ const JournalEntries = () => {
                 {/* Narration */}
                 <div>
                   <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">Narration</p>
-                  <textarea
-                    rows={3}
+                  <TextArea
                     value={form.narration}
                     onChange={(e) => setForm((prev) => ({ ...prev, narration: e.target.value }))}
                     placeholder="Brief description of this journal entry…"
-                    className="w-full resize-none border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none placeholder:text-slate-300 focus:border-[#0B3B2E]"
+                    maxLength={1000}
                   />
                 </div>
 

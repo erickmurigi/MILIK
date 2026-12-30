@@ -13,7 +13,7 @@ import InvStockLevel from "../models/InvStockLevel.js";
 import InvStockTransfer from "../models/InvStockTransfer.js";
 import "../models/InvCategory.js"; // registers the model getLowStock populates
 import {
-  postStockEntry, getStockBalance as computeBalance, runInvTransaction, getProductTotals, ensureBusinessSeeded,
+  postStockEntries, getStockBalance as computeBalance, runInvTransaction, getProductTotals, ensureBusinessSeeded,
 } from "../services/stockLedger.js";
 import { postStockAdjustmentLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { assertOwnedRefs } from "../services/ownership.js";
@@ -60,7 +60,21 @@ export const listStockMovements = async (req, res, next) => {
     const sumQty = (pipeline) => InvStockEntry.aggregate([{ $match: aggMatch }, ...pipeline, { $group: { _id: null, qty: { $sum: "$qty" } } }])
       .then(([r]) => Number(r?.qty || 0));
 
-    const [entries, total, allQty, newerQty] = await Promise.all([
+    // toolbar figures over the whole filter (not a stock card): value of stock in and out (at cost)
+    const valueSummary = () => {
+      const match = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
+      for (const k of ["location", "product"]) if (typeof match[k] === "string") match[k] = new mongoose.Types.ObjectId(match[k]);
+      return InvStockEntry.aggregate([
+        { $match: match },
+        { $group: {
+          _id: null,
+          valueIn: { $sum: { $cond: [{ $gt: ["$qty", 0] }, "$totalCost", 0] } },
+          valueOut: { $sum: { $cond: [{ $lt: ["$qty", 0] }, "$totalCost", 0] } },
+        } },
+      ]).then(([agg]) => ({ valueIn: Math.round(Number(agg?.valueIn || 0) * 100) / 100, valueOut: Math.round(Number(agg?.valueOut || 0) * 100) / 100 }));
+    };
+
+    const [entries, total, allQty, newerQty, values] = await Promise.all([
       InvStockEntry.find(filter)
         .populate("location", "name type")
         .populate("product", "name sku unitOfMeasure")
@@ -72,6 +86,7 @@ export const listStockMovements = async (req, res, next) => {
       InvStockEntry.countDocuments(filter),
       stockCard ? sumQty([]) : null,
       stockCard && skip > 0 ? sumQty([{ $sort: SORT }, { $limit: skip }]) : 0,
+      !stockCard && req.query.summary ? valueSummary() : null,
     ]);
 
     let summary = null;
@@ -82,19 +97,8 @@ export const listStockMovements = async (req, res, next) => {
         running = Math.round((running - Number(e.qty || 0)) * 1e6) / 1e6;
       }
       summary = { balance: allQty };
-    } else if (req.query.summary) {
-      // toolbar figures over the whole filter: value of stock in and out (at cost)
-      const match = { ...filter, business: new mongoose.Types.ObjectId(String(business)) };
-      for (const k of ["location", "product"]) if (typeof match[k] === "string") match[k] = new mongoose.Types.ObjectId(match[k]);
-      const [agg] = await InvStockEntry.aggregate([
-        { $match: match },
-        { $group: {
-          _id: null,
-          valueIn: { $sum: { $cond: [{ $gt: ["$qty", 0] }, "$totalCost", 0] } },
-          valueOut: { $sum: { $cond: [{ $lt: ["$qty", 0] }, "$totalCost", 0] } },
-        } },
-      ]);
-      summary = { valueIn: Math.round(Number(agg?.valueIn || 0) * 100) / 100, valueOut: Math.round(Number(agg?.valueOut || 0) * 100) / 100 };
+    } else if (values) {
+      summary = values;
     }
 
     res.json({ success: true, data: entries, total, page, pages: Math.ceil(total / limit), summary });
@@ -143,7 +147,7 @@ export const createManualEntry = async (req, res, next) => {
     }
     const single = !Array.isArray(req.body.lines);
     const rawLines = single
-      ? [{ product: req.body.product, qty: req.body.qty, unitCost: req.body.unitCost, batch: req.body.batch, expiryDate: req.body.expiryDate }]
+      ? [{ product: req.body.product, qty: req.body.qty, unitCost: req.body.unitCost, batch: req.body.batch, expiryDate: req.body.expiryDate, serials: req.body.serials }]
       : req.body.lines;
     if (!rawLines.length) throw createError(400, "Add at least one line");
     if (rawLines.length > 500) throw createError(400, "Up to 500 lines per entry");
@@ -170,6 +174,7 @@ export const createManualEntry = async (req, res, next) => {
         typedCost: l.unitCost !== undefined && l.unitCost !== null && l.unitCost !== "" ? Number(l.unitCost) : null,
         batch,
         expiryDate: l.expiryDate ? new Date(l.expiryDate) : null,
+        serials: l.serials, // serial-tracked: the units coming in / going out (checked by the stock engine)
         notes: l.notes ? String(l.notes).trim() : "",
       };
     });
@@ -187,12 +192,11 @@ export const createManualEntry = async (req, res, next) => {
     const ref = reference ? String(reference).trim() : `MANUAL-${type.toUpperCase()}`;
 
     const { entries, touched } = await runInvTransaction(async (txn) => {
-      const entries = [];
-      const touched = [];
-      for (const l of lines) {
+      // every line through the engine in ONE call (it costs them in order, exactly as line by line did),
+      // instead of re-reading products, levels and history once per line — 500 opening lines stay quick
+      const entries = await postStockEntries(lines.map((l) => {
         const invProduct = byId.get(l.product);
-        const entry = await postStockEntry({
-          session: txn,
+        return {
           business,
           location: String(location),
           product: l.product,
@@ -205,10 +209,13 @@ export const createManualEntry = async (req, res, next) => {
           // batch-tracked products: opening stock needs its batch; a named batch going out is taken from
           // exactly that batch (writing off an expired batch), otherwise FEFO
           requireBatch: type === "opening",
+          serials: l.serials,
           notes: l.notes || docNotes,
           createdBy: userId,
-        });
-        entries.push(entry);
+        };
+      }), { session: txn });
+      const touched = [];
+      for (const entry of entries) { // sequential: one transaction session
         touched.push(...(await postStockAdjustmentLedger({ businessId: business, stockEntry: entry, userId, session: txn })));
       }
       return { entries, touched };

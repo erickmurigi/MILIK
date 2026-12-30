@@ -76,6 +76,7 @@ import AppSelect from "../../components/common/AppSelect";
 import ReceiptAllocationWorkspace from "../../components/Receipts/ReceiptAllocationWorkspace";
 import MilikTable from "../../components/common/MilikTable";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -1748,11 +1749,9 @@ const Receipts = ({ viewMode = "tenant" }) => {
 
                 <div className="md:col-span-2">
                   <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Description</label>
-                  <textarea
-                    rows={2}
+                  <TextArea
                     value={formData.description}
                     onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
-                    className="w-full mt-1 px-3 py-2 border border-slate-300 text-sm"
                     placeholder="Optional note"
                   />
                 </div>
@@ -2181,15 +2180,14 @@ const Receipts = ({ viewMode = "tenant" }) => {
                 <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">
                   Reversal Reason
                 </label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
-                  className="w-full resize-none border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-[#0B3B2E] focus:outline-none focus:ring-2 focus:ring-[#0B3B2E]/20"
                   placeholder="Enter reason for reversal…"
                   value={reversalModal.reason}
                   onChange={(e) => setReversalModal((prev) => ({ ...prev, reason: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleReversalConfirm(); } }}
                   disabled={reversalModal.loading}
+                  maxLength={500}
                 />
               </div>
             </div>
@@ -2257,15 +2255,14 @@ const Receipts = ({ viewMode = "tenant" }) => {
                 <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">
                   Reason (optional)
                 </label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
-                  className="w-full resize-none border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-[#0B3B2E] focus:outline-none focus:ring-2 focus:ring-[#0B3B2E]/20"
                   placeholder="e.g. Reversed by mistake…"
                   value={cancelReversalModal.reason}
                   onChange={(e) => setCancelReversalModal((prev) => ({ ...prev, reason: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleCancelReversalConfirm(); } }}
                   disabled={cancelReversalModal.loading}
+                  maxLength={500}
                 />
               </div>
             </div>

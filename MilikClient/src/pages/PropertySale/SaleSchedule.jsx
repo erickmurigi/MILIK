@@ -10,6 +10,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTabState, useArrivalFilters } from "../../hooks/useTabState";
+import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useTerms } from "../../hooks/useTerm";
 import { fmtDate, localISODate } from "../../utils/dates";
 import MilikTable from "../../components/common/MilikTable";
@@ -127,6 +128,8 @@ const SaleSchedule = () => {
   const [reminderChannel,   setReminderChannel]   = useState("sms");
   const [reminderMessage,   setReminderMessage]   = useState("");
   const [sendingReminders,  setSendingReminders]  = useState(false);
+  // Remind sends to the ticked ids as they are, so a filter or page change must drop ticks on rows no longer shown
+  useChangeEffect(() => { setSelectedIds(new Set()); }, [statusFilter, dateFrom, dateTo, page, pageSize]);
 
   const toggleSelect = useCallback((id) =>
     setSelectedIds((prev) => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; }), []);
@@ -289,12 +292,7 @@ const SaleSchedule = () => {
             </ListToolbar.MenuItem>
           </ListToolbar.Menu>
         </div>
-        <FilterDateRange
-          from={dateFrom}
-          to={dateTo}
-          onFromChange={(e) => { setDateFrom(e.target.value); setPage(1); }}
-          onToChange={(e) => { setDateTo(e.target.value); setPage(1); }}
-        />
+        <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); setPage(1); }} />
       </SaleFilterBar>
 
       {/* Table */}

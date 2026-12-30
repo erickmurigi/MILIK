@@ -11,6 +11,7 @@ import { currentUserId, resolveActiveBusinessId } from "../services/businessScop
 import { agentFilter } from "../middleware/agentScope.js";
 import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
+import { saleDateRange, withSaleDateRange } from "../services/saleDateRange.js";
 import {
   allocateCommissionReceipt, confirmDeposit, confirmedDepositTotal, createCommissionReceipt,
   openCommissionsForOwner, voidCommissionReceipt, voidDepositConfirmation, writeOffCommission,
@@ -84,6 +85,7 @@ export const listCommissionReceipts = async (req, res, next) => {
     if (req.query.status === "void") filter.status = "void";
     else if (req.query.status !== "all") filter.status = "active";
     if (req.query.onAccount === "true") filter.unallocatedAmount = { $gt: 0.005 };
+    withSaleDateRange(filter, "date", req.query.dateFrom, req.query.dateTo);
     const [data, total, sums] = await Promise.all([
       populateReceipt(SaleCommissionReceipt.find(filter).sort({ date: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit)).lean(),
       SaleCommissionReceipt.countDocuments(filter),
@@ -209,7 +211,7 @@ const bucketFor = (daysPastDue) =>
 export const commissionReceivableReport = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const asOf = req.query.asOf ? new Date(`${req.query.asOf}T23:59:59.999Z`) : new Date();
+    const asOf = (req.query.asOf && saleDateRange("", req.query.asOf)?.$lte) || new Date(); // end of that day in EAT
     const ownerFilter = req.query.owner && mongoose.isValidObjectId(String(req.query.owner)) ? { owner: oid(req.query.owner) } : {};
     const [commissions, onAccountRows] = await Promise.all([
       SaleOwnerCommission.find({

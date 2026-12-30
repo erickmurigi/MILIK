@@ -9,6 +9,8 @@ export const getExpenseRequisitions = async (filters = {}, { signal } = {}) => {
   if (filters.propertyId && filters.propertyId !== "all") params.append("property", filters.propertyId);
   if (filters.serviceProviderId && filters.serviceProviderId !== "all") params.append("serviceProvider", filters.serviceProviderId);
   if (filters.search) params.append("search", filters.search);
+  if (filters.from) params.append("from", filters.from);
+  if (filters.to) params.append("to", filters.to);
   if (filters.page) params.append("page", filters.page);
   if (filters.limit) params.append("limit", filters.limit);
   const res = await adminRequests.get(`/expense-requisitions${params.toString() ? `?${params.toString()}` : ""}`, { signal });

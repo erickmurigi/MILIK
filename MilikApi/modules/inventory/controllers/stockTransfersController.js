@@ -9,6 +9,7 @@ import {
   dayRangeFilter,
 } from "../services/inventoryScope.js";
 import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
+import { cleanSerials } from "../services/stockSerials.js";
 import { pickFromAllocations } from "../services/stockBatches.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 
@@ -16,7 +17,7 @@ const populateTransfer = (q) =>
   q
     .populate("fromLocation", "name type")
     .populate("toLocation", "name type")
-    .populate("lines.product", "name sku unitOfMeasure")
+    .populate("lines.product", "name sku unitOfMeasure trackBatches serialized")
     .populate("dispatchedBy", "name username surname otherNames")
     .populate("receivedBy", "name username surname otherNames")
     .populate("createdBy", "name username surname otherNames");
@@ -128,6 +129,7 @@ export const createTransfer = async (req, res, next) => {
         qtyReceived: 0,
         unitCost: 0, // set to the average cost at dispatch
         notes: l.notes ? String(l.notes).trim() : "",
+        ...serialsField(l.serials),
       })),
       notes: notes ? String(notes).trim() : "",
       status: "draft",
@@ -175,6 +177,7 @@ export const updateTransfer = async (req, res, next) => {
         qtyReceived: 0,
         unitCost: 0,
         notes: l.notes ? String(l.notes).trim() : "",
+        ...serialsField(l.serials),
       }));
     }
     transfer.updatedBy = userId;
@@ -189,6 +192,12 @@ export const updateTransfer = async (req, res, next) => {
 // Dispatch: take the stock out of the sending location and mark the transfer in transit — one
 // transaction, so a double click or two people dispatching can't take the stock out twice, and a
 // shortfall on any line stops the whole dispatch. Each line leaves at the product's average cost.
+// serial-tracked lines carry the units being sent (picked on the draft; checked at dispatch)
+const serialsField = (list) => {
+  const serials = cleanSerials(list);
+  return serials.length ? { serials } : {};
+};
+
 export const dispatchTransfer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -207,6 +216,7 @@ export const dispatchTransfer = async (req, res, next) => {
           product: String(line.product),
           type: "transfer_out",
           qty: -Number(line.qtyDispatched),
+          serials: line.serials || [],
           reference: transfer.transferNumber,
           stockTransfer: transfer._id,
           notes: `Transfer out — ${transfer.transferNumber}`,
@@ -240,7 +250,7 @@ export const receiveTransfer = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const receivedLines = req.body.lines; // [{ lineId, qtyReceived }]
+    const receivedLines = req.body.lines; // [{ lineId, qtyReceived, serials? }]
     if (!Array.isArray(receivedLines) || !receivedLines.length) {
       throw createError(400, "Provide lines with quantities received");
     }
@@ -258,7 +268,7 @@ export const receiveTransfer = async (req, res, next) => {
         if (!line) throw createError(400, `Line ${recv.lineId} not found on this transfer`);
         const pending = Number(line.qtyDispatched) - Number(line.qtyReceived);
         const qty = Math.min(Number(recv.qtyReceived || 0), pending);
-        if (qty > 0) work.push({ line, qty });
+        if (qty > 0) work.push({ line, qty, wanted: cleanSerials(recv.serials) });
       }
       if (!work.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
 
@@ -266,9 +276,20 @@ export const receiveTransfer = async (req, res, next) => {
         const picks = pickFromAllocations(w.line.batches, w.qty, { used: (a) => a.qtyReceived });
         for (const p of picks) if (p.index >= 0) w.line.batches[p.index].qtyReceived = Number(w.line.batches[p.index].qtyReceived || 0) + p.qty;
         w.batches = picks;
+        // serial-tracked: which units arrived (the next ones on the list when not named)
+        if (w.line.serials?.length) {
+          const got = new Set(w.line.serialsReceived || []);
+          const left = w.line.serials.filter((x) => !got.has(x));
+          const pick = w.wanted.length ? w.wanted : left.slice(0, w.qty);
+          const bad = pick.find((x) => !left.includes(x));
+          if (bad) throw createError(400, `${bad} is not on this transfer (or has already arrived)`);
+          if (pick.length !== w.qty) throw createError(400, `Pick ${w.qty} serial number${w.qty === 1 ? "" : "s"} for this line`);
+          w.line.serialsReceived = [...(w.line.serialsReceived || []), ...pick];
+          w.serials = pick;
+        }
       }
       await postStockEntries(
-        work.map(({ line, qty, batches }) => ({
+        work.map(({ line, qty, batches, serials }) => ({
           business,
           location: String(transfer.toLocation),
           product: String(line.product),
@@ -276,6 +297,7 @@ export const receiveTransfer = async (req, res, next) => {
           qty,
           unitCost: Number(line.unitCost || 0),
           batches,
+          serials: serials || [],
           reference: transfer.transferNumber,
           stockTransfer: transfer._id,
           notes: `Transfer in — ${transfer.transferNumber}`,
@@ -329,6 +351,7 @@ export const cancelTransfer = async (req, res, next) => {
             unitCost: Number(line.unitCost || 0),
             // batch-tracked: back into the batches it left from
             batches: pickFromAllocations(line.batches, unreceived, { used: (a) => a.qtyReceived }),
+            serials: (line.serials || []).filter((x) => !(line.serialsReceived || []).includes(x)),
             reference: transfer.transferNumber,
             stockTransfer: transfer._id,
             notes: `Transfer cancelled — returned: ${transfer.transferNumber}`,

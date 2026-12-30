@@ -13,6 +13,7 @@ import Company from "../../../models/Company.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
+import { dayRangeFilter } from "../../../utils/dateFilters.js";
 import { nextInvoiceNumberForSeries } from "../services/clientSequenceService.js";
 import { sendReceiptEmail, companyEmailBlocker } from "../services/clientEmailService.js";
 import ClientBillingRun from "../models/ClientBillingRun.js";
@@ -103,11 +104,9 @@ export const listInvoices = async (req, res, next) => {
       const s = escapeRegex(String(req.query.search).trim());
       filter.$or = [{ invoiceNumber: new RegExp(s, "i") }, { poNumber: new RegExp(s, "i") }];
     }
-    if (req.query.dateFrom || req.query.dateTo) {
-      filter.issueDate = {};
-      if (req.query.dateFrom) filter.issueDate.$gte = new Date(req.query.dateFrom);
-      if (req.query.dateTo)   filter.issueDate.$lte = new Date(req.query.dateTo);
-    }
+    // whole East Africa days: `new Date("YYYY-MM-DD")` as the upper bound left out the "to" day itself
+    const issued = dayRangeFilter({ from: req.query.dateFrom, to: req.query.dateTo });
+    if (issued) filter.issueDate = issued;
 
     const limit = Math.min(Math.max(Number(req.query.limit || 25), 1), 200);
     const page  = Math.max(Number(req.query.page || 1), 1);

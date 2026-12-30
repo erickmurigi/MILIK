@@ -24,6 +24,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { useConfirm } from "../../context/ConfirmContext";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
+import TextArea from "../../components/common/TextArea";
 
 // Multi-line journal: any number of debit / credit lines that must balance, for any company and any purpose. Every line
 // can carry optional tags (cost centre for everyone; project, unit, deal, agent, property where the company has them) so reports can slice the ledger. Tags for a
@@ -528,7 +529,7 @@ const JournalEntryForm = () => {
                 </div>
                 <div className="col-span-2 md:col-span-4">
                   <label className={labelCls}>Narration</label>
-                  <input disabled={readOnly} value={doc.narration} maxLength={1000} onChange={(e) => patch({ narration: e.target.value })} placeholder="What is this journal for?" className={inputCls} />
+                  <TextArea disabled={readOnly} value={doc.narration} maxLength={1000} onChange={(e) => patch({ narration: e.target.value })} placeholder="What is this journal for?" />
                 </div>
               </div>
             </div>
@@ -564,7 +565,7 @@ const JournalEntryForm = () => {
                         {readOnly ? (
                           <div className="py-1.5 text-xs text-slate-600">{line.description || ""}</div>
                         ) : (
-                          <input value={line.description} maxLength={200} onChange={(e) => patchLine(line.key, { description: e.target.value })} placeholder="Line note (optional)" className={inputCls} />
+                          <TextArea value={line.description} maxLength={200} onChange={(e) => patchLine(line.key, { description: e.target.value })} placeholder="Line note (optional)" maxRows={3} />
                         )}
                         {["debit", "credit"].map((side) => {
                           const cellId = `${line.key}:${side}`;

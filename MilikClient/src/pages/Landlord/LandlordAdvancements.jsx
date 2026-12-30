@@ -84,6 +84,7 @@ import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
 import ListToolbar from "../../components/common/ListToolbar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 
 const TYPE_OPTIONS = [
@@ -170,6 +171,8 @@ const LandlordAdvancements = () => {
         landlordId: filters.landlordId,
         advanceType: filters.advanceType,
         search: debouncedSearch,
+        from: filters.from,
+        to: filters.to,
         page: currentPage,
         limit: pageSize,
       });
@@ -182,7 +185,7 @@ const LandlordAdvancements = () => {
     } finally {
       if (requestId === loadRowsReqRef.current) setLoading(false);
     }
-  }, [currentCompany?._id, debouncedSearch, filters.status, filters.landlordId, filters.advanceType, currentPage, pageSize]);
+  }, [currentCompany?._id, debouncedSearch, filters.status, filters.landlordId, filters.advanceType, filters.from, filters.to, currentPage, pageSize]);
 
   useEffect(() => {
     loadRows();
@@ -192,7 +195,7 @@ const LandlordAdvancements = () => {
 
   useChangeEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, filters.status, filters.landlordId, filters.advanceType]);
+  }, [debouncedSearch, filters.status, filters.landlordId, filters.advanceType, filters.from, filters.to]);
 
   const selectedRecoveryPeriod = useMemo(() => {
     const periods = recoveryModal.row?.eligibleRecoveryPeriods || [];
@@ -554,6 +557,10 @@ const LandlordAdvancements = () => {
             clearable
             compact
           />
+          <ListToolbar.DateRange from={filters.from || ""} to={filters.to || ""} onChange={({ from, to }) => setFilters((prev) => ({ ...prev, from, to }))} />
+          {(filters.search || filters.status !== "all" || filters.landlordId !== "all" || filters.advanceType !== "all" || filters.from || filters.to) && (
+            <ListToolbar.Button icon={FaTimes} variant="outline" onClick={() => setFilters({ search: "", status: "all", landlordId: "all", advanceType: "all", from: "", to: "" })}>Reset</ListToolbar.Button>
+          )}
           <ListToolbar.Divider />
           <ListToolbar.Button icon={FaPlus} disabled={!canWrite} onClick={openCreate}>New Advance</ListToolbar.Button>
         </ListToolbar>
@@ -646,11 +653,10 @@ const LandlordAdvancements = () => {
 
                   <div className="col-span-2">
                     <label className={formLabelClass}>Narration <span className="font-normal text-slate-400">(optional)</span></label>
-                    <textarea
-                      rows={2}
+                    <TextArea
                       value={recoveryModal.note}
                       onChange={(e) => setRecoveryModal((prev) => ({ ...prev, note: e.target.value }))}
-                      className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                      maxLength={500}
                     />
                   </div>
                 </div>

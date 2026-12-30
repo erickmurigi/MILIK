@@ -9,7 +9,7 @@ import PropertySaleShell from "./PropertySaleShell";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
-import SaleFilterBar from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import { useTerms } from "../../hooks/useTerm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
@@ -37,6 +37,11 @@ const SaleAgentsPerformance = () => {
   const [sortCol,      setSortCol]      = useTabState("/sale/agents/performance:sortCol", "totalRevenue");
   const [sortDir,      setSortDir]      = useTabState("/sale/agents/performance:sortDir", "desc");
   const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
+  const [dateFrom,     setDateFrom]     = useTabState("/sale/agents/performance:dateFrom", "");
+  const [dateTo,       setDateTo]       = useTabState("/sale/agents/performance:dateTo", "");
+  const setRange = ({ from, to }) => { setDateFrom(from); setDateTo(to); };
+  const resetFilters = () => { setStatusFilter("active"); setProjectFilter(""); setDateFrom(""); setDateTo(""); };
+  const activeCount = [statusFilter !== "active", projectFilter, dateFrom, dateTo].filter(Boolean).length;
 
   const { data: agentsData, isLoading: loadingAgents, error: agentsError } = useQuery({
     queryKey: ["sale-agents-perf-list", biz, statusFilter],
@@ -46,8 +51,9 @@ const SaleAgentsPerformance = () => {
   });
 
   const { data: perfData, isLoading: loadingPerf } = useQuery({
-    queryKey: ["sale-agents-perf", biz, projectFilter],
-    queryFn:  () => saleApi.getAgentsPerformance(projectParam(projectFilter)),
+    queryKey: ["sale-agents-perf", biz, projectFilter, dateFrom, dateTo],
+    // deals by deal date, commission owed by the day it was raised, commission paid by the payout date
+    queryFn:  () => saleApi.getAgentsPerformance({ ...projectParam(projectFilter), ...(dateFrom && { dateFrom }), ...(dateTo && { dateTo }) }),
     enabled:  !!biz,
     staleTime: 60_000,
   });
@@ -113,7 +119,7 @@ const SaleAgentsPerformance = () => {
     const status = STATUS_OPTS.find((o) => o.value === statusFilter)?.label;
     printNow({
       title: `${T.saleAgent} Performance`,
-      subtitle: `${status || `All ${T.saleAgents}`} · as at ${shortDate(new Date())}`,
+      subtitle: [status || `All ${T.saleAgents}`, dateFrom || dateTo ? `${dateFrom ? shortDate(dateFrom) : "…"} – ${dateTo ? shortDate(dateTo) : "…"}` : `All time, as at ${shortDate(new Date())}`].join(" · "),
       company: currentCompany,
       summaryItems: [
         [T.saleAgents, String(agents.length)],
@@ -152,14 +158,14 @@ const SaleAgentsPerformance = () => {
             ))}
           </div>
         }
-        onReset={() => setStatusFilter("active")}
+        onReset={resetFilters}
         trailing={
           <>
             <SalePrintButton onClick={printReport} disabled={isLoading || !sorted.length} />
             <SaleExportButton onClick={exportReport} busy={exporting} disabled={isLoading || !sorted.length} />
           </>
         }
-        activeCount={statusFilter && statusFilter !== "active" ? 1 : 0}
+        activeCount={activeCount}
       >
         <AppSelect
           value={statusFilter}
@@ -170,6 +176,7 @@ const SaleAgentsPerformance = () => {
           compact
         />
         <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
+        <FilterDateRange from={dateFrom} to={dateTo} onChange={setRange} />
       </SaleFilterBar>
 
       {/* Table */}

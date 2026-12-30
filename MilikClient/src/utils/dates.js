@@ -74,6 +74,8 @@ export const DATE_PRESET_OPTIONS = [
   { value: "lastWeek", label: "Last Week" },
   { value: "thisMonth", label: "This Month" },
   { value: "lastMonth", label: "Last Month" },
+  { value: "thisYear", label: "This Year" },
+  { value: "lastYear", label: "Last Year" },
 ];
 
 export const datePresetRanges = (now = new Date()) => {
@@ -87,6 +89,8 @@ export const datePresetRanges = (now = new Date()) => {
     lastWeek:  { from: day(monday - 7), to: day(monday - 1) },
     thisMonth: { from: localISODate(new Date(y, m, 1)), to: day(0) },
     lastMonth: { from: localISODate(new Date(y, m - 1, 1)), to: localISODate(new Date(y, m, 0)) },
+    thisYear:  { from: `${y}-01-01`, to: day(0) },
+    lastYear:  { from: `${y - 1}-01-01`, to: `${y - 1}-12-31` },
   };
 };
 

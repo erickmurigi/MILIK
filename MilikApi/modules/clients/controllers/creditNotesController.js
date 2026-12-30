@@ -3,6 +3,7 @@ import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { emitToCompany } from "../../../utils/socketManager.js";
 import ClientCreditNote, { CLIENT_NOTE_TYPES } from "../models/ClientCreditNote.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
+import { dayRangeFilter } from "../../../utils/dateFilters.js";
 import { createClientNote, reverseClientNote, raiseLateInterestDebitNotes } from "../services/clientNoteService.js";
 import { generateClientNotePdf, sendPdf } from "../services/clientDocumentPdfService.js";
 
@@ -29,6 +30,8 @@ export const listNotes = async (req, res, next) => {
     // Reversed notes are audit trail — hidden unless asked for.
     if (req.query.status) filter.status = String(req.query.status);
     else if (req.query.includeReversed !== "true") filter.status = "posted";
+    const noted = dayRangeFilter({ from: req.query.dateFrom, to: req.query.dateTo }); // EAT days
+    if (noted) filter.noteDate = noted;
     if (req.query.search) filter.noteNumber = new RegExp(escapeRegex(String(req.query.search).trim()), "i");
 
     const limit = Math.min(Math.max(Number(req.query.limit || 25), 1), 200);

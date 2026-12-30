@@ -15,11 +15,13 @@ import React, { useCallback } from "react";
 import { FaUserShield } from "react-icons/fa";
 import Modal from "../common/Modal";
 import PinPad from "./PinPad";
+import { usePinLength } from "./usePinLength";
 import { posPinsApi } from "../../services/inventoryApi";
 import { APPROVAL_LABELS } from "./posPinUtils";
 
 /** The modal on its own. onApproved({ token, userId, name }) / onCancel(). */
 const ManagerApprovalModal = ({ action, reason, onApproved, onCancel }) => {
+  const pinLength = usePinLength();
   const verify = useCallback(async (pin) => {
     const result = await posPinsApi.verifyPin({ pin, purpose: "approve", action });
     onApproved(result);
@@ -37,7 +39,7 @@ const ManagerApprovalModal = ({ action, reason, onApproved, onCancel }) => {
           {reason ? <><span className="font-bold text-slate-900">{reason}</span><br /></> : null}
           A manager types their PIN to allow this once.
         </p>
-        <PinPad onSubmit={verify} onCancel={onCancel} compact />
+        <PinPad onSubmit={verify} onCancel={onCancel} length={pinLength} compact />
       </div>
     </Modal>
   );

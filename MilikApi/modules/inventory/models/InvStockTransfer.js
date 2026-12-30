@@ -17,6 +17,9 @@ const transferLineSchema = new mongoose.Schema(
       qty:         { type: Number, default: 0 },
       qtyReceived: { type: Number, default: 0 },
     }],
+    // serial-tracked products: the units being sent (picked on the draft), and those received so far
+    serials:         { type: [String], default: undefined },
+    serialsReceived: { type: [String], default: undefined },
   },
   { _id: true }
 );

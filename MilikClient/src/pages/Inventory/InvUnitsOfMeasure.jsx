@@ -12,8 +12,9 @@ import { inventoryApi } from "../../services/inventoryApi";
 import { useInvSetupList, STATUS_FILTER_OPTIONS } from "./useInvSetupList";
 import { useInvSelection, runBulk } from "./useInvSelection";
 import { BulkActions } from "./invBulk";
+import TextArea from "../../components/common/TextArea";
 import {
-  Field, ActivePill, inputClass, textareaClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
+  Field, ActivePill, inputClass, cell, cellLast, actionBtn, actionBtnDanger, footerBtn, footerPrimary,
 } from "./invUi";
 
 const NS = "/inventory/setup/units";
@@ -43,7 +44,8 @@ const COLUMNS = [
 
 const emptyForm = () => ({ name: "", abbreviation: "", description: "" });
 
-const UnitModal = ({ editing, onClose, onSave }) => {
+// also opened by "+ Add new unit" from the product form (invQuickCreate.jsx)
+export const UnitModal = ({ editing, onClose, onSave }) => {
   const [form, setForm] = useState(() => (editing
     ? { name: editing.name, abbreviation: editing.abbreviation, description: editing.description || "" }
     : emptyForm()));
@@ -80,7 +82,7 @@ const UnitModal = ({ editing, onClose, onSave }) => {
           <input className={inputClass} value={form.abbreviation} onChange={set("abbreviation")} placeholder="e.g. kg" />
         </Field>
         <Field label="Description" className="col-span-3">
-          <textarea rows={2} className={textareaClass} value={form.description} onChange={set("description")} placeholder="Optional" />
+          <TextArea maxLength={500} value={form.description} onChange={set("description")} placeholder="Optional" />
         </Field>
       </form>
     </Modal>

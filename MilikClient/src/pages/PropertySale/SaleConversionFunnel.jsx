@@ -3,13 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useTabState } from "../../hooks/useTabState";
 import PropertySaleShell from "./PropertySaleShell";
-import SaleFilterBar from "./SaleFilterBar";
+import SaleFilterBar, { FilterDateRange } from "./SaleFilterBar";
 import MilikTable from "../../components/common/MilikTable";
 import { useTerms } from "../../hooks/useTerm";
 import { fmtKES, saleApi } from "../../services/propertySaleApi";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import SaleProjectFilter from "./SaleProjectFilter";
+import ListToolbar from "../../components/common/ListToolbar";
+import { FaRedoAlt } from "react-icons/fa";
 import { projectParam } from "../../services/propertySaleApi";
 import { exportToExcel, printNow, shortDate } from "./salePrint";
 
@@ -40,10 +42,14 @@ export default function SaleConversionFunnel() {
   const biz = useSelector((s) => s.company?.currentCompany?._id);
   const company = useSelector((s) => s.company?.currentCompany);
   const [projectFilter, setProjectFilter] = useTabState("/sale/reports:project", "");
+  // leads by the day they came in, offers by offer date, deals by deal date
+  const [dateFrom, setDateFrom] = useTabState("/sale/reports/funnel:dateFrom", "");
+  const [dateTo, setDateTo] = useTabState("/sale/reports/funnel:dateTo", "");
+  const period = dateFrom || dateTo ? `${dateFrom ? shortDate(dateFrom) : "…"} – ${dateTo ? shortDate(dateTo) : "…"}` : "";
 
   const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["sale-funnel", biz, projectFilter],
-    queryFn:  () => saleApi.getConversionFunnel({ business: biz, ...projectParam(projectFilter) }),
+    queryKey: ["sale-funnel", biz, projectFilter, dateFrom, dateTo],
+    queryFn:  () => saleApi.getConversionFunnel({ business: biz, ...projectParam(projectFilter), ...(dateFrom && { dateFrom }), ...(dateTo && { dateTo }) }),
     enabled:  !!biz,
     staleTime: 60_000,
   });
@@ -82,7 +88,7 @@ export default function SaleConversionFunnel() {
   const printReport = () => {
     printNow({
       title: "Conversion Funnel",
-      subtitle: `Pipeline from ${T.saleLeads.toLowerCase()} to closed ${T.saleDeals.toLowerCase()} as at ${shortDate(new Date())}`,
+      subtitle: `Pipeline from ${T.saleLeads.toLowerCase()} to closed ${T.saleDeals.toLowerCase()} ${period ? `· ${period}` : `as at ${shortDate(new Date())}`}`,
       company,
       summaryItems: [
         [`${T.saleLeads} → ${T.saleOffers}`, `${rates.leadsToOffers ?? 0}%`],
@@ -127,21 +133,20 @@ export default function SaleConversionFunnel() {
               ))}
             </div>
           }
+          onReset={() => { setProjectFilter(""); setDateFrom(""); setDateTo(""); }}
+          activeCount={[projectFilter, dateFrom, dateTo].filter(Boolean).length}
           trailing={
             <>
               <SalePrintButton onClick={printReport} disabled={isLoading} />
               <SaleExportButton onClick={exportReport} busy={exporting} disabled={isLoading} />
-              <button
-                onClick={() => refetch()}
-                disabled={isFetching}
-                className="inline-flex items-center gap-1.5 border border-[#B7C9C0] bg-white px-3 py-1.5 text-xs font-bold text-[#0B3B2E] hover:bg-[#F1F6F3] disabled:opacity-50"
-              >
-                {isFetching ? "…" : "Refresh"}
-              </button>
+              <ListToolbar.Button variant="outline" onClick={() => refetch()}>
+                <FaRedoAlt size={7} className={isFetching ? "animate-spin" : ""} /> Refresh
+              </ListToolbar.Button>
             </>
           }
         >
           <SaleProjectFilter value={projectFilter} onChange={setProjectFilter} />
+          <FilterDateRange from={dateFrom} to={dateTo} onChange={({ from, to }) => { setDateFrom(from); setDateTo(to); }} />
         </SaleFilterBar>
 
         {isLoading ? (

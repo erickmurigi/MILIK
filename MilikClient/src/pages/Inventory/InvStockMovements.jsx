@@ -17,7 +17,7 @@ import { inventoryPages, toPage } from "../../services/inventoryApi";
 import { NS_PAGE_SIZE, Pill, cell, cellLast } from "./invUi";
 import { activeBusinessId, fmtAmt, fmtQty, fmtDateShort, fmtTime, personName, batchText } from "./invHelpers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
-import { useStockPickers } from "./invStockPickers";
+import { useLocationOptions } from "./invStockPickers";
 
 const NS = "/inventory/stock-movements";
 const TYPES = {
@@ -51,7 +51,7 @@ const COLUMNS = [
 const InvStockMovements = () => {
   const currentCompany = useSelector(selectCurrentCompany);
   const business = activeBusinessId(currentCompany);
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
 
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);

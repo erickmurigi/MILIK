@@ -37,3 +37,20 @@ export const andInto = (filter, clause) => {
   if (clause) filter.$and = [...(filter.$and || []), clause];
   return filter;
 };
+
+/**
+ * Search clause for a commission list (agent commissions, their payouts, agency commissions): the term is found in
+ * the commission number, the payee's name or number (partyModel: SaleAgent / SaleOwner, held in partyField) or the
+ * deal number, as the search boxes promise. Ids come back as ObjectIds, so the clause works in find() and
+ * aggregate() alike. null when the term is empty.
+ */
+export const commissionSearchClause = async (business, term, { partyModel, partyField, partyNumberField, dealModel }) => {
+  const clean = cleanTerm(term);
+  if (!clean) return null;
+  const rx = new RegExp(escapeRegex(clean), "i");
+  const [partyIds, dealIds] = await Promise.all([
+    partyModel.distinct("_id", { business, ...wordsSearchFilter(clean, ["fullName", partyNumberField]) }),
+    dealModel.distinct("_id", { business, dealNumber: rx }),
+  ]);
+  return { $or: [{ commissionNumber: rx }, { [partyField]: { $in: partyIds } }, { deal: { $in: dealIds } }] };
+};

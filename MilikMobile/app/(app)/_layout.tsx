@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { RootState } from '../../redux/store';
 import { stackScreenOptions } from '../../constants/theme';
 import { useNotificationTap } from '../../hooks/useNotificationTap';
+import { startSettingsSync } from '../../utils/settingsSync';
 
 export default function AppLayout() {
   const router  = useRouter();
@@ -13,6 +14,8 @@ export default function AppLayout() {
   const landlordPortalLoading = useSelector((s: RootState) => s.landlordPortalAuth.loading);
 
   useNotificationTap(!loading && !!token);
+  // Settings are changed on the web: coming back to the app reads them again (utils/settingsSync.ts)
+  useEffect(() => (token ? startSettingsSync() : undefined), [token]);
 
   useEffect(() => {
     if (loading || landlordPortalLoading || token) return;
@@ -35,6 +38,7 @@ export default function AppLayout() {
       <Stack.Screen name="accounting" options={{ headerShown: false }} />
       <Stack.Screen name="hr"          options={{ headerShown: false }} />
       <Stack.Screen name="inventory"   options={{ headerShown: false }} />
+      <Stack.Screen name="pos"         options={{ headerShown: false }} />
       <Stack.Screen name="sales"       options={{ headerShown: false }} />
       <Stack.Screen name="settings"    options={{ ...stackScreenOptions, headerShown: true, title: 'Settings' }} />
       <Stack.Screen name="help"        options={{ ...stackScreenOptions, headerShown: true, title: 'Help & support' }} />

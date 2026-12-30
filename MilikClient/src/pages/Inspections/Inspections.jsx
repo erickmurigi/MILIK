@@ -40,6 +40,7 @@ import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import printTabularList from '../../utils/printList';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -150,6 +151,7 @@ const Inspections = () => {
   const [searchTerm, setSearchTerm] = useTabState("/inspections:searchTerm", "");
   const [statusFilter, setStatusFilter] = useTabState("/inspections:statusFilter", "");
   const [typeFilter, setTypeFilter] = useTabState("/inspections:typeFilter", "");
+  const [range, setRange] = useTabState("/inspections:range", { from: "", to: "" });
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingInspection, setEditingInspection] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -188,8 +190,10 @@ const Inspections = () => {
     if (statusFilter) params.status = statusFilter;
     if (typeFilter) params.type = typeFilter;
     if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
+    if (range.from) params.from = range.from; // scheduled date
+    if (range.to) params.to = range.to;
     return params;
-  }, [currentCompany?._id, currentPage, pageSize, statusFilter, typeFilter, debouncedSearch]);
+  }, [currentCompany?._id, currentPage, pageSize, statusFilter, typeFilter, debouncedSearch, range.from, range.to]);
   const fetchListPage = useCallback(
     (params, { signal } = {}) => adminRequests.get(`/inspections?${new URLSearchParams(params)}`, { signal }).then((res) => ({
       data: toList(res.data?.data ?? res.data),
@@ -222,7 +226,7 @@ const Inspections = () => {
     if (!tenantsLoaded) dispatch(getTenants({ business: currentCompany._id }));
   }, [currentCompany?._id, dispatch]);
 
-  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, typeFilter, debouncedSearch, pageSize]);
+  useChangeEffect(() => { setCurrentPage(1); }, [statusFilter, typeFilter, debouncedSearch, range.from, range.to, pageSize]);
 
   const selectedPropertyId = useMemo(() => {
     const unitMatch = units.find((u) => String(u?._id) === String(form.unit));
@@ -245,9 +249,6 @@ const Inspections = () => {
       setForm((prev) => ({ ...prev, tenant: "" }));
     }
   }, [availableTenants, form.tenant, form.unit]);
-
-  // Server handles filtering; client-side pass-through only
-  const filteredInspections = inspections;
 
   const propertySelectOptions = useMemo(
     () => properties.map((p) => ({ value: p._id, label: getPropertyName(p) })),
@@ -356,8 +357,18 @@ const Inspections = () => {
     }
   }, [canDelete, confirm, loadInspections]);
 
-  const exportCsv = () => {
-    const rows = filteredInspections.map((item) => [
+  // exports every inspection that matches the filters (same as Print), not just the page on screen
+  const exportCsv = async () => {
+    let all;
+    try {
+      const pages = await fetchAllPages((page, limit) => fetchListPage({ ...listParams, page, limit }), 200);
+      all = pages.flatMap((p) => p.data);
+    } catch {
+      toast.error("Could not load the inspections to export");
+      return;
+    }
+    if (all.length === 0) { toast.info("There are no inspections to export."); return; }
+    const rows = all.map((item) => [
       item?.inspectionNumber || "", formatTypeLabel(item?.type), item?.status || "",
       getInspectionPropertyName(item), item?.unit?.unitNumber || "", item?.tenant?.name || "",
       item?.inspectorName || "", item?.scheduledDate ? fmtDate(item.scheduledDate) : "",
@@ -508,7 +519,10 @@ const Inspections = () => {
           <ListToolbar.Input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search inspections…" width="w-40" />
           <AppSelect value={statusFilter} onChange={(v) => setStatusFilter(v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
           <AppSelect value={typeFilter} onChange={(v) => setTypeFilter(v ?? "")} options={TYPE_OPTIONS} placeholder="All types" clearable compact />
-          <ListToolbar.Button icon={FaFilter} variant="outline" onClick={() => { setSearchTerm(""); setStatusFilter(""); setTypeFilter(""); }}>Reset</ListToolbar.Button>
+          <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
+          {(searchTerm || statusFilter || typeFilter || range.from || range.to) && (
+            <ListToolbar.Button icon={FaFilter} variant="outline" onClick={() => { setSearchTerm(""); setStatusFilter(""); setTypeFilter(""); setRange({ from: "", to: "" }); }}>Reset</ListToolbar.Button>
+          )}
           <ListToolbar.Button icon={FaRedoAlt} variant="outline" onClick={loadInspections}>Refresh</ListToolbar.Button>
           <ListToolbar.Divider />
           <ListToolbar.Button icon={FaDownload} variant="outline" onClick={exportCsv}>Export</ListToolbar.Button>
@@ -669,12 +683,12 @@ const Inspections = () => {
 
               <label className="block">
                 <span className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Recommendations</span>
-                <textarea rows={2} value={form.recommendations} onChange={(e) => setForm((prev) => ({ ...prev, recommendations: e.target.value }))} placeholder="Recommended repairs, deductions, compliance actions…" className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" />
+                <TextArea value={form.recommendations} onChange={(e) => setForm((prev) => ({ ...prev, recommendations: e.target.value }))} placeholder="Recommended repairs, deductions, compliance actions…" />
               </label>
 
               <label className="block">
                 <span className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Notes</span>
-                <textarea rows={3} value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder="Observations for the property manager or next inspection cycle." className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" />
+                <TextArea value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} placeholder="Observations for the property manager or next inspection cycle." />
               </label>
 
               </div>

@@ -174,6 +174,7 @@ const PRELOAD_ENTRIES = [
   ['/inventory/adjustments',              () => import('../pages/Inventory/InvStockAdjustments')],
   ['/inventory/stock-takes',              () => import('../pages/Inventory/InvStockTakes')],
   ['/inventory/expiring',                 () => import('../pages/Inventory/InvExpiringStock')],
+  ['/inventory/serials',                  () => import('../pages/Inventory/InvSerials')],
   ['/pos/terminal',                       () => import('../pages/Inventory/POSTerminal')],
   ['/pos/sales',                          () => import('../pages/Inventory/POSSalesHistory')],
   ['/pos/returns',                        () => import('../pages/Inventory/POSReturns')],

@@ -3,7 +3,7 @@ import { verifyUser, requireCompanyModule, requireCompanyPermission } from "../.
 import {
   listPurchaseOrders, getPurchaseOrder, createPurchaseOrder, updatePurchaseOrder,
   receiveGoods, cancelPurchaseOrder, cancelReceipt, cancelAllReceiving,
-  repairReceiptGL,
+  repairReceiptGL, addReceiptExtraCosts, removeReceiptExtraCost,
 } from "../controllers/purchaseOrdersController.js";
 import { downloadPurchaseOrderPdf } from "../controllers/pdfController.js";
 
@@ -23,6 +23,9 @@ router.post("/:id/receive-goods",                      can("receive"), receiveGo
 router.post("/:id/cancel",                             can("cancel"), cancelPurchaseOrder);
 router.post("/:id/receipts/:receiptId/cancel",         can("cancel"), cancelReceipt);
 router.post("/:id/cancel-all-receiving",               can("cancel"), cancelAllReceiving);
+// extra costs (transport, clearing, duty) on a delivery: adding is part of receiving, removing is a correction
+router.post("/:id/receipts/:receiptId/extra-costs",    can("receive"), addReceiptExtraCosts);
+router.post("/:id/receipts/:receiptId/extra-costs/:costId/remove", can("cancel"), removeReceiptExtraCost);
 router.post("/repair-gl",                              can("cancel"), repairReceiptGL);
 
 export default router;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import api from '../services/api';
 import { loadCompanySettings } from '../utils/companySettings';
+import { onSettingsStale, useSettingsOnFocus, useSettingsVersion } from '../utils/settingsSync';
 import type { RootState } from '../redux/store';
 import {
   DEFAULT_LEAD_SOURCES, DEFAULT_LEAD_STAGES, humanize, nameToValue, resolveTerms, type SaleTerms,
@@ -31,6 +32,9 @@ const FALLBACK: SaleSettingsData = {
 const TTL = 5 * 60_000;
 const cache    = new Map<string, { at: number; data: SaleSettingsData }>();
 const inflight = new Map<string, Promise<SaleSettingsData>>();
+// Sale settings and the company wording both change on the web: drop this copy when either should be read again.
+onSettingsStale('propertySales', () => cache.clear());
+onSettingsStale('companySettings', () => cache.clear());
 
 type Named = { name?: string; order?: number; isActive?: boolean };
 const activeChoices = (rows: Named[] | undefined, sort: boolean): Choice[] => {
@@ -81,13 +85,15 @@ export function loadSaleSettings(companyId: string): Promise<SaleSettingsData> {
 export function useSaleSettings(): SaleSettingsData {
   const company   = useSelector((s: RootState) => s.auth.company);
   const companyId = String(company?._id ?? company?.id ?? '');
+  const ver = useSettingsVersion('propertySales', 'companySettings');
+  useSettingsOnFocus('propertySales', 'companySettings');
   const [data, setData] = useState<SaleSettingsData>(() => cache.get(companyId)?.data ?? FALLBACK);
 
   useEffect(() => {
     let alive = true;
     loadSaleSettings(companyId).then(d => { if (alive) setData(d); });
     return () => { alive = false; };
-  }, [companyId]);
+  }, [companyId, ver]);
 
   return data;
 }

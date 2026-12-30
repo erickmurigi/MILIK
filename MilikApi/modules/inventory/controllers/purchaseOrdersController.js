@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import InvProduct from "../models/InvProduct.js";
 import InvPurchaseOrder from "../models/InvPurchaseOrder.js";
 import { createError } from "../../../utils/error.js";
 import {
@@ -9,6 +10,7 @@ import {
 import InvSupplierPayment from "../models/InvSupplierPayment.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import { postStockEntries, runInvTransaction } from "../services/stockLedger.js";
+import { cleanExtraCosts, applyExtraCosts, removeExtraCosts } from "../services/landedCosts.js";
 import { andInto, purchaseOrderSearchFilter } from "../services/inventorySearch.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
@@ -92,6 +94,7 @@ export const repairReceiptGL = async (req, res, next) => {
               poNumber:   order.poNumber,
               supplierId: order.supplier,
               userId:     effectiveUserId,
+              vatAmount:  (receipt.lines || []).find((l) => String(l.stockEntryId) === String(stockEntry._id))?.vatAmount || 0,
             });
             repaired++;
           } catch (err) {
@@ -120,8 +123,10 @@ const populatePO = (q) =>
   q
     .populate("supplier", "name contactName phone email address kraPin paymentTermsDays bankDetails")
     .populate("location", "name type")
-    .populate("lines.product", "name sku unitOfMeasure costPrice trackBatches")
+    .populate("lines.product", "name sku unitOfMeasure costPrice trackBatches serialized")
     .populate("receipts.lines.product", "name sku")
+    .populate("receipts.extraCosts.party", "name")
+    .populate("receipts.extraCosts.cashbookAccountId", "name code")
     .populate("createdBy", "name username surname otherNames")
     .populate("updatedBy", "name username surname otherNames");
 
@@ -155,7 +160,7 @@ export const listPurchaseOrders = async (req, res, next) => {
         $map: {
           input: { $filter: { input: { $ifNull: ["$receipts", []] }, as: "r", cond: { $eq: ["$$r.status", "active"] } } },
           as: "r",
-          in: { $sum: { $map: { input: "$$r.lines", as: "l", in: { $multiply: ["$$l.qty", "$$l.unitCost"] } } } },
+          in: { $sum: { $map: { input: "$$r.lines", as: "l", in: { $add: [{ $multiply: ["$$l.qty", "$$l.unitCost"] }, { $ifNull: ["$$l.vatAmount", 0] }] } } } },
         },
       },
     };
@@ -174,7 +179,8 @@ export const listPurchaseOrders = async (req, res, next) => {
           from: InvSupplierPayment.collection.name,
           let: { po: "$_id" },
           pipeline: [
-            { $match: { $expr: { $eq: ["$purchaseOrder", "$$po"] }, status: "confirmed" } },
+            // business first: lets each order's lookup use { business, purchaseOrder } instead of scanning every payment
+            { $match: { business: aggMatch.business, status: "confirmed", $expr: { $eq: ["$purchaseOrder", "$$po"] } } },
             { $group: { _id: null, amount: { $sum: "$amount" } } },
           ],
           as: "paid",
@@ -225,12 +231,48 @@ export const getPurchaseOrder = async (req, res, next) => {
   }
 };
 
+// VAT on purchases. The order says how its prices were typed (vatMode); each line has its own rate
+// (0 = exempt / zero-rated). Stock is valued without the VAT; the VAT is claimed back (1290).
+const VAT_MODES = ["exclusive", "inclusive", "none"];
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const vatModeOf = (v, fallback = "none") => (VAT_MODES.includes(v) ? v : fallback);
+/** Money for qty × price at rate%, typed in mode: { net, vat, gross }. */
+export const lineMoney = (qty, price, rate, mode) => {
+  const gross0 = r2(Number(qty) * Number(price));
+  const rt = mode === "none" ? 0 : Math.max(0, Number(rate) || 0);
+  if (!rt) return { net: gross0, vat: 0, gross: gross0 };
+  if (mode === "inclusive") {
+    const vat = r2(gross0 - (gross0 * 100) / (100 + rt));
+    return { net: r2(gross0 - vat), vat, gross: gross0 };
+  }
+  const vat = r2((gross0 * rt) / 100);
+  return { net: gross0, vat, gross: r2(gross0 + vat) };
+};
+const orderTotals = (lines) => ({
+  subtotal: r2(lines.reduce((s, l) => s + Number(l.netCost || 0), 0)),
+  vatTotal: r2(lines.reduce((s, l) => s + Number(l.vatAmount || 0), 0)),
+  totalAmount: r2(lines.reduce((s, l) => s + Number(l.totalCost || 0), 0)),
+});
+const priceLine = (line, mode) => {
+  const m = lineMoney(line.qtyOrdered, line.unitCost, line.vatRate, mode);
+  line.netCost = m.net; line.vatAmount = m.vat; line.totalCost = m.gross;
+  return line;
+};
+// a line without its own rate takes the product's VAT rate
+const productRates = async (business, lines, mode) => {
+  if (mode === "none" || !Array.isArray(lines)) return new Map();
+  const missing = lines.filter((l) => l?.vatRate === undefined || l?.vatRate === null || l?.vatRate === "")
+    .map((l) => String(l.product)).filter((id) => mongoose.Types.ObjectId.isValid(id));
+  if (!missing.length) return new Map();
+  const rows = await InvProduct.find({ _id: { $in: missing }, business }).select("vatRate").lean();
+  return new Map(rows.map((p) => [String(p._id), Number(p.vatRate) || 0]));
+};
+
 // Order lines, checked the same way on create and edit: a real product, listed once, qty above zero,
-// cost not negative. Returns the lines to save and the order total.
-const orderLines = (lines) => {
+// cost not negative, VAT rate 0–100. Returns the lines to save and the order totals.
+const orderLines = (lines, mode = "none", rates = new Map()) => {
   if (!Array.isArray(lines) || !lines.length) throw createError(400, "At least one line is required");
   const seenProducts = new Set();
-  let totalAmount = 0;
   const processed = lines.map((l) => {
     if (!l.product || !mongoose.Types.ObjectId.isValid(String(l.product))) throw createError(400, "Each line must have a valid product");
     if (seenProducts.has(String(l.product))) throw createError(400, "Duplicate products in lines — combine quantities instead");
@@ -239,11 +281,12 @@ const orderLines = (lines) => {
     if (!Number.isFinite(qtyOrdered) || qtyOrdered <= 0) throw createError(400, "Each line qtyOrdered must be positive");
     const unitCost = Number(l.unitCost || 0);
     if (!Number.isFinite(unitCost) || unitCost < 0) throw createError(400, "Unit cost cannot be negative");
-    const totalCost = Math.round(qtyOrdered * unitCost * 100) / 100;
-    totalAmount += totalCost;
-    return { product: String(l.product), qtyOrdered, qtyReceived: 0, unitCost, totalCost };
+    const given = l.vatRate === undefined || l.vatRate === null || l.vatRate === "" ? null : Number(l.vatRate);
+    if (given !== null && (!Number.isFinite(given) || given < 0 || given > 100)) throw createError(400, "VAT rate must be between 0 and 100");
+    const vatRate = mode === "none" ? 0 : given ?? rates.get(String(l.product)) ?? 0;
+    return priceLine({ product: String(l.product), qtyOrdered, qtyReceived: 0, unitCost, vatRate }, mode);
   });
-  return { lines: processed, totalAmount: Math.round(totalAmount * 100) / 100 };
+  return { lines: processed, ...orderTotals(processed) };
 };
 const orderDateOf = (v) => {
   if (!v) return null;
@@ -257,6 +300,8 @@ export const createPurchaseOrder = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
     const { supplier, location, lines = [], expectedDate, notes, orderDate } = req.body;
+    // not sent (older apps) = no VAT, exactly as before
+    const vatMode = vatModeOf(req.body.vatMode);
 
     if (!supplier || !mongoose.Types.ObjectId.isValid(String(supplier))) {
       throw createError(400, "Valid supplier is required");
@@ -264,7 +309,7 @@ export const createPurchaseOrder = async (req, res, next) => {
     if (!location || !mongoose.Types.ObjectId.isValid(String(location))) {
       throw createError(400, "Valid receiving location is required");
     }
-    const { lines: processedLines, totalAmount } = orderLines(lines);
+    const { lines: processedLines, subtotal, vatTotal, totalAmount } = orderLines(lines, vatMode, await productRates(business, lines, vatMode));
 
     const poNumber = await nextSequenceNumber(business, "po", "PO");
 
@@ -276,6 +321,9 @@ export const createPurchaseOrder = async (req, res, next) => {
       lines: processedLines,
       orderDate: orderDateOf(orderDate) || new Date(),
       expectedDate: expectedDate ? new Date(expectedDate) : null,
+      vatMode,
+      subtotal,
+      vatTotal,
       totalAmount,
       notes: notes ? String(notes).trim() : "",
       status: "draft",
@@ -314,11 +362,16 @@ export const updatePurchaseOrder = async (req, res, next) => {
       order.status = req.body.status;
     }
 
+    const vatMode = vatModeOf(req.body.vatMode, order.vatMode || "none");
     if (Array.isArray(req.body.lines)) {
-      const { lines, totalAmount } = orderLines(req.body.lines);
+      const { lines, ...totals } = orderLines(req.body.lines, vatMode, await productRates(business, req.body.lines, vatMode));
       order.lines = lines;
-      order.totalAmount = totalAmount;
+      Object.assign(order, totals);
+    } else if (vatMode !== order.vatMode) {
+      order.lines.forEach((l) => { if (vatMode === "none") l.vatRate = 0; priceLine(l, vatMode); });
+      Object.assign(order, orderTotals(order.lines));
     }
+    order.vatMode = vatMode;
 
     order.updatedBy = userId;
     await order.save();
@@ -336,10 +389,13 @@ export const receiveGoods = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     const userId = currentUserId(req);
-    const receivedLines = req.body.lines; // [{ lineId, qtyReceived, unitCost?, batchNumber?, expiryDate? }]
+    const receivedLines = req.body.lines; // [{ lineId, qtyReceived, unitCost?, batchNumber?, expiryDate?, serials? }]
     if (!Array.isArray(receivedLines) || !receivedLines.length) {
       throw createError(400, "Provide lines with quantities received");
     }
+
+    // transport, clearing, duty… paid to get this delivery onto the shelf (services/landedCosts.js)
+    const extraCosts = await cleanExtraCosts(business, req.body.extraCosts);
 
     const { order, touched, allReceived } = await runInvTransaction(async (txn) => {
       const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
@@ -357,18 +413,22 @@ export const receiveGoods = async (req, res, next) => {
         if (!Number.isFinite(requested)) throw createError(400, "Received quantity must be a number");
         const qty = Math.min(requested, pending);
         if (qty <= 0) continue;
-        const unitCost = Number(recv.unitCost ?? line.unitCost ?? 0);
-        if (!Number.isFinite(unitCost) || unitCost < 0) throw createError(400, "Unit cost cannot be negative");
+        // the price is typed the way the order is (excl. / incl. VAT); stock goes in at the price without VAT
+        const price = Number(recv.unitCost ?? line.unitCost ?? 0);
+        if (!Number.isFinite(price) || price < 0) throw createError(400, "Unit cost cannot be negative");
+        const money = lineMoney(qty, price, line.vatRate, order.vatMode || "none");
+        const unitCost = qty > 0 ? money.net / qty : 0;
         workItems.push({
-          line, qty, unitCost, hasNewCost: recv.unitCost !== undefined,
+          line, qty, unitCost, price, vatAmount: money.vat, hasNewCost: recv.unitCost !== undefined,
           batchNumber: String(recv.batchNumber || "").trim(), expiryDate: recv.expiryDate || null,
+          serials: recv.serials, // serial-tracked: one serial per unit received (checked by the stock engine)
         });
       }
       if (!workItems.length) throw createError(400, "Nothing to receive - enter a quantity above zero for at least one line");
 
       const effectiveUserId = userId || String(order.updatedBy || order.createdBy || "") || null;
       const entries = await postStockEntries(
-        workItems.map(({ line, qty, unitCost, batchNumber, expiryDate }) => ({
+        workItems.map(({ line, qty, unitCost, batchNumber, expiryDate, serials }) => ({
           business,
           location: String(order.location),
           product: String(line.product),
@@ -380,6 +440,7 @@ export const receiveGoods = async (req, res, next) => {
           batch: batchNumber,
           expiryDate,
           requireBatch: true,
+          serials,
           reference: order.poNumber,
           purchaseOrder: order._id,
           notes: `Goods received from PO ${order.poNumber}`,
@@ -389,9 +450,10 @@ export const receiveGoods = async (req, res, next) => {
       );
 
       const touched = [];
-      for (const stockEntry of entries) {
+      for (const [i, stockEntry] of entries.entries()) {
         touched.push(...await postPurchaseReceiptLedger({
-          businessId: business, stockEntry, poNumber: order.poNumber, supplierId: order.supplier, userId: effectiveUserId, session: txn,
+          businessId: business, stockEntry, poNumber: order.poNumber, supplierId: order.supplier, userId: effectiveUserId,
+          vatAmount: workItems[i].vatAmount, session: txn,
         }));
       }
 
@@ -399,30 +461,38 @@ export const receiveGoods = async (req, res, next) => {
         grnRef: req.body.grnRef ? String(req.body.grnRef).trim() : "",
         receivedAt: new Date(),
         receivedBy: effectiveUserId,
-        lines: workItems.map(({ line, qty, unitCost }, i) => ({
+        lines: workItems.map(({ line, qty, unitCost, vatAmount }, i) => ({
           lineRef: line._id,
           product: line.product,
           qty,
           unitCost,
+          vatRate: Number(line.vatRate) || 0,
+          vatAmount,
           stockEntryId: entries[i]._id,
           batchNumber: entries[i].batchAllocations?.[0]?.batchNumber || "",
           expiryDate: entries[i].batchAllocations?.[0]?.expiryDate || null,
+          ...(entries[i].serials?.length ? { serials: entries[i].serials } : {}),
         })),
         status: "active",
         glStatus: "posted",
         glError: "",
       });
+      if (extraCosts.length) {
+        touched.push(...await applyExtraCosts({
+          business, order, receipt: order.receipts[order.receipts.length - 1], costs: extraCosts, userId: effectiveUserId, session: txn,
+        }));
+      }
 
-      workItems.forEach(({ line, qty, unitCost, hasNewCost }) => {
+      workItems.forEach(({ line, qty, price, hasNewCost }) => {
         line.qtyReceived = Number(line.qtyReceived) + qty;
-        if (hasNewCost) line.unitCost = unitCost;
-        line.totalCost = Math.round(Number(line.qtyOrdered) * line.unitCost * 100) / 100;
+        if (hasNewCost) line.unitCost = price;
+        priceLine(line, order.vatMode || "none");
       });
       const allReceived = order.lines.every((l) => Number(l.qtyReceived) >= Number(l.qtyOrdered));
       const anyReceived = order.lines.some((l) => Number(l.qtyReceived) > 0);
       order.status = allReceived ? "received" : anyReceived ? "partially_received" : order.status;
       if (allReceived) order.receivedAt = new Date();
-      order.totalAmount = order.lines.reduce((sum, l) => sum + (Number(l.qtyOrdered) * Number(l.unitCost)), 0);
+      Object.assign(order, orderTotals(order.lines));
       order.updatedBy = userId;
       await order.save({ session: txn });
       return { order, touched, allReceived };
@@ -459,7 +529,7 @@ const receivedStockRows = (order) => {
       for (const rl of r.lines) {
         if (String(rl.lineRef) !== String(line._id)) continue;
         covered += Number(rl.qty);
-        rows.push({ product: String(line.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "" });
+        rows.push({ product: String(line.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "", serials: rl.serials || [] });
       }
     }
     const legacy = Math.round((Number(line.qtyReceived) - covered) * 1000) / 1000;
@@ -481,6 +551,7 @@ const reverseReceivedStock = async ({ business, order, rows, stockEntryIds, user
       unitCost: r.unitCost,
       costMode: "reverse_in",
       batch: r.batch || "", // batch-tracked: out of the batch it arrived in (FEFO when not recorded)
+      serials: r.serials || [], // serial-tracked: exactly the units that arrived
       reference: order.poNumber,
       purchaseOrder: order._id,
       notes: note,
@@ -498,6 +569,68 @@ const allPurchaseEntryIds = async (business, order, txn) =>
   (await InvStockEntry.find({ business, purchaseOrder: order._id, type: "purchase" }).select("_id").session(txn).lean())
     .map((e) => String(e._id));
 
+const removeAllExtraCosts = async ({ business, order, userId, txn, reason }) => {
+  const touched = [];
+  for (const receipt of order.receipts) {
+    if (receipt.status !== "active") continue;
+    touched.push(...await removeExtraCosts({ business, order, receipt, userId, session: txn, reason }));
+  }
+  return touched;
+};
+
+// POST /:id/receipts/:receiptId/extra-costs { extraCosts: [...] } — a bill that arrives after the goods
+// (clearing, duty). The share of units already sold goes straight to cost of sales.
+export const addReceiptExtraCosts = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const costs = await cleanExtraCosts(business, req.body.extraCosts);
+    if (!costs.length) throw createError(400, "Add at least one extra cost");
+    const { order, touched } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      const receipt = order.receipts.id(req.params.receiptId);
+      if (!receipt) throw createError(404, "Delivery not found on this purchase order");
+      const touched = await applyExtraCosts({ business, order, receipt, costs, userId, session: txn });
+      order.updatedBy = userId;
+      await order.save({ session: txn });
+      return { order, touched };
+    });
+    await refreshInvBalances(business, touched);
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.purchase_orders.extra_costs", category: "inventory", severity: "important",
+      targetType: "InvPurchaseOrder", targetId: order._id, targetName: order.poNumber,
+      message: `Added extra costs to PO ${order.poNumber}: ${costs.map((c) => `${c.description} ${c.amount}`).join(", ")}`,
+    });
+    const populated = await populatePO(InvPurchaseOrder.findById(order._id)).lean();
+    res.json({ success: true, data: populated });
+  } catch (err) { next(err); }
+};
+
+// POST /:id/receipts/:receiptId/extra-costs/:costId/remove — reverses one extra cost.
+export const removeReceiptExtraCost = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const { order, touched } = await runInvTransaction(async (txn) => {
+      const order = await InvPurchaseOrder.findOne({ _id: req.params.id, business }).session(txn);
+      if (!order) throw createError(404, "Purchase order not found");
+      const receipt = order.receipts.id(req.params.receiptId);
+      if (!receipt) throw createError(404, "Delivery not found on this purchase order");
+      const cost = receipt.extraCosts.id(req.params.costId);
+      if (!cost || cost.status !== "active") throw createError(404, "That extra cost was not found or is already removed");
+      const touched = await removeExtraCosts({ business, order, receipt, costId: cost._id, userId, session: txn });
+      order.updatedBy = userId;
+      await order.save({ session: txn });
+      return { order, touched };
+    });
+    await refreshInvBalances(business, touched);
+    const populated = await populatePO(InvPurchaseOrder.findById(order._id)).lean();
+    res.json({ success: true, data: populated });
+  } catch (err) { next(err); }
+};
+
 export const cancelPurchaseOrder = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
@@ -511,10 +644,11 @@ export const cancelPurchaseOrder = async (req, res, next) => {
       }
       let touched = [];
       if (order.status === "partially_received") {
-        touched = await reverseReceivedStock({
+        touched = await removeAllExtraCosts({ business, order, userId, txn, reason: `PO ${order.poNumber} cancelled` });
+        touched = [...touched, ...await reverseReceivedStock({
           business, order, rows: receivedStockRows(order), stockEntryIds: await allPurchaseEntryIds(business, order, txn),
           userId, note: `PO ${order.poNumber} cancelled — received goods taken back out`, txn,
-        });
+        })];
         for (const r of order.receipts) {
           if (r.status !== "active") continue;
           r.status = "cancelled";
@@ -566,10 +700,11 @@ export const cancelAllReceiving = async (req, res, next) => {
       const rows = receivedStockRows(order);
       if (!rows.length) throw createError(400, "No received quantities to reverse");
 
-      const touched = await reverseReceivedStock({
+      const touched = await removeAllExtraCosts({ business, order, userId, txn, reason: `Receiving cancelled — PO ${order.poNumber}` });
+      touched.push(...await reverseReceivedStock({
         business, order, rows, stockEntryIds: await allPurchaseEntryIds(business, order, txn),
         userId, note: `Receiving cancelled — PO ${order.poNumber}`, txn,
-      });
+      }));
 
       for (const line of order.lines) line.qtyReceived = 0;
       order.receipts = [];
@@ -601,12 +736,15 @@ export const cancelReceipt = async (req, res, next) => {
       if (!receipt) throw createError(404, "Receipt not found on this purchase order");
       if (receipt.status === "cancelled") throw createError(400, "Receipt is already cancelled");
 
-      const touched = await reverseReceivedStock({
+      // its extra costs come off first, while its units still carry them
+      const costTouched = await removeExtraCosts({ business, order, receipt, userId, session: txn, reason: `Receipt cancelled — PO ${order.poNumber}` });
+      const stockTouched = await reverseReceivedStock({
         business, order,
-        rows: receipt.lines.map((rl) => ({ product: String(rl.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "" })),
+        rows: receipt.lines.map((rl) => ({ product: String(rl.product), qty: Number(rl.qty), unitCost: Number(rl.unitCost) || 0, batch: rl.batchNumber || "", serials: rl.serials || [] })),
         stockEntryIds: receipt.lines.map((rl) => String(rl.stockEntryId)).filter(Boolean),
         userId, note: `Receipt cancelled — PO ${order.poNumber}`, txn,
       });
+      const touched = [...costTouched, ...stockTouched];
 
       receipt.status      = "cancelled";
       receipt.cancelledAt = new Date();

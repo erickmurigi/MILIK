@@ -18,6 +18,8 @@ import { createError } from "../../utils/error.js";
 import { toObjectId } from "../../utils/db.js";
 import { round2 } from "../../utils/math.js";
 import { hasCompanyActionPermission, isSystemAdminUser } from "../../utils/permissionControl.js";
+import { escapeRegex } from "../../utils/escapeRegex.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -786,8 +788,11 @@ export const getExpenseRequisitions = async (req, res, next) => {
     const propId = req.query?.property || req.query?.propertyId;
     if (propId && isValidObjectId(propId)) filter.property = propId;
     if (req.query?.serviceProvider && isValidObjectId(req.query.serviceProvider)) filter.serviceProvider = req.query.serviceProvider;
+    // request date between two East Africa business days, inclusive
+    const requestDate = dayRangeFilter({ from: req.query?.from, to: req.query?.to });
+    if (requestDate) filter.requestDate = requestDate;
     if (req.query?.search) {
-      const term = String(req.query.search).trim();
+      const term = escapeRegex(String(req.query.search).trim());
       filter.$or = [
         { requisitionNo: { $regex: term, $options: "i" } },
         { referenceNo: { $regex: term, $options: "i" } },

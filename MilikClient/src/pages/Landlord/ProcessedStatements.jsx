@@ -39,6 +39,7 @@ import PaginationBar from '../../components/PaginationBar';
 import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const money = (value) => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const displayMoney = (value) => `KSh ${money(value)}`;
@@ -1007,14 +1008,13 @@ const ProcessedStatements = () => {
               </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide">Reversal Reason</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
-                  className="w-full resize-none  border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:border-[#0B3B2E] focus:outline-none focus:ring-2 focus:ring-[#0B3B2E]/20"
                   value={reversalModal.reason}
                   onChange={(e) => setReversalModal((prev) => ({ ...prev, reason: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleReversalConfirm(); } }}
                   disabled={reversalModal.loading}
+                  maxLength={500}
                 />
               </div>
             </div>

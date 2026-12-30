@@ -2,7 +2,7 @@
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FaChartLine, FaChevronDown, FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
+import { FaBarcode, FaChartLine, FaChevronDown, FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
@@ -21,12 +21,17 @@ import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryAp
 import {
   NS_PAGE_SIZE, Pill, ActivePill, cell, cellLast, actionBtn, actionBtnDanger,
 } from "./invUi";
-import { apiError, activeBusinessId, fmtAmt, fmtQty, batchText, lotText } from "./invHelpers";
+import { apiError, activeBusinessId, fmtAmt, fmtQty, batchText, lotText, itemTypeOf, isSerialProduct, ITEM_TYPES } from "./invHelpers";
+import { useInvCategories } from "./invStockPickers";
 import { printInvList, fetchAllForPrint } from "./invPrint";
 
 const NS = "/inventory/products";
 const STATUS_OPTIONS = [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }];
-const TRACK_OPTIONS = [{ value: "tracked", label: "Stock tracked" }, { value: "untracked", label: "Not tracked" }];
+const TRACK_OPTIONS = [{ value: "tracked", label: "Stock items" }, { value: "untracked", label: "Services" }];
+// the item type tag beside the name (plain stock items need none)
+const TYPE_TAG = { batch: "blue", serial: "blue", service: "slate" };
+const unitWord = (p, n) => (isSerialProduct(p) ? (Number(n) === 1 ? "unit" : "units") : p.unitOfMeasure || "");
+const openSerials = (navigate, p) => navigate("/inventory/serials", { state: { product: p._id, productName: p.name } });
 const VAT_FILTER_OPTIONS = [{ value: "0", label: "VAT 0%" }, { value: "8", label: "VAT 8%" }, { value: "16", label: "VAT 16%" }];
 
 const defaultFilters = () => ({ search: "", category: "", status: "", track: "", vat: "" });
@@ -47,6 +52,7 @@ const CARD_COLUMNS = [
 ];
 
 const StockCardModal = ({ product, onClose }) => {
+  const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(NS_PAGE_SIZE);
   const { data, isFetching } = useQuery({
@@ -69,7 +75,8 @@ const StockCardModal = ({ product, onClose }) => {
   const rows = data?.data || [];
   const byLocation = (detail?.stockByLocation || []).filter((l) => l.balance !== 0);
   const lots = Array.isArray(batchRows) ? batchRows : [];
-  const uom = product.unitOfMeasure || "";
+  const onHand = data?.summary?.balance ?? detail?.stockBalance;
+  const uom = unitWord(product, onHand);
 
   const renderRow = useCallback((e) => {
     const qty = Number(e.qty || 0);
@@ -94,12 +101,15 @@ const StockCardModal = ({ product, onClose }) => {
     <Modal title={`Stock card · ${product.name}`} onClose={onClose} extraWide>
       <div className="-m-4 flex flex-col">
         <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-2 py-1">
-          <ListToolbar.Stat label="On hand" value={`${fmtQty(data?.summary?.balance ?? detail?.stockBalance)} ${uom}`} />
+          <ListToolbar.Stat label="On hand" value={`${fmtQty(onHand)} ${uom}`} />
           <ListToolbar.Stat label="Avg cost" value={`KES ${fmtAmt(product.costPrice)}`} />
           {byLocation.length > 1 && <ListToolbar.Divider />}
           {byLocation.length > 1 && byLocation.map((l) => (
             <ListToolbar.Stat key={l.location} label={l.locationName} value={fmtQty(l.balance)} />
           ))}
+          {isSerialProduct(product) && (
+            <span className="ml-auto"><ListToolbar.Button onClick={() => { onClose(); openSerials(navigate, product); }} icon={FaBarcode} variant="outline">Serial numbers</ListToolbar.Button></span>
+          )}
         </div>
         {lots.length > 0 && (
           <div className="truncate border-b border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700" title={lots.map(lotText).join(" | ")}>
@@ -171,12 +181,7 @@ const InvProducts = () => {
   const onError = useCallback(() => toast.error("Could not load products"), []);
   const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
 
-  const { data: categories = [] } = useQuery({
-    queryKey: ["inv-categories-ref", business],
-    queryFn: async () => { const d = await inventoryApi.listCategories({ active: true }); return Array.isArray(d) ? d : d?.data ?? []; },
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
+  const categories = useInvCategories();
   const categoryOptions = useMemo(() => categories.map((c) => ({ value: c._id, label: c.name })), [categories]);
   const [printing, setPrinting] = useState(false);
   const print = async () => {
@@ -197,7 +202,7 @@ const InvProducts = () => {
         { label: "Price", align: "right", value: (p) => fmtAmt(p.sellingPrice) },
         { label: "Avg cost", align: "right", value: (p) => fmtAmt(p.costPrice) },
         { label: "VAT", align: "right", value: (p) => `${Number(p.vatRate || 0)}%` },
-        { label: "On hand", align: "right", bold: true, value: (p) => (p.trackStock ? `${fmtQty(p.stockBalance)} ${p.unitOfMeasure || ""}`.trim() : "Not tracked"), tone: (p) => (p.trackStock && Number(p.stockBalance) <= Number(p.reorderLevel || 0) ? "neg" : "") },
+        { label: "On hand", align: "right", bold: true, value: (p) => (p.trackStock ? `${fmtQty(p.stockBalance)} ${unitWord(p, p.stockBalance)}`.trim() : "Service"), tone: (p) => (p.trackStock && Number(p.stockBalance) <= Number(p.reorderLevel || 0) ? "neg" : "") },
         { label: "Value (KES)", align: "right", value: (p) => (p.trackStock ? fmtAmt(Number(p.stockBalance || 0) * Number(p.costPrice || 0)) : ""), sum: (p) => (p.trackStock ? Number(p.stockBalance || 0) * Number(p.costPrice || 0) : 0), format: fmtAmt },
       ],
       rows: pg.data,
@@ -278,13 +283,13 @@ const InvProducts = () => {
     const onHand = Number(p.stockBalance || 0);
     const low = tracked && p.active !== false && Number(p.reorderLevel) > 0 && onHand <= Number(p.reorderLevel);
     const codes = [p.brand, p.sku, p.barcode].filter(Boolean).join(" · ");
+    const type = itemTypeOf(p);
     return (
       <>
         <td className={`${cell} truncate normal-case`} title={[p.name, codes, p.description].filter(Boolean).join(" · ")}>
           <span className="font-semibold text-slate-900">{p.name}</span>
           {codes && <span className="ml-1.5 font-normal text-slate-500">· {codes}</span>}
-          {p.serialized && <span className="ml-1.5"><Pill tone="blue">Serial</Pill></span>}
-          {p.trackBatches && <span className="ml-1.5"><Pill tone="blue">Batches</Pill></span>}
+          {TYPE_TAG[type] && <span className="ml-1.5"><Pill tone={TYPE_TAG[type]}>{ITEM_TYPES[type].short}</Pill></span>}
           {p.sellOnPos === false && <span className="ml-1.5"><Pill tone="slate" title="Not offered at the till">Not at till</Pill></span>}
         </td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{p.category?.name || "-"}</td>
@@ -296,9 +301,9 @@ const InvProducts = () => {
             <>
               {low && <span className="mr-1.5"><Pill tone="amber">Low</Pill></span>}
               <span className={`font-semibold ${onHand < 0 ? "text-red-600" : "text-slate-900"}`}>{fmtQty(onHand)}</span>
-              <span className="ml-1 normal-case text-slate-500">{p.unitOfMeasure}</span>
+              <span className="ml-1 normal-case text-slate-500">{unitWord(p, onHand)}</span>
             </>
-          ) : <span className="normal-case text-slate-500">Not tracked</span>}
+          ) : <span className="normal-case text-slate-500">No stock</span>}
         </td>
         <td className={`${cellLast}`}><ActivePill active={p.active !== false} /></td>
       </>
@@ -307,6 +312,7 @@ const InvProducts = () => {
 
   const renderActions = useCallback((p) => (
     <div className="flex items-center justify-end gap-0.5">
+      {isSerialProduct(p) && <button type="button" title="Serial numbers" onClick={() => openSerials(navigate, p)} className={actionBtn}><FaBarcode size={12} /></button>}
       {p.trackStock !== false && <button type="button" title="Stock card" onClick={() => setStockCard(p)} className={actionBtn}><FaChartLine size={12} /></button>}
       <button type="button" title="Edit" onClick={() => navigate(`${NS}/${p._id}/edit`, { state: { tabTitle: p.name } })} className={actionBtn}><FaEdit size={12} /></button>
       <button type="button" title={p.active === false ? "Activate" : "Deactivate"} onClick={() => setActive(p)} className={actionBtn}>
@@ -329,7 +335,7 @@ const InvProducts = () => {
         <ListToolbar.Input width="w-[190px]" placeholder="Name, SKU, barcode…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
         <AppSelect value={filters.category} onChange={(v) => setF("category", v ?? "")} options={categoryOptions} placeholder="All categories" searchable clearable compact />
         <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
-        <AppSelect value={filters.track} onChange={(v) => setF("track", v ?? "")} options={TRACK_OPTIONS} placeholder="Tracked or not" clearable compact />
+        <AppSelect value={filters.track} onChange={(v) => setF("track", v ?? "")} options={TRACK_OPTIONS} placeholder="Stock or service" clearable compact />
         <AppSelect value={filters.vat} onChange={(v) => setF("vat", v ?? "")} options={VAT_FILTER_OPTIONS} placeholder="Any VAT" clearable compact />
         {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
         <ListToolbar.Divider />
@@ -354,7 +360,7 @@ const InvProducts = () => {
           refreshing={loading && rows.length > 0}
           tableFixed
           minWidth="980px"
-          actionsWidth="136px"
+          actionsWidth="160px"
           empty={hasFilters ? "No products match these filters." : "No products yet. Click New Product to start your catalogue."}
           renderRow={renderRow}
           renderActions={renderActions}

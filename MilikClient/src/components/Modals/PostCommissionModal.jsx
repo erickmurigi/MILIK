@@ -3,6 +3,7 @@ import { FaReceipt } from "react-icons/fa";
 import { useTerms } from "../../hooks/useTerm";
 import Modal from "../common/Modal";
 import FormField from "../common/FormField";
+import TextArea from "../common/TextArea";
 
 const PostCommissionModal = ({ statement, onClose, onSubmit }) => {
   const { landlord: termLandlord, property: termProperty } = useTerms("landlord", "property");
@@ -75,10 +76,12 @@ const PostCommissionModal = ({ statement, onClose, onSubmit }) => {
         </div>
 
         <FormField label="Notes">
-          <textarea name="notes" value={formData.notes} rows={3}
+          <TextArea
+            name="notes"
+            value={formData.notes}
             placeholder="Additional notes about this commission posting…"
             onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))}
-            className="w-full border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-[#0B3B2E] resize-none" />
+          />
         </FormField>
       </form>
     </Modal>

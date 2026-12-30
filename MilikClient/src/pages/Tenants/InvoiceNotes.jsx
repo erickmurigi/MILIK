@@ -50,6 +50,7 @@ import PaginationBar from "../../components/PaginationBar";
 import { useTerms } from "../../hooks/useTerm";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_ORANGE = "bg-[#F85A00]";
@@ -1315,7 +1316,7 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
 
                   <label className="block space-y-1 text-xs font-bold text-slate-900">
                     <span>Description</span>
-                    <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} className="h-7 w-full border border-slate-300 bg-white px-2.5 text-xs normal-case text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" />
+                    <TextArea value={description} onChange={(e) => setDescription(e.target.value)} />
                   </label>
 
                   {noteType === "CREDIT_NOTE" ? (
@@ -1392,12 +1393,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
                             onChange={(e) => updateDebitLine(line.id, { amount: e.target.value })}
                             className="h-7 w-full border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
                           />
-                          <input
-                            type="text"
+                          <TextArea
                             value={line.description}
                             onChange={(e) => updateDebitLine(line.id, { description: e.target.value })}
                             placeholder="Optional"
-                            className="h-7 w-full border border-slate-300 bg-white px-2.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                            maxRows={3}
                           />
                           <button
                             type="button"
@@ -1506,15 +1506,14 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
               </div>
               <div className="space-y-1.5">
                 <label className="block text-[10px] font-black uppercase tracking-wide text-slate-500">Reason (optional)</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
-                  className="w-full resize-none border border-slate-300 bg-slate-50 px-3 py-2.5 text-sm normal-case text-slate-800 placeholder-slate-400 focus:border-[#0B3B2E] focus:outline-none focus:ring-2 focus:ring-[#0B3B2E]/20"
                   placeholder="Add an optional reason for the audit trail…"
                   value={reverseNoteModal.reason}
                   onChange={(e) => setReverseNoteModal((prev) => ({ ...prev, reason: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleReverseNoteConfirm(); } }}
                   disabled={reverseNoteModal.loading}
+                  maxLength={500}
                 />
               </div>
             </div>

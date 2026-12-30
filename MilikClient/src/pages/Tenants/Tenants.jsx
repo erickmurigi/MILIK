@@ -61,6 +61,7 @@ import Spinner from "../../components/common/Spinner";
 import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import DepositSettlementModal from "./DepositSettlementModal";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_ORANGE = "bg-[#F85A00]";
@@ -802,6 +803,7 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     tenantName:  appliedFilters.tenantName,
     tenantCode:  appliedFilters.tenantCode,
     property:    appliedFilters.property,
+    balanceScope: appliedFilters.balanceScope,
   }), [
     currentCompany?._id,
     tenantStatusQuery,
@@ -810,6 +812,7 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
     appliedFilters.tenantName,
     appliedFilters.tenantCode,
     appliedFilters.property,
+    appliedFilters.balanceScope,
   ]);
 
   // "" never equals a real JSON string, so the first fetch always shows loading
@@ -847,6 +850,8 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
       ...(appliedFilters.tenantName ? { tenantName: appliedFilters.tenantName } : {}),
       ...(appliedFilters.tenantCode ? { tenantCode: appliedFilters.tenantCode } : {}),
       ...(filterPropertyId ? { property: filterPropertyId } : {}),
+      // server-side, so the count and pager match (filtering one fetched page hid rows on later pages)
+      ...(appliedFilters.balanceScope === "with_balance" ? { hasBalance: "true" } : {}),
     };
   }, [currentCompany?._id, currentPage, pageSize, tenantStatusQuery, appliedFilters, filterPropertyId]);
 
@@ -1138,13 +1143,8 @@ const [transferForm, setTransferForm] = useState({ tenantId: "", newUnit: "", ef
   }, [tenantsData, resolveTenantPropertyName, leaseByTenantId, leaseCountByTenant]);
 
   // ===== FILTER TENANTS =====
-  // search/status/tenantName/tenantCode/property are now server-side; only balanceScope remains client-side
-  const filteredTenants = useMemo(() => {
-    return transformedTenants.filter((t) => {
-      if (appliedFilters.balanceScope === "with_balance" && !t.hasBalance) return false;
-      return true;
-    });
-  }, [transformedTenants, appliedFilters.balanceScope]);
+  // every filter (incl. balanceScope -> hasBalance) is applied by the server
+  const filteredTenants = transformedTenants;
 
   const sortedFilteredTenants = useMemo(() => {
     const sorted = [...filteredTenants];
@@ -1705,7 +1705,7 @@ const confirmTransferUnit = useCallback(async () => {
     let raw;
     try {
       const bodies = await fetchAllPages(async (page, limit) => {
-        const params = { ...buildTenantParams(page), limit, ...(isArrearsFilter ? { hasBalance: "true" } : {}) };
+        const params = { ...buildTenantParams(page), limit };
         return (await adminRequests.get(`/tenants?${new URLSearchParams(params)}`)).data;
       }, 500);
       raw = bodies.flatMap(tenantListRows);
@@ -1775,12 +1775,24 @@ const confirmTransferUnit = useCallback(async () => {
     });
   };
 
-  const handleExportToExcel = () => {
-    if (!tenantsData || tenantsData.length === 0) {
+  // exports every tenant matching the filters (same as Print), not just the page on screen
+  const handleExportToExcel = async () => {
+    let raw;
+    try {
+      const bodies = await fetchAllPages(async (page, limit) => {
+        const params = { ...buildTenantParams(page), limit };
+        return (await adminRequests.get(`/tenants?${new URLSearchParams(params)}`)).data;
+      }, 500);
+      raw = bodies.flatMap(tenantListRows);
+    } catch {
+      toast.error(`Could not load the ${termTenants.toLowerCase()} to export`);
+      return;
+    }
+    if (!raw.length) {
       toast.warning(`No ${termTenants.toLowerCase()} to export`);
       return;
     }
-    exportTenantsToExcel(tenantsData);
+    exportTenantsToExcel(raw);
     toast.info(`${termTenants} exported successfully!`);
   };
 
@@ -2366,12 +2378,11 @@ const confirmTransferUnit = useCallback(async () => {
               </div>
               <div>
                 <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reason</label>
-                <input
-                  type="text"
+                <TextArea
                   value={transferForm.reason}
                   onChange={(e) => setTransferForm((p) => ({ ...p, reason: e.target.value }))}
                   placeholder="Upgrade, relocation, preference match…"
-                  className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                  maxLength={500}
                 />
               </div>
             </div>
@@ -2462,12 +2473,11 @@ const confirmTransferUnit = useCallback(async () => {
 
               <div>
                 <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Reason / notes</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={terminationForm.reason}
                   onChange={(e) => setTerminationForm((prev) => ({ ...prev, reason: e.target.value }))}
                   placeholder="Tenant moved out, lease ended, voluntary exit..."
-                  className="w-full border border-slate-200 px-4 py-3 text-sm focus:border-[#0B3B2E] focus:outline-none"
+                  maxLength={500}
                 />
               </div>
             </div>
@@ -2554,12 +2564,11 @@ const confirmTransferUnit = useCallback(async () => {
 
               <div>
                 <label className="mb-1.5 block text-[10px] font-black uppercase tracking-wide text-slate-500">Restoration notes <span className="font-normal text-slate-400">(optional)</span></label>
-                <textarea
-                  rows={2}
+                <TextArea
                   value={restoreForm.notes}
                   onChange={(e) => setRestoreForm((p) => ({ ...p, notes: e.target.value }))}
                   placeholder="Reason for restoring this tenant..."
-                  className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                  maxLength={500}
                 />
               </div>
             </div>

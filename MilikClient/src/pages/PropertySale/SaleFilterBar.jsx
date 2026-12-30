@@ -35,11 +35,21 @@ export const FilterDate = ({ value, onChange, title }) => (
   />
 );
 
-export const FilterDateRange = ({ from, to, onFromChange, onToChange }) => (
+// The app-wide toolbar date range (components/common/ListToolbar.jsx: quick pick + From — To), so every
+// Property Sales list gets the same Today / This Month / This Year picks as the other modules.
+// Pass onChange({ from, to }) to set both ends at once (a quick pick changes both). The older
+// onFromChange/onToChange pair (input-event shape) still works: only the end that changed is called.
+export const FilterDateRange = ({ from = "", to = "", onChange, onFromChange, onToChange }) => (
   <div className="flex shrink-0 items-center gap-1">
-    <FilterDate value={from} onChange={onFromChange} title="From date" />
-    <span className="text-[9px] font-semibold text-slate-400">—</span>
-    <FilterDate value={to} onChange={onToChange} title="To date" />
+    <ListToolbar.DateRange
+      from={from}
+      to={to}
+      onChange={(next) => {
+        if (onChange) { onChange(next); return; }
+        if (next.from !== from) onFromChange?.({ target: { value: next.from } });
+        if (next.to !== to) onToChange?.({ target: { value: next.to } });
+      }}
+    />
   </div>
 );
 
@@ -77,9 +87,13 @@ export const FilterAmountRange = ({ from, to, onFromChange, onToChange, minPlace
  *   onReset   — shows Reset button when provided
  *   activeCount — highlights Reset when > 0
  *   trailing  — ReactNode rendered after Reset (Refresh, Print, etc.)
+ *   onSubmit  — makes the bar a form, so Enter in the search box (or a type="submit" Search button) runs it
  */
-const SaleFilterBar = ({ leading, children, onReset, activeCount = 0, trailing }) => (
-  <div
+const SaleFilterBar = ({ leading, children, onReset, activeCount = 0, trailing, onSubmit }) => {
+  const Bar = onSubmit ? "form" : "div";
+  return (
+  <Bar
+    onSubmit={onSubmit}
     className="filter-bar flex shrink-0 items-center gap-1.5 overflow-x-auto border border-slate-200 bg-white px-2 py-1"
     style={{ borderLeft: "3px solid #0B3B2E" }}
   >
@@ -113,7 +127,8 @@ const SaleFilterBar = ({ leading, children, onReset, activeCount = 0, trailing }
 
     {/* Trailing actions (Refresh, Print, etc.) */}
     {trailing && <div className={`${onReset ? "" : "ml-auto"} flex shrink-0 items-center gap-1`}>{trailing}</div>}
-  </div>
-);
+  </Bar>
+  );
+};
 
 export default SaleFilterBar;

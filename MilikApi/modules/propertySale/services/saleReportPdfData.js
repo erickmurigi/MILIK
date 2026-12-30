@@ -21,6 +21,7 @@ import {
 import { populateCommission } from "../controllers/commissionsController.js";
 import { escapeRegex } from "../services/businessScope.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
+import { withSaleDateRange } from "./saleDateRange.js";
 
 const kes = (v) => formatMoney(v);
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
@@ -159,11 +160,7 @@ const commissionsReport = async (business, req) => {
   if (agentId) filter.agent = agentId;
   if (status) filter.status = status;
   else filter.status = { $nin: ["cancelled", "reversed"] };
-  if (dateFrom || dateTo) {
-    filter.createdAt = {};
-    if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
-    if (dateTo) filter.createdAt.$lte = new Date(dateTo + "T23:59:59.999Z");
-  }
+  withSaleDateRange(filter, "createdAt", dateFrom, dateTo);
   assertWithinCap(await SaleCommission.countDocuments(filter), "Commissions");
   const rows = await populateCommission(SaleCommission.find(filter).sort({ createdAt: -1 })).lean();
   const sum = (key) => rows.reduce((s, c) => s + Number(c[key] || 0), 0);

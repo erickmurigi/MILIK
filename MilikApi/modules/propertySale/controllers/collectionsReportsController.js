@@ -18,6 +18,7 @@ import { advocateProjectFilter } from "../middleware/advocateScope.js";
 import { andInto } from "../services/saleSearch.js";
 import { createError } from "../../../utils/error.js";
 import { PURCHASE_PRICE_PAID_EXPR, UNAPPLIED_PAID_EXPR } from "../services/dealProgress.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 const DAY = 86_400_000;
 const MAX_EXPORT = 5000;
@@ -65,11 +66,7 @@ export const buildDealFilter = async (req, business, { statuses } = {}) => {
     if (!isId(projectId)) throw createError(400, "Invalid project.");
     filter.listing = { $in: await SaleListing.distinct("_id", { business, project: projectId }) };
   }
-  if (dateFrom || dateTo) {
-    filter.dealDate = {};
-    if (dateFrom) filter.dealDate.$gte = new Date(dateFrom);
-    if (dateTo) filter.dealDate.$lte = new Date(`${dateTo}T23:59:59.999Z`);
-  }
+  withSaleDateRange(filter, "dealDate", dateFrom, dateTo);
   return filter;
 };
 

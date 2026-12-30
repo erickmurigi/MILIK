@@ -5,6 +5,9 @@ import { resolveActiveBusinessId, escapeRegex, parseBoolean } from "../services/
 import { resolveSupplierApAccount } from "../services/inventoryAccountingService.js";
 import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
+import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
+import mongoose from "mongoose";
+import { dayStart, dayEnd } from "../services/inventoryScope.js";
 
 const BANK_KEYS = ["bankName", "branchName", "accountName", "accountNumber", "mobileNumber"];
 const cleanBank = (b) => Object.fromEntries(BANK_KEYS.map((k) => [k, b && b[k] != null ? String(b[k]).trim() : ""]));
@@ -138,4 +141,66 @@ export const deleteSupplier = async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+};
+
+// ─── Supplier statement ──────────────────────────────────────────────────────
+// Read straight from the supplier's own payable account in the books (2000-SUPnnn), so the statement
+// always agrees with the ledger: deliveries and their extra costs raise what we owe (credits), payments
+// and reversals bring it down (debits). Same shape as the Client statement (shared StatementLedgerTab on
+// the web): opening balance at `from`, then each line with a running balance.
+const STATEMENT_KIND = {
+  pos_purchase_receipt: "Delivery",
+  inv_landed_cost: "Extra cost",
+  inv_supplier_payment: "Payment",
+};
+
+export const getSupplierStatement = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const supplier = await InvSupplier.findOne({ _id: req.params.id, business }).select("name phone email kraPin apAccountId").lean();
+    if (!supplier) throw createError(404, "Supplier not found");
+    const from = req.query.from ? dayStart(req.query.from) : null;
+    const to = req.query.to ? dayEnd(req.query.to) : null;
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) throw createError(400, "Invalid statement date");
+
+    const empty = { supplier, openingBalance: 0, closingBalance: 0, totalCharges: 0, totalPayments: 0, currentBalance: 0, unappliedCredits: 0, transactions: [] };
+    if (!supplier.apAccountId) return res.json({ success: true, data: empty });
+
+    const base = { business: new mongoose.Types.ObjectId(String(business)), accountId: supplier.apAccountId, status: { $in: ["approved", "reversed"] } };
+    // owed = credits − debits
+    const owedExpr = { $sum: { $cond: [{ $eq: ["$direction", "credit"] }, "$amount", { $multiply: ["$amount", -1] }] } };
+    const [[before], [all], rows] = await Promise.all([
+      from ? FinancialLedgerEntry.aggregate([{ $match: { ...base, transactionDate: { $lt: from } } }, { $group: { _id: null, owed: owedExpr } }]) : [[]],
+      FinancialLedgerEntry.aggregate([{ $match: base }, { $group: { _id: null, owed: owedExpr } }]),
+      FinancialLedgerEntry.find({ ...base, ...(from || to ? { transactionDate: { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } } : {}) })
+        .select("transactionDate direction amount notes sourceTransactionType reversalOf createdAt")
+        .sort({ transactionDate: 1, createdAt: 1, _id: 1 }).limit(5000).lean(),
+    ]);
+    const r2 = (n) => Math.round(Number(n) * 100) / 100;
+    let balance = r2(before?.owed || 0);
+    const openingBalance = balance;
+    let totalCharges = 0;
+    let totalPayments = 0;
+    const transactions = rows.map((e) => {
+      const owedUp = e.direction === "credit";
+      const amount = r2(owedUp ? e.amount : -e.amount);
+      balance = r2(balance + amount);
+      if (owedUp) totalCharges += e.amount; else totalPayments += e.amount;
+      const kind = e.reversalOf ? "Reversal" : STATEMENT_KIND[e.sourceTransactionType] || (owedUp ? "Bill" : "Payment");
+      return {
+        _id: e._id, date: e.transactionDate, amount, balance, kind,
+        // shared ledger types: owed up = CHARGE; a reversal reads as a credit note; money out = PAYMENT
+        type: owedUp ? "CHARGE" : e.reversalOf ? "CREDIT_NOTE" : "PAYMENT",
+        description: e.notes || kind,
+      };
+    });
+    res.json({
+      success: true,
+      data: {
+        supplier, openingBalance, closingBalance: balance,
+        totalCharges: r2(totalCharges), totalPayments: r2(totalPayments),
+        currentBalance: r2(all?.owed || 0), unappliedCredits: 0, transactions,
+      },
+    });
+  } catch (err) { next(err); }
 };

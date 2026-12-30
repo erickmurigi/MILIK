@@ -654,7 +654,9 @@ export const getUnits = async (req, res, next) => {
       filter.property = property;
     }
 
-    if (status) filter.status = status;
+    // "active" = everything except archived units (the list's default view)
+    if (status === "active") filter.status = { $ne: "archived" };
+    else if (status) filter.status = status;
     if (unitType) filter.unitType = unitType;
     if (unitNumber) filter.unitNumber = { $regex: escapeRegex(unitNumber), $options: "i" };
 

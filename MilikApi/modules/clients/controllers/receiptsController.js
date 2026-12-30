@@ -16,6 +16,7 @@ import { sendClientReceiptEmail } from "../services/clientEmailService.js";
 import ClientCreditRefund from "../models/ClientCreditRefund.js";
 import ClientWhtCertificate, { WHT_CERT_STATUSES, WHT_CERT_TYPES } from "../models/ClientWhtCertificate.js";
 import { resolveActiveBusinessId, currentUserId, escapeRegex } from "../services/businessScope.js";
+import { dayRangeFilter } from "../../../utils/dateFilters.js";
 import {
   createClientReceipt,
   suggestAllocations,
@@ -53,11 +54,9 @@ export const listReceipts = async (req, res, next) => {
     else if (req.query.includeReversed !== "true") filter.status = "posted";
     if (RECEIPT_METHODS.includes(req.query.method)) filter.method = req.query.method;
     if (req.query.unappliedOnly === "true") filter.unappliedAmount = { $gt: 0 };
-    if (req.query.dateFrom || req.query.dateTo) {
-      filter.receiptDate = {};
-      if (req.query.dateFrom) filter.receiptDate.$gte = new Date(req.query.dateFrom);
-      if (req.query.dateTo) filter.receiptDate.$lte = new Date(`${String(req.query.dateTo).slice(0, 10)}T23:59:59.999`);
-    }
+    // whole East Africa business days (the old bounds mixed UTC and server-local time)
+    const received = dayRangeFilter({ from: req.query.dateFrom, to: req.query.dateTo });
+    if (received) filter.receiptDate = received;
     if (req.query.search) {
       const pattern = new RegExp(escapeRegex(String(req.query.search).trim()), "i");
       filter.$or = [{ receiptNumber: pattern }, { reference: pattern }, { "allocations.invoiceNumber": pattern }];

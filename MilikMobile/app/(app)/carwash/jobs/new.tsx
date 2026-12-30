@@ -10,6 +10,7 @@ import {
 import { cleanDecimal, fmtKES, todayISO } from '../../../../utils/pmsFormat';
 import { cwError, listOf, normalizePlate, round2, toMsisdn } from '../../../../utils/carwash';
 import { milikAlert } from '../../../../components/milik/dialog';
+import { useSettingsOnFocus, useSettingsVersion } from '../../../../utils/settingsSync';
 
 const VEHICLE_TYPES = [
   { label: 'Sedan / Saloon',       icon: 'car-outline'       },
@@ -105,10 +106,9 @@ export default function NewCarWashJobScreen() {
 
   const loadRefs = useCallback(async () => {
     setLoading(true); setLoadError(null);
-    const [svcRes, stfRes, cfgRes] = await Promise.allSettled([
+    const [svcRes, stfRes] = await Promise.allSettled([
       api.get('/carwash/services', { params: { active: true, limit: 500 } }),
       api.get('/carwash/staff',    { params: { active: true, limit: 100 } }),
-      api.get('/carwash/settings'),                       // optional: discount rules (needs settings access)
     ]);
     if (svcRes.status === 'rejected') {
       setLoadError(cwError(svcRes.reason, 'Could not load the service list.'));
@@ -117,14 +117,24 @@ export default function NewCarWashJobScreen() {
       setServices(listOf<Service>(svcRes.value.data, 'services').filter(s => s.jobType !== 'carpet' && s.pricingType !== 'per_sqft'));
     }
     if (stfRes.status === 'fulfilled') setStaffList(listOf<Staff>(stfRes.value.data, 'staff'));
-    if (cfgRes.status === 'fulfilled') {
-      const c = cfgRes.value.data?.data ?? {};
-      setDiscountCfg({ minPrice: Number(c.discountMinJobPrice ?? 0), maxPct: Number(c.discountMaxPercent ?? 0) });
-    }
     setLoading(false);
   }, []);
 
   useEffect(() => { loadRefs(); }, [loadRefs]);
+
+  // Discount rules (Car Wash settings, changed on the web): read on opening and again when they may have
+  // changed, without reloading the form. Optional: needs settings access, the server still checks.
+  const cwVer = useSettingsVersion('carWash');
+  useSettingsOnFocus('carWash');
+  useEffect(() => {
+    let alive = true;
+    api.get('/carwash/settings').then(({ data }) => {
+      if (!alive) return;
+      const c = data?.data ?? {};
+      setDiscountCfg({ minPrice: Number(c.discountMinJobPrice ?? 0), maxPct: Number(c.discountMaxPercent ?? 0) });
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [cwVer]);
   useEffect(() => () => { if (lookupTimer.current) clearTimeout(lookupTimer.current); }, []);
 
   const handlePlateChange = (val: string) => {

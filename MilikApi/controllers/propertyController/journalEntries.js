@@ -19,6 +19,7 @@ import {
   resolveLandlordRemittancePayableAccount,
 } from "../../services/propertyAccountingService.js";
 import { parsePagination } from "../../utils/pagination.js";
+import { dayRangeFilter } from "../../utils/dateFilters.js";
 import { logAuditEvent } from "../../utils/auditLogger.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
@@ -682,11 +683,9 @@ export const getJournalEntries = async (req, res, next) => {
       if (toExclude.length > 0) filter.sourceModule = { $nin: toExclude };
     }
 
-    if (startDate || endDate) {
-      filter.date = {};
-      if (startDate) filter.date.$gte = new Date(new Date(startDate).setHours(0, 0, 0, 0));
-      if (endDate) filter.date.$lte = new Date(new Date(endDate).setHours(23, 59, 59, 999));
-    }
+    // whole East Africa business days, inclusive (server-local setHours shifted the range by 3h)
+    const dateRange = dayRangeFilter({ from: startDate, to: endDate });
+    if (dateRange) filter.date = dateRange;
 
     if (search) {
       const term = escapeRegex(String(search).trim());

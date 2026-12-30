@@ -3,11 +3,11 @@ import mongoose from "mongoose";
 // Product catalog — no stock stored here; stock lives in InvStockEntry per location.
 const invProductSchema = new mongoose.Schema(
   {
-    business:      { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true, index: true },
+    business:      { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
     name:          { type: String, required: true, trim: true },
     sku:           { type: String, trim: true, uppercase: true, default: null },
     barcode:       { type: String, trim: true, default: "" },
-    category:      { type: mongoose.Schema.Types.ObjectId, ref: "InvCategory", default: null, index: true },
+    category:      { type: mongoose.Schema.Types.ObjectId, ref: "InvCategory", default: null },
     unitOfMeasure: { type: String, trim: true, default: "pcs" },
     costPrice:     { type: Number, default: 0, min: 0 },
     sellingPrice:  { type: Number, default: 0, min: 0 },
@@ -27,18 +27,21 @@ const invProductSchema = new mongoose.Schema(
     sellOnPos:     { type: Boolean, default: true },          // false: not offered at the till (raw materials, internal use)
     description:   { type: String, trim: true, default: "" },
     imageUrl:      { type: String, trim: true, default: "" },
-    active:        { type: Boolean, default: true, index: true },
+    active:        { type: Boolean, default: true },
     createdBy:     { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy:     { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true }
 );
 
-invProductSchema.index({ business: 1, sku: 1 }, { unique: true, sparse: true });
+// unique only when a SKU is set: many products may have none (sparse does not skip nulls in a compound index)
+invProductSchema.index({ business: 1, sku: 1 }, { unique: true, partialFilterExpression: { sku: { $type: "string" } } });
 invProductSchema.index({ business: 1, barcode: 1 }, { sparse: true });
 invProductSchema.index({ business: 1, active: 1, name: 1 });
+// the products list / till grid sort { name: 1, _id: 1 }: walked in order and stopped at the page, whatever else is filtered
+invProductSchema.index({ business: 1, name: 1, _id: 1 });
 invProductSchema.index({ business: 1, category: 1 });
-invProductSchema.index({ name: "text", sku: "text", barcode: "text", description: "text" }, { default_language: "none" });
+// (no text index: searches match substrings with regexes, services/inventorySearch.js; $text is never used)
 
 invProductSchema.pre("save", function (next) {
   if (this.sku === "") this.sku = null;

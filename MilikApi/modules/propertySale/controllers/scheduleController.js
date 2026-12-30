@@ -9,6 +9,7 @@ import { currentUserId, parseLimit, parsePagination, resolveActiveBusinessId } f
 import { sendRemindersForItems } from "../services/overdueReminderService.js";
 import { agentFilter, ownDealIds } from "../middleware/agentScope.js";
 import { ownAdvocateDealIds } from "../middleware/advocateScope.js";
+import { withSaleDateRange } from "../services/saleDateRange.js";
 
 // Agent- or advocate-scoped users only see schedule items on their own deals (query fragment; empty for everyone else)
 const dealScope = async (req, business) => {
@@ -261,11 +262,7 @@ export const listAllSchedule = async (req, res, next) => {
     if (dealId)  filter.deal   = dealId;
     const ownDeals = req.saleAdvocateId ? await ownAdvocateDealIds(req, business) : await ownDealIds(req, business);
     if (ownDeals) filter.$and = [{ deal: { $in: ownDeals } }];
-    if (dateFrom || dateTo) {
-      filter.dueDate = {};
-      if (dateFrom) filter.dueDate.$gte = new Date(dateFrom);
-      if (dateTo)   filter.dueDate.$lte = new Date(dateTo);
-    }
+    withSaleDateRange(filter, "dueDate", dateFrom, dateTo);
 
     await recomputeBusinessStatuses(business);
 

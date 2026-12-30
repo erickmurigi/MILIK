@@ -30,6 +30,9 @@ const saleLineSchema = new mongoose.Schema(
       qty:         { type: Number, default: 0 },
       qtyReturned: { type: Number, default: 0 },
     }],
+    // serial-tracked products: the units handed over, and those since taken back (POSReturn)
+    serials:         { type: [String], default: undefined },
+    serialsReturned: { type: [String], default: undefined },
   },
   { _id: true }
 );
@@ -45,11 +48,12 @@ const paymentLineSchema = new mongoose.Schema(
 
 const posSaleSchema = new mongoose.Schema(
   {
-    business:      { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true, index: true },
-    location:      { type: mongoose.Schema.Types.ObjectId, ref: "InvLocation", required: true, index: true },
-    session:       { type: mongoose.Schema.Types.ObjectId, ref: "POSSession", required: true, index: true },
+    // no single-field indexes: every query starts with business, so the compound indexes below cover them
+    business:      { type: mongoose.Schema.Types.ObjectId, ref: "Company", required: true },
+    location:      { type: mongoose.Schema.Types.ObjectId, ref: "InvLocation", required: true },
+    session:       { type: mongoose.Schema.Types.ObjectId, ref: "POSSession", required: true },
     receiptNumber: { type: String, required: true, trim: true },
-    status:        { type: String, enum: SALE_STATUSES, default: "completed", index: true },
+    status:        { type: String, enum: SALE_STATUSES, default: "completed" },
     lines:         [saleLineSchema],
     payments:      [paymentLineSchema],
     subtotal:      { type: Number, default: 0 },
@@ -82,6 +86,7 @@ const posSaleSchema = new mongoose.Schema(
 );
 
 posSaleSchema.index({ business: 1, receiptNumber: 1 }, { unique: true });
+posSaleSchema.index({ business: 1, createdAt: -1 }); // the Sales list with no status/till filter, and the dashboard's recent sales
 posSaleSchema.index({ business: 1, location: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, session: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, status: 1, createdAt: -1 });

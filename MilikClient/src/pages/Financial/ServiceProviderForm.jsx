@@ -15,6 +15,7 @@ import { createServiceProvider, getServiceProvider, updateServiceProvider } from
 import { getCachedChartOfAccounts } from "../../utils/chartOfAccountsCache";
 import { invalidateServiceProvidersCache } from "../../utils/serviceProvidersCache";
 import useScopedSessionDraft, { buildScopedDraftKey } from "../../hooks/useScopedSessionDraft";
+import TextArea from "../../components/common/TextArea";
 
 const LIST = "/accounts/service-providers";
 
@@ -40,7 +41,6 @@ const KRA_PIN = /^[A-Z]\d{9}[A-Z]$/;
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
-const textareaClass = "w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const checkboxClass = "h-3.5 w-3.5 accent-[#0B3B2E]";
 const footerBtn = "inline-flex h-8 items-center gap-1.5 border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 const footerPrimary = "inline-flex h-8 items-center gap-1.5 bg-[#0B3B2E] px-4 text-xs font-black text-white transition hover:bg-[#0A3127] disabled:cursor-not-allowed disabled:opacity-60";
@@ -257,7 +257,7 @@ const ServiceProviderForm = () => {
                 </label>
               </Field>
               <Field label="Address" hint="Printed on payment vouchers." className="col-span-2 md:col-span-4">
-                <input className={inputClass} maxLength={300} value={form.address} onChange={set("address")} placeholder="Building, street, town / P.O. Box" />
+                <TextArea maxLength={300} value={form.address} onChange={set("address")} placeholder="Building, street, town / P.O. Box" />
               </Field>
             </div>
           </Section>
@@ -319,7 +319,7 @@ const ServiceProviderForm = () => {
           <BankDetailsFields values={form} onChange={setVal} title="Where to pay them" />
 
           <Section title="Notes">
-            <textarea rows={3} className={textareaClass} value={form.notes} onChange={set("notes")} placeholder="Anything the team should know: contract dates, service days, account rep…" />
+            <TextArea value={form.notes} onChange={set("notes")} placeholder="Anything the team should know: contract dates, service days, account rep…" />
           </Section>
         </FormPage>
       </div>

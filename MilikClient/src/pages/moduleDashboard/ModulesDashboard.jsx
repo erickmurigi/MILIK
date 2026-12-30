@@ -17,6 +17,7 @@ import {
 } from "react-icons/fa";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { isModuleVisibleToUser } from "../../utils/moduleVisibility";
+import { openableRoute } from "../../utils/moduleLanding";
 import StartMenu from "../../components/StartMenu/StartMenu";
 import CompanySwitcher from "../../components/common/CompanySwitcher";
 import { useTerm } from "../../hooks/useTerm";
@@ -125,8 +126,8 @@ const ModulesDashboard = () => {
   const handleOpen = useCallback((m) => {
     const recent = JSON.parse(localStorage.getItem("recentModules") || "[]");
     localStorage.setItem("recentModules", JSON.stringify([m.id, ...recent.filter((id) => id !== m.id)].slice(0, 5)));
-    navigate(m.route);
-  }, [navigate]);
+    navigate(openableRoute(currentUser, activeCompanyContext, m.route, m.moduleKey));
+  }, [navigate, currentUser, activeCompanyContext]);
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">

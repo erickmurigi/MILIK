@@ -5,7 +5,8 @@
 // Props
 //   onSubmit(pin)  required. May return a promise; if it rejects, the pad clears, shakes and shows the
 //                  error's message (err.response.data.message, then err.message).
-//   minLength=4, maxLength=6  PIN length. OK is enabled from minLength; reaching maxLength submits.
+//   length         the company's PIN length (usePinLength) — the pad signs in on the last digit, no OK needed
+//   minLength=4, maxLength=6  used when no length is given. OK is enabled from minLength; reaching maxLength submits.
 //   busy           disables the pad (e.g. while the parent is verifying)
 //   error          an error message to show from the parent (shakes when it changes)
 //   onCancel       optional — shows a Cancel button under the pad; Escape calls it too
@@ -20,8 +21,10 @@ const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "back"]
 const SHAKE_CSS = `@keyframes milikPinShake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}`;
 
 const PinPad = ({
-  onSubmit, minLength = 4, maxLength = 6, busy = false, error = "", onCancel, keyboard = true, compact = false,
+  onSubmit, length = null, minLength: minLen = 4, maxLength: maxLen = 6, busy = false, error = "", onCancel, keyboard = true, compact = false,
 }) => {
+  const minLength = length || minLen;
+  const maxLength = length || maxLen;
   const [pin, setPin] = useState("");
   const [message, setMessage] = useState("");
   const [shake, setShake] = useState(0);

@@ -1,6 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import { useQuery } from "@tanstack/react-query";
 import {
   FaArrowLeft, FaBan, FaBarcode, FaCheck, FaClipboardCheck, FaEye, FaEyeSlash, FaPlus, FaPrint, FaRedoAlt, FaSave,
 } from "react-icons/fa";
@@ -19,12 +18,15 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
 import {
-  NS_PAGE_SIZE, Section, Field, Pill, Toggle, inputClass, tableInputClass, cell, cellLast,
+  NS_PAGE_SIZE, Section, Field, Pill, Toggle, tableInputClass, cell, cellLast,
   actionBtn, actionBtnDanger, actionBtnOk, footerBtn, footerPrimary,
 } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, personName } from "./invHelpers";
-import { useStockPickers } from "./invStockPickers";
+import { useSerialProductIds, useInvCategories, useLocationOptions } from "./invStockPickers";
+import { useInvQuickCreate } from "./invQuickCreate";
+import SerialsBox from "./SerialsBox";
 import { fetchAllForPrint, printInvList, printStockTakeSheet, printStockTakeVariance } from "./invPrint";
+import TextArea from "../../components/common/TextArea";
 
 // Stock take = a full physical count of one location (optionally one category). Start one and the
 // system snapshots every stock-tracked product; counters enter what they find (blind if wanted);
@@ -53,19 +55,12 @@ const COLUMNS = [
 const isCounted = (v) => v !== null && v !== undefined && v !== "";
 const signed = (n, fmt = fmtQty) => `${Number(n) > 0 ? "+" : ""}${fmt(n)}`;
 const toneOf = (n) => (Number(n) < 0 ? "text-red-600" : Number(n) > 0 ? "text-emerald-700" : "text-slate-500");
-const listOf = (d) => (Array.isArray(d) ? d : d?.data ?? []);
 
 // ── Start a take ─────────────────────────────────────────────────────────────
 const NewTakeModal = ({ onClose, onSaved }) => {
-  const currentCompany = useSelector(selectCurrentCompany);
-  const business = activeBusinessId(currentCompany);
-  const { locationOptions } = useStockPickers();
-  const { data: categories = [] } = useQuery({
-    queryKey: ["inv-categories-ref", business],
-    queryFn: async () => listOf(await inventoryApi.listCategories({ active: true })),
-    staleTime: 5 * 60_000,
-    enabled: !!business,
-  });
+  const { locationOptions } = useLocationOptions();
+  const quick = useInvQuickCreate();
+  const categories = useInvCategories();
   const categoryOptions = useMemo(() => categories.map((c) => ({ value: c._id, label: c.name })), [categories]);
   const [form, setForm] = useState({ location: "", category: "", uncountedZero: false, notes: "" });
   const [saving, setSaving] = useState(false);
@@ -106,13 +101,14 @@ const NewTakeModal = ({ onClose, onSaved }) => {
         <Section title="What to count">
           <div className="grid grid-cols-2 gap-x-3 gap-y-2">
             <Field label="Location" required>
-              <AppSelect value={form.location} onChange={(v) => set("location", v ?? "")} options={locationOptions} placeholder="Select…" searchable size="sm" />
+              <AppSelect value={form.location} onChange={(v) => set("location", v ?? "")} options={locationOptions} placeholder="Select…" searchable size="sm"
+                createLabel="Add new location" onCreate={() => quick.open("location", { onCreated: (l) => set("location", l._id) })} />
             </Field>
             <Field label="Category">
               <AppSelect value={form.category} onChange={(v) => set("category", v ?? "")} options={categoryOptions} placeholder="All categories" searchable clearable size="sm" />
             </Field>
             <Field label="Notes" className="col-span-2">
-              <input className={inputClass} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional, e.g. year-end count" />
+              <TextArea maxLength={1000} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional, e.g. year-end count" />
             </Field>
             <div className="col-span-2">
               <Toggle checked={form.uncountedZero} onChange={(v) => set("uncountedZero", v)} label="Products not counted are set to zero"
@@ -124,6 +120,7 @@ const NewTakeModal = ({ onClose, onSaved }) => {
           Every active stock-tracked product at the location is listed with what the system says is on hand. Selling can carry on while you count.
         </p>
       </form>
+      {quick.element}
     </Modal>
   );
 };
@@ -188,13 +185,17 @@ const ReviewModal = ({ take, figures, onClose, onPosted }) => {
 };
 
 // ── One count line (memoised: typing in one row doesn't re-render the other thousand) ──
-const CountRow = memo(function CountRow({ line, value, blind, flash, onChange, onEnter, inputRef }) {
+// serial-tracked lines: the units scanned ARE the count (a box under the row lists them)
+const sameList = (a = [], b = []) => a.length === b.length && a.every((x, i) => x === b[i]);
+const CountRow = memo(function CountRow({ line, value, blind, flash, onChange, onEnter, inputRef, serial, serials, onSerials }) {
   const expected = Number(line.currentQty ?? line.expectedQty ?? 0);
   const counted = isCounted(value) ? Number(value) : null;
   const diff = counted === null ? null : Math.round((counted - expected) * 1000) / 1000;
   const valueDiff = diff === null ? null : diff * Number(line.unitCost || 0);
   const moved = line.currentQty !== undefined && Number(line.currentQty) !== Number(line.expectedQty);
+  const pid = String(line.product);
   return (
+    <>
     <tr className={`border-t border-slate-100 ${flash ? "bg-orange-50" : counted !== null ? "bg-emerald-50/30" : ""}`}>
       <td className="truncate px-2 py-1" title={[line.productName, line.sku, line.barcode].filter(Boolean).join(" · ")}>
         <span className="font-semibold text-slate-900">{line.productName || "-"}</span>
@@ -210,9 +211,11 @@ const CountRow = memo(function CountRow({ line, value, blind, flash, onChange, o
           type="number" min="0" step="any" inputMode="decimal"
           className={`${tableInputClass} text-right tabular-nums`}
           value={value ?? ""}
-          placeholder="-"
-          onChange={(e) => onChange(String(line.product), e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(String(line.product)); } }}
+          placeholder={serial ? "Scan" : "-"}
+          readOnly={serial}
+          title={serial ? "The number of serials scanned below" : undefined}
+          onChange={(e) => onChange(pid, e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onEnter(pid); } }}
         />
       </td>
       <td className={`px-2 py-1 text-right font-bold tabular-nums ${blind || diff === null ? "text-slate-300" : toneOf(diff)}`}>
@@ -222,6 +225,14 @@ const CountRow = memo(function CountRow({ line, value, blind, flash, onChange, o
         {blind || valueDiff === null ? "-" : signed(valueDiff, fmtAmt)}
       </td>
     </tr>
+    {serial && (
+      <tr className={flash ? "bg-orange-50" : "bg-slate-50/60"}>
+        <td colSpan={5} className="px-2 pb-1.5 pt-0.5">
+          <SerialsBox mode="enter" value={serials || []} onChange={(v) => onSerials(pid, v)} label="Serials on the shelf" placeholder="Scan each unit's serial / IMEI. Remove with ×." />
+        </td>
+      </tr>
+    )}
+    </>
   );
 });
 
@@ -259,6 +270,9 @@ const TakeView = ({ id, onBack, onChanged }) => {
   const [counts, setCounts] = useState({});   // productId -> string ("" = not counted)
   const [saved, setSaved] = useState({});     // what the server holds, to send only changes
   const [extra, setExtra] = useState([]);     // products scanned that weren't on the snapshot
+  const [serialCounts, setSerialCounts] = useState({}); // serial products: productId -> scanned serials
+  const [savedSerials, setSavedSerials] = useState({});
+  const serialIds = useSerialProductIds();
   const [blind, setBlind] = useTabState(`${NS}:blind`, false);
   const [search, setSearch] = useState("");
   const [scan, setScan] = useState("");
@@ -273,9 +287,12 @@ const TakeView = ({ id, onBack, onChanged }) => {
     try {
       const t = await inventoryApi.getStockTake(id);
       const map = Object.fromEntries((t.lines || []).map((l) => [String(l.product), isCounted(l.countedQty) ? String(l.countedQty) : ""]));
+      const sm = Object.fromEntries((t.lines || []).filter((l) => Array.isArray(l.countedSerials)).map((l) => [String(l.product), l.countedSerials]));
       setTake(t);
       setCounts(map);
       setSaved(map);
+      setSerialCounts(sm);
+      setSavedSerials(sm);
       setExtra([]);
     } catch (err) {
       toast.error(apiError(err, "Could not load the stock take"));
@@ -287,12 +304,18 @@ const TakeView = ({ id, onBack, onChanged }) => {
 
   const counting = take?.status === "counting";
   const lines = useMemo(() => [...(take?.lines || []), ...extra], [take, extra]);
+  const isSerialLine = useCallback((pid) => serialIds.has(pid) || pid in savedSerials, [serialIds, savedSerials]);
   const changes = useMemo(() => {
     const out = {};
-    for (const [pid, v] of Object.entries(counts)) if ((saved[pid] ?? "") !== v) out[pid] = isCounted(v) ? Number(v) : null;
+    for (const [pid, v] of Object.entries(counts)) if (!(pid in serialCounts) && (saved[pid] ?? "") !== v) out[pid] = isCounted(v) ? Number(v) : null;
     return out;
-  }, [counts, saved]);
-  const dirty = Object.keys(changes).length > 0;
+  }, [counts, saved, serialCounts]);
+  const serialChanges = useMemo(() => {
+    const out = {};
+    for (const [pid, list] of Object.entries(serialCounts)) if (!sameList(list, savedSerials[pid])) out[pid] = list;
+    return out;
+  }, [serialCounts, savedSerials]);
+  const dirty = Object.keys(changes).length > 0 || Object.keys(serialChanges).length > 0;
   const figures = useMemo(() => takeFigures(lines, counts), [lines, counts]);
 
   const visible = useMemo(() => {
@@ -304,6 +327,10 @@ const TakeView = ({ id, onBack, onChanged }) => {
   const onChange = useCallback((pid, v) => {
     if (v !== "" && !(Number(v) >= 0)) return;
     setCounts((c) => ({ ...c, [pid]: v }));
+  }, []);
+  const onSerials = useCallback((pid, list) => {
+    setSerialCounts((m) => ({ ...m, [pid]: list }));
+    setCounts((c) => ({ ...c, [pid]: String(list.length) }));
   }, []);
   const onEnter = useCallback((pid) => {
     const ids = visible.map((l) => String(l.product));
@@ -332,7 +359,22 @@ const TakeView = ({ id, onBack, onChanged }) => {
     let line = lines.find((l) => String(l.barcode || "").toLowerCase() === ql || String(l.sku || "").toLowerCase() === ql);
     if (!line) {
       try {
-        const p = await inventoryApi.lookupProduct(q);
+        const p = await inventoryApi.lookupProduct(q).catch(async (err) => {
+          // not a barcode / SKU: maybe a serial / IMEI of a serial product on this count
+          const units = await inventoryApi.serialHistory(q).catch(() => null);
+          const hit = (units || []).map((u) => lines.find((l) => String(l.product) === String(u.product?._id || u.product))).find(Boolean);
+          if (!hit) throw err;
+          return { serialHit: hit, serial: String(units[0].serial || q).toUpperCase() };
+        });
+        if (p.serialHit) {
+          const pid = String(p.serialHit.product);
+          const list = serialCounts[pid] || [];
+          if (list.includes(p.serial)) toast.info(`${p.serial} is already scanned`);
+          else onSerials(pid, [...list, p.serial]);
+          setScan("");
+          jumpTo(pid);
+          return;
+        }
         if (p.trackStock === false) { toast.error(`${p.name} is not stock-tracked`); return; }
         line = lines.find((l) => String(l.product) === String(p._id));
         if (!line) {
@@ -341,11 +383,17 @@ const TakeView = ({ id, onBack, onChanged }) => {
           toast.info(`${p.name} wasn't on this count. Added with nothing expected.`);
         }
       } catch {
-        toast.error(`No product with barcode or SKU "${q}"`);
+        toast.error(`No product or serial number "${q}"`);
         return;
       }
     }
     const pid = String(line.product);
+    if (isSerialLine(pid)) {
+      toast.info(`${line.productName}: scan each unit's serial number`);
+      setScan("");
+      jumpTo(pid);
+      return;
+    }
     setCounts((c) => ({ ...c, [pid]: String(Math.round((Number(c[pid] || 0) + 1) * 1000) / 1000) }));
     setScan("");
     jumpTo(pid);
@@ -355,7 +403,7 @@ const TakeView = ({ id, onBack, onChanged }) => {
     if (!dirty) return true;
     setSaving(true);
     try {
-      await inventoryApi.saveStockTakeCounts(take._id, { counts: changes });
+      await inventoryApi.saveStockTakeCounts(take._id, { counts: changes, ...(Object.keys(serialChanges).length ? { serials: serialChanges } : {}) });
       if (!quiet) toast.success("Progress saved");
       await load();
       onChanged();
@@ -463,7 +511,8 @@ const TakeView = ({ id, onBack, onChanged }) => {
                   const pid = String(l.product);
                   return (
                     <CountRow key={pid} line={l} value={counts[pid]} blind={blind} flash={flashId === pid}
-                      onChange={onChange} onEnter={onEnter} inputRef={refs.get(pid)} />
+                      onChange={onChange} onEnter={onEnter} inputRef={refs.get(pid)}
+                      serial={isSerialLine(pid)} serials={serialCounts[pid]} onSerials={onSerials} />
                   );
                 })}
                 {!visible.length && <tr><td colSpan={5} className="p-4 text-center text-slate-500">No products match “{debounced}”.</td></tr>}
@@ -526,7 +575,7 @@ const InvStockTakes = () => {
   const company = useSelector(selectCurrentCompany);
   const business = activeBusinessId(company);
   const confirm = useConfirm();
-  const { locationOptions } = useStockPickers();
+  const { locationOptions } = useLocationOptions();
 
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);

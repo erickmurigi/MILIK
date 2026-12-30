@@ -6,7 +6,7 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { FaChevronDown, FaSearch, FaTimes } from "react-icons/fa";
+import { FaChevronDown, FaPlus, FaSearch, FaTimes } from "react-icons/fa";
 
 /**
  * AppSelect — drop-in replacement for <select> across the app.
@@ -30,6 +30,9 @@ import { FaChevronDown, FaSearch, FaTimes } from "react-icons/fa";
  *   onSearchChange — (text) => void. Server-side search: options are already filtered by the caller, so
  *                    no local filtering; called with "" when the list closes
  *   selectedLabel  — label to show for `value` when it isn't among the current options (server search)
+ *   onCreate       — () => void. Shows a pinned "+ createLabel" row at the bottom of the open list
+ *                    (pair with useQuickCreate: opens the record's normal blank form, then selects the new one)
+ *   createLabel    — text of that row, e.g. "Add new supplier"
  */
 const AppSelect = ({
   value,
@@ -50,6 +53,8 @@ const AppSelect = ({
   warning = "",
   onSearchChange = null,
   selectedLabel = "",
+  onCreate = null,
+  createLabel = "Add new",
 }) => {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -173,6 +178,11 @@ const AppSelect = ({
     const el = listRef.current.children[highlightedIndex];
     el?.scrollIntoView({ block: "nearest" });
   }, [highlightedIndex]);
+
+  const startCreate = () => {
+    close();
+    onCreate?.();
+  };
 
   const handleListKeyDown = (e) => {
     if (e.key === "Escape") {
@@ -382,6 +392,17 @@ const AppSelect = ({
                 })
               )}
             </ul>
+            {onCreate && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={startCreate}
+                className={`flex w-full items-center gap-1.5 border-t border-slate-200 bg-slate-50 text-left font-bold text-[#0B3B2E] hover:bg-emerald-50 ${compact ? "px-1.5 py-1 text-[10px]" : "px-3 py-1.5 text-xs"}`}
+              >
+                <FaPlus size={9} className="shrink-0" />
+                <span className="truncate">{createLabel}</span>
+              </button>
+            )}
           </div>,
           document.body
         )}

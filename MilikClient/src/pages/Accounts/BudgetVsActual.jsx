@@ -19,6 +19,7 @@ import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
+import TextArea from "../../components/common/TextArea";
 
 const fmt  = (n) => Number(n || 0).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
@@ -480,7 +481,7 @@ const BudgetVsActual = () => {
                 </div>
                 <div>
                   <label className={labelClass}>Notes</label>
-                  <input className={inputClass} value={newNotes} onChange={(e) => setNewNotes(e.target.value)} placeholder="Optional…" />
+                  <TextArea value={newNotes} onChange={(e) => setNewNotes(e.target.value)} placeholder="Optional…" />
                 </div>
               </form>
             </Modal>

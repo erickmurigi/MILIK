@@ -5,6 +5,7 @@ import SaleCommission from "../models/SaleCommission.js";
 import SaleAgent from "../models/SaleAgent.js";
 import SaleAdvocate from "../models/SaleAdvocate.js";
 import SaleDeal from "../models/SaleDeal.js";
+import { saleDateRange, withSaleDateRange } from "../services/saleDateRange.js";
 // Registered for populate("buyer") / populate("listing") below
 import "../models/SaleBuyer.js";
 import "../models/SaleListing.js";
@@ -29,7 +30,7 @@ import { tiersProblem } from "./settingsController.js";
 import SaleSettings from "../models/SaleSettings.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { advocateDealScopeFilter } from "../middleware/advocateScope.js";
-import { andInto } from "../services/saleSearch.js";
+import { andInto, commissionSearchClause } from "../services/saleSearch.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { enforceDifferentApprover } from "../../../utils/approvalControls.js";
 
@@ -106,12 +107,10 @@ export const listCommissions = async (req, res, next) => {
       filter.status = { $nin: ["cancelled", "reversed"] };
     }
     if (dealId)  filter.deal = dealId;
-    if (search.trim()) filter.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-    if (dateFrom || dateTo) {
-      filter.createdAt = {};
-      if (dateFrom) filter.createdAt.$gte = new Date(dateFrom);
-      if (dateTo)   filter.createdAt.$lte = new Date(dateTo + "T23:59:59.999Z");
-    }
+    // commission no., agent name / number or deal no., as the search box says
+    const searchClause = await commissionSearchClause(business, search, { partyModel: SaleAgent, partyField: "agent", partyNumberField: "agentNumber", dealModel: SaleDeal });
+    if (searchClause) andInto(filter, searchClause);
+    withSaleDateRange(filter, "createdAt", dateFrom, dateTo);
     // advocate-scoped user (mandatory, ungated) can only see commissions on their own deals
     const advocateFilter = req.saleAdvocateId ? await advocateDealScopeFilter(req, business) : null;
     if (advocateFilter) andInto(filter, advocateFilter);
@@ -130,6 +129,9 @@ export const listCommissions = async (req, res, next) => {
           ...(filter.agent ? [{ agent: toObjectId(filter.agent) }] : []),
           ...(filter.deal ? [{ deal: toObjectId(filter.deal) }] : []),
           ...(advocateFilter?.deal ? [{ deal: { $in: advocateFilter.deal.$in.map(toObjectId) } }] : []),
+          // the tiles follow the date range and search too, so they add up to the list below them
+          ...(filter.createdAt ? [{ createdAt: filter.createdAt }] : []),
+          ...(searchClause ? [searchClause] : []),
         ] } },
         { $group: { _id: "$status", count: { $sum: 1 }, totalAmount: { $sum: "$commissionAmount" } } },
       ]),
@@ -167,21 +169,20 @@ export const listCommissionPayoutEvents = async (req, res, next) => {
     if (scopedAgentId) match.agent = toObjectId(scopedAgentId);
     else if (agentId)  match.agent = toObjectId(agentId);
     if (dealId) match.deal = toObjectId(dealId);
-    if (search.trim()) match.commissionNumber = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+    const searchClause = await commissionSearchClause(business, search, { partyModel: SaleAgent, partyField: "agent", partyNumberField: "agentNumber", dealModel: SaleDeal });
+    if (searchClause) andInto(match, searchClause);
     // advocate-scoped user (mandatory, ungated) can only see payout events on their own deals
     if (req.saleAdvocateId) {
       const { deal } = await advocateDealScopeFilter(req, business);
       andInto(match, { deal: { $in: deal.$in.map(toObjectId) } });
     }
-    const dateMatch = {};
-    if (dateFrom) dateMatch.$gte = new Date(dateFrom);
-    if (dateTo)   dateMatch.$lte = new Date(dateTo + "T23:59:59.999Z");
+    const dateMatch = saleDateRange(dateFrom, dateTo);
 
     const [result] = await SaleCommission.aggregate([
       { $match: match },
       { $project: { status: 1, payouts: 1, lastId: { $arrayElemAt: ["$payouts._id", -1] } } },
       { $unwind: { path: "$payouts", includeArrayIndex: "idx" } },
-      ...(dateFrom || dateTo ? [{ $match: { "payouts.date": dateMatch } }] : []),
+      ...(dateMatch ? [{ $match: { "payouts.date": dateMatch } }] : []),
       { $sort: { "payouts.date": -1, _id: 1, idx: 1 } },
       { $facet: {
           rows: [{ $skip: (page - 1) * limit }, { $limit: limit }],

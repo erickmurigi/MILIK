@@ -28,9 +28,9 @@ import {
 } from "../../redux/apiCalls";
 import { useConfirm } from "../../context/ConfirmContext";
 import { fmtDate } from "../../utils/dates";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
-const inputClass = "h-7 w-full border bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:ring-1 border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
 const fmtTs = (d) => (d ? new Date(d).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -220,7 +220,7 @@ function BalanceGroupModal({ group, accounts, healthRunId, onClose, onDone, navi
             <p className="mt-1 text-[11px] text-slate-500">Unsure? Use a suspense account and investigate before the period closes.</p>
           </div>
           <label><span className={labelClass}>Notes</span>
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Why is this correction posted?" className={inputClass} />
+            <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Why is this correction posted?" />
           </label>
         </div>
       </Section>
@@ -270,7 +270,7 @@ function AbnormalBalanceModal({ row, accounts, healthRunId, onClose, onDone }) {
             />
           </div>
           <label><span className={labelClass}>Reason<Required /></span>
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Reversal posted without its original in March" className={inputClass} />
+            <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Reversal posted without its original in March" maxLength={500} />
           </label>
         </div>
       </Section>

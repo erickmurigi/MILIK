@@ -20,6 +20,7 @@ import { fmtDate, localISODate, todayISO } from "../../utils/dates";
 import { printTabularList } from "../../utils/printKit";
 import { adminRequests } from "../../utils/requestMethods";
 import { buildTenantGroups, describeChange, fmtAmount, fmtMonth, sumRows, TYPE_OPTIONS, typeOf } from "../../utils/statementAllocationRows";
+import TextArea from "../../components/common/TextArea";
 
 const API = "/admin/statement-allocations";
 const TAB = "/landlord/statement-allocations";
@@ -189,11 +190,11 @@ function EditStatementModal({ row, businessId, onClose, onSaved }) {
         </div>
         <div>
           <label htmlFor="statement-narration" className={labelClass}>Narration</label>
-          <input id="statement-narration" value={narration} onChange={(e) => setNarration(e.target.value)} className={`${fieldClass} h-7`} />
+          <TextArea id="statement-narration" value={narration} onChange={(e) => setNarration(e.target.value)} />
         </div>
         <div>
           <label htmlFor="statement-reason" className={labelClass}>Reason<span className="ml-0.5 font-black text-red-600">*</span></label>
-          <textarea id="statement-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this changing?" className={`${fieldClass} resize-none py-1.5`} />
+          <TextArea id="statement-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this changing?" maxLength={500} />
         </div>
       </form>
     </Modal>

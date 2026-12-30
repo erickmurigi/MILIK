@@ -33,6 +33,7 @@ import MilikConfirmDialog from "../Modals/MilikConfirmDialog";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
 import MilikLoader from "../common/MilikLoader";
+import TextArea from "../common/TextArea";
 const PropertyMapPicker = lazy(() => import("../common/PropertyMapPicker"));
 
 const MILIK_ORANGE_BG = "bg-orange-600";
@@ -370,7 +371,6 @@ const AddProperty = () => {
   const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 
   const inputClass = "h-7 w-full border border-slate-300 bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
-  const textareaClass = "w-full border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-500 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 min-h-[80px]";
 
   const sectionCard = "overflow-hidden border border-slate-200 bg-white shadow-sm";
   const sectionHeader = "text-[11px] font-black uppercase tracking-wide text-slate-700";
@@ -1289,12 +1289,10 @@ const AddProperty = () => {
 
         <div>
           <label className={labelClass}>{termInvoice} payment terms</label>
-          <textarea
+          <TextArea
             name="invoicePaymentTerms"
             value={formData.invoicePaymentTerms}
             onChange={handleChange}
-            rows={2}
-            className={`${textareaClass} min-h-0`}
           />
         </div>
 
@@ -1668,12 +1666,10 @@ const AddProperty = () => {
               </div>
             </div>
             <label className={labelClass}>Internal notes <span className="font-normal text-slate-400">(not shown publicly)</span></label>
-            <textarea
+            <TextArea
               name="notes"
               value={formData.notes}
               onChange={handleChange}
-              rows={3}
-              className={`${textareaClass} min-h-0`}
               placeholder="Internal notes…"
             />
           </div>
@@ -1709,7 +1705,7 @@ const AddProperty = () => {
               </div>
               <div>
                 <label className={labelClass}>Listing description <span className="font-normal text-slate-400">(shown on listing page)</span></label>
-                <textarea name="description" value={formData.description} onChange={handleChange} rows={2} className={`${textareaClass} min-h-0`} placeholder="Location, features, security…" />
+                <TextArea name="description" value={formData.description} onChange={handleChange} placeholder="Location, features, security…" />
               </div>
             </div>
             </>

@@ -47,6 +47,7 @@ const saleAdvocateRechargeRemittanceSchema = new mongoose.Schema(
 
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, remittanceNumber: 1 }, { unique: true });
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, advocate: 1, date: -1 });
+saleAdvocateRechargeRemittanceSchema.index({ business: 1, date: -1 }); // list date range
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, owner: 1 });
 // Trust spent per deal (dealProgress.js's dealAdvocateTrustBalances)
 saleAdvocateRechargeRemittanceSchema.index({ business: 1, deal: 1, source: 1 }, { partialFilterExpression: { deal: { $type: "objectId" } } });

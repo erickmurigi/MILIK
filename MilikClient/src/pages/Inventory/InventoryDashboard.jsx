@@ -1,11 +1,11 @@
 // Inventory & POS dashboard — same shape as the PMS dashboard: a row of headline figures, a Takings
 // panel with the day picker, figures strip and 7-day chart, the day's sales, and a right-hand column
 // for quick actions, what needs attention, payment mix and top sellers. One request: /inventory/dashboard.
-import React, { useCallback, useMemo } from "react";
+import React, { Suspense, lazy, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useQuery } from "@tanstack/react-query";
-import { Bar, BarChart, CartesianGrid, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+
 import {
   FaBan, FaBoxes, FaBoxOpen, FaCalendarAlt, FaCashRegister, FaChartLine, FaChevronLeft, FaChevronRight, FaClipboardCheck,
   FaExclamationTriangle, FaExchangeAlt, FaFileInvoice, FaMoneyBillWave, FaReceipt, FaRedoAlt, FaTruck, FaUndoAlt, FaWarehouse,
@@ -13,7 +13,6 @@ import {
 import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
 import DashboardCard, { DashboardActionRow, DashboardLinkButton, DashboardStatGrid } from "../../components/Dashboard/DashboardCard";
-import { shortKES } from "../../components/Dashboard/dashboardUtils";
 import { useTabState } from "../../hooks/useTabState";
 import { todayISO } from "../../utils/dates";
 import { inventoryApi } from "../../services/inventoryApi";
@@ -30,6 +29,8 @@ const shiftDay = (ymd, n) => {
 };
 const dayLabel = (ymd, opts = { weekday: "short", day: "2-digit", month: "short" }) => new Date(`${ymd}T12:00:00`).toLocaleDateString("en-GB", opts);
 const headerBtn = "text-[11px] text-[#0B3B2E] hover:text-[#F85A00] disabled:opacity-30";
+// the chart library loads after the figures have painted
+const InvTakingsChart = lazy(() => import("./InvTakingsChart"));
 
 const QUICK_ACTIONS = [
   { label: "Open till", icon: FaCashRegister, to: "/pos/terminal" },
@@ -40,21 +41,6 @@ const QUICK_ACTIONS = [
   { label: "Low stock", icon: FaExclamationTriangle, to: "/inventory/low-stock" },
 ];
 
-const ChartTooltip = ({ active, payload }) => {
-  if (!active || !payload?.length) return null;
-  const row = payload[0].payload;
-  return (
-    <div className="border border-slate-200 bg-white px-3 py-2 text-[10px] shadow-lg">
-      <p className="mb-1 font-extrabold uppercase tracking-wide text-slate-700">{dayLabel(row.date)}</p>
-      <div className="flex items-center gap-2">
-        <span className="h-2 w-2 shrink-0 bg-[#0B3B2E]" />
-        <span className="text-slate-500">Takings</span>
-        <span className="ml-auto font-bold text-slate-900">{kes(row.total)}</span>
-      </div>
-      <p className="mt-0.5 text-slate-500">{plural(row.count, "sale")}</p>
-    </div>
-  );
-};
 
 // One labelled horizontal bar, one line: label · note on the left, figure on the right, the bar under it.
 const BarRow = ({ label, note, value, max }) => (
@@ -175,25 +161,9 @@ const InventoryDashboard = () => {
                 ))}
               </div>
               <div className="h-48 min-h-[96px] px-2 pt-2 xl:h-auto xl:flex-1">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={trend}
-                    barCategoryGap="30%"
-                    className="cursor-pointer [&_g]:outline-none"
-                    onClick={(state) => {
-                      const row = trend[Number(state?.activeTooltipIndex ?? NaN)];
-                      if (row) setDate(row.date);
-                    }}
-                  >
-                    <CartesianGrid stroke="#f1f5f9" vertical={false} />
-                    {/* marks the day whose figures are shown */}
-                    <ReferenceArea x1={date} x2={date} fill="#0B3B2E" fillOpacity={0.07} />
-                    <XAxis dataKey="date" tickFormatter={(v) => dayLabel(v, { weekday: "short", day: "2-digit" })} tick={{ fontSize: 10, fill: "#64748b" }} axisLine={{ stroke: "#cbd5e1" }} tickLine={false} height={20} />
-                    <YAxis tickFormatter={shortKES} tick={{ fontSize: 10, fill: "#64748b" }} axisLine={false} tickLine={false} width={40} />
-                    <Tooltip content={<ChartTooltip />} cursor={{ fill: "#0B3B2E", fillOpacity: 0.025 }} />
-                    <Bar dataKey="total" name="Takings" fill="#0B3B2E" maxBarSize={40} isAnimationActive={false} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <Suspense fallback={null}>
+                  <InvTakingsChart trend={trend} date={date} onPick={setDate} dayLabel={dayLabel} kes={kes} plural={plural} />
+                </Suspense>
               </div>
             </DashboardCard>
 
