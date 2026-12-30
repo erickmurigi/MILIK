@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { currentTabCache, getTabCache } from "./useTabState";
 import { getDataVersion } from "../utils/dataVersion";
+import { onLiveChange } from "../utils/liveRefresh";
 
 // A list page's OWN rows, kept out of the shared Redux slices.
 //
@@ -113,6 +114,8 @@ export function usePagedList(namespace, params, fetchPage, { onError } = {}) {
   }, [key, prefix, remember]);
 
   useEffect(() => { load(); }, [load]);
+  // someone else saved something (utils/liveRefresh): the list on screen refetches quietly
+  useEffect(() => onLiveChange(() => load()), [load]);
   // cancel whatever is still loading when the page unmounts (tab switch)
   useEffect(() => () => abortRef.current?.abort(), []);
 

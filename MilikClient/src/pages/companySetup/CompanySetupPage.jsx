@@ -47,6 +47,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import { COMPANY_OPERATING_MODES, LIVE_MODULE_KEYS, MODULE_LABELS, hasCompanyModule, normalizeCompanyModules, normalizeCompanyOperatingMode } from "../../utils/companyModules";
 import { isCashbookAccount } from "../../utils/cashbookUtils";
 import { useConfirm } from "../../context/ConfirmContext";
+import TextArea from "../../components/common/TextArea";
 
 const PAYMENT_DRAFT_ID = "__new_mpesa_paybill__";
 const EMAIL_DRAFT_ID = "__new_email_profile__";
@@ -4644,14 +4645,11 @@ export default function CompanySetupPage() {
                     <span className="text-slate-400">{smsInfo.remaining} remaining</span>
                   </div>
                 </div>
-                <textarea
+                <TextArea minRows={5} maxRows={12} className="font-mono"
                   ref={smsBodyRef}
                   value={smsTemplateForm.messageBody}
                   onChange={(e) => setSmsTemplateForm((prev) => ({ ...prev, messageBody: e.target.value }))}
-                  rows={5}
-                  className="w-full resize-none border border-slate-300 bg-white px-3 py-2.5 font-mono text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                  placeholder="Write the SMS message here. Click any placeholder below to insert it at the cursor."
-                />
+                  placeholder="Write the SMS message here. Click any placeholder below to insert it at the cursor." />
               </div>
 
               {/* clickable placeholders */}
@@ -4756,14 +4754,11 @@ export default function CompanySetupPage() {
             {/* message body */}
             <div>
               <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-slate-500">Message Body</label>
-              <textarea
+              <TextArea minRows={8} maxRows={16} className="font-mono"
                 ref={emailBodyRef}
                 value={emailTemplateForm.messageBody}
                 onChange={(e) => setEmailTemplateForm((prev) => ({ ...prev, messageBody: e.target.value }))}
-                rows={8}
-                className="w-full resize-none border border-slate-300 bg-white px-3 py-2.5 font-mono text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-                placeholder="Write the email body here. Click any placeholder below to insert it at the cursor."
-              />
+                placeholder="Write the email body here. Click any placeholder below to insert it at the cursor." />
             </div>
 
             {/* clickable placeholders */}
@@ -5273,12 +5268,10 @@ export default function CompanySetupPage() {
                 </div>
                 <div className="md:col-span-2">
                   <label className="text-xs font-bold text-slate-700">Private Key (PEM)</label>
-                  <textarea
-                    className="mt-1 h-20 w-full border border-slate-300 px-3 py-2 text-[11px] font-mono placeholder:font-sans placeholder:text-xs focus:border-[#0B3B2E] focus:outline-none"
+                  <TextArea minRows={4} maxRows={10} className="font-mono text-xs"
                     value={equityForm.privateKeyPem}
                     onChange={(e) => setEquityForm((p) => ({ ...p, privateKeyPem: e.target.value }))}
-                    placeholder={equityForm.hasPrivateKey ? "Leave blank to keep saved private key" : "-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"}
-                  />
+                    placeholder={equityForm.hasPrivateKey ? "Leave blank to keep saved private key" : "-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----"} />
                   <p className="mt-1 text-[10px] text-slate-400">Generated per Jenga's Security Guide; its matching public key must be uploaded to the JengaHQ portal. {equityForm.hasPrivateKey && "A private key is already saved."}</p>
                 </div>
               </div>

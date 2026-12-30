@@ -18,6 +18,12 @@ import { assertBranch } from "../services/posBranches.js";
 import { readCashier } from "../services/posPins.js";
 import { runInvTransaction } from "../services/stockLedger.js";
 import { postSessionVarianceLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import { dayStart } from "../services/inventoryScope.js";
+
+// A shift still open from an earlier day (EAT) was forgotten: nobody counted the drawer at closing time.
+// Its sales keep piling into yesterday's shift, so it's flagged everywhere until a manager closes it.
+export const todayStartEAT = () => dayStart(new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10));
+const isLeftOpen = (s, todayStart) => s?.status === "open" && s.openedAt && new Date(s.openedAt) < todayStart;
 
 export const listSessions = async (req, res, next) => {
   try {
@@ -36,6 +42,8 @@ export const listSessions = async (req, res, next) => {
     }
     const dayRange = dayRangeFilter({ from: req.query.from, to: req.query.to });
     if (dayRange) filter.openedAt = dayRange;
+    const todayStart = todayStartEAT();
+    if (req.query.leftOpen === "1") { filter.status = "open"; filter.openedAt = { ...(filter.openedAt || {}), $lt: todayStart }; }
 
     const limit = Math.min(Math.max(Number(req.query.limit || 30), 1), 1000);
     const page  = Math.max(Number(req.query.page || 1), 1);
@@ -58,6 +66,7 @@ export const listSessions = async (req, res, next) => {
         { $group: {
           _id: null,
           open: { $sum: { $cond: [{ $eq: ["$status", "open"] }, 1, 0] } },
+          leftOpen: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "open"] }, { $lt: ["$openedAt", todayStart] }] }, 1, 0] } },
           variance: { $sum: { $cond: [{ $eq: ["$status", "closed"] }, { $ifNull: ["$cashVariance", 0] }, 0] } },
           sales: { $sum: { $ifNull: ["$totalSales", 0] } },
         } },
@@ -74,10 +83,11 @@ export const listSessions = async (req, res, next) => {
     let liveSales = 0;
     for (const r of live) liveSales += r.totalSales;
     for (const ses of sessions) {
+      ses.leftOpen = isLeftOpen(ses, todayStart);
       const l = ses.status === "open" ? liveBy.get(String(ses._id)) : null;
       if (l) { ses.totalSales = round2(l.totalSales); ses.salesCount = l.salesCount; }
     }
-    const summary = { open: agg?.open || 0, variance: round2(agg?.variance || 0), sales: round2((agg?.sales || 0) + liveSales) };
+    const summary = { open: agg?.open || 0, leftOpen: agg?.leftOpen || 0, variance: round2(agg?.variance || 0), sales: round2((agg?.sales || 0) + liveSales) };
 
     res.json({ success: true, data: sessions, total, page, pages: Math.ceil(total / limit), summary });
   } catch (err) { next(err); }
@@ -115,8 +125,9 @@ export const getActiveSession = async (req, res, next) => {
     const session = await POSSession.findOne(filter)
       .populate("till",     "name")
       .populate("location", "name type")
-      .populate("openedBy", "name username")
+      .populate("openedBy", "name username surname otherNames")
       .lean();
+    if (session) session.leftOpen = isLeftOpen(session, todayStartEAT());
 
     res.json({ success: true, data: session || null });
   } catch (err) { next(err); }

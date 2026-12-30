@@ -24,6 +24,7 @@ import { inputClass, labelClass } from "../../utils/formStyles";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { CollectionStatusChip, ReasonModal } from "./SaleDepositOnly";
 import { COLLECTION_STATUS_LABEL, commissionOutstanding, isDepositOnlyCommission } from "./SaleProjectShared";
+import TextArea from "../../components/common/TextArea";
 
 // The company's own agency commission for selling on an owner's behalf — structurally parallel to
 // Broker Commissions but simpler: no WHT, and no manual approve/pay/reverse action exists, since this
@@ -242,7 +243,7 @@ function AgencyPayoutModal({ commission, cashbookOptions, saving, onClose, onSub
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className={inputClass} />
+          <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
         </div>
       </div>
     </Modal>

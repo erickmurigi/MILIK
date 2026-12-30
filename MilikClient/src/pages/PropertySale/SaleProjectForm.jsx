@@ -13,6 +13,7 @@ import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
 import useSaleFormOptions, { keepSavedOption, agentLabel as agentOptionLabel, ownerLabel as ownerOptionLabel, advocateLabel as advocateOptionLabel } from "../../hooks/useSaleFormOptions";
 import { errorMessage, useProjectInvalidate } from "./SaleProjectShared";
 import { Section, Toggle, LockNote, Required, labelClass, inputClass, hintClass } from "./saleFormUi";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit project — a full page (it outgrew the modal). The one decision that drives every posting on
 // the project — how it sells and who takes the buyers' money — sits in its own section, and is fixed once
@@ -179,7 +180,7 @@ function ProjectForm({ project, biz }) {
             </div>
             <div className="col-span-2">
               <label className={labelClass}>Description</label>
-              <input value={form.description} onChange={set("description")} className={inputClass} placeholder="Shown on the project page and listings" />
+              <TextArea value={form.description} onChange={set("description")} placeholder="Shown on the project page and listings" />
             </div>
           </div>
         </Section>
@@ -333,7 +334,7 @@ function ProjectForm({ project, biz }) {
           <div className="grid gap-2 md:grid-cols-2">
             <div>
               <label className={labelClass}>Internal Notes</label>
-              <textarea rows={3} value={form.notes} onChange={set("notes")} className="w-full border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20" />
+              <TextArea value={form.notes} onChange={set("notes")} />
             </div>
             <SalePhotosField photos={photos} hasRecord={Boolean(project)} />
           </div>

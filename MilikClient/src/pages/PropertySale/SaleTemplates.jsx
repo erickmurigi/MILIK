@@ -14,6 +14,7 @@ import { useTabState } from "../../hooks/useTabState";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportToExcel, printNow } from "./salePrint";
+import TextArea from "../../components/common/TextArea";
 
 const contextOptions = (T) => [
   { value: "buyer", label: T.saleBuyer },
@@ -388,17 +389,14 @@ export default function SaleTemplates() {
                   ))}
                 </div>
               </div>
-              <textarea
-                rows={form.channel === "sms" ? 4 : 7}
-                className={`${inputClass} font-mono`}
+              <TextArea minRows={form.channel === "sms" ? 4 : 7} maxRows={14} className="font-mono"
                 value={form.body}
                 onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
                 placeholder={
                   form.channel === "sms"
                     ? "Dear {buyerName}, …"
                     : "Dear {buyerName},\n\n…\n\nBest regards,\n{companyName}"
-                }
-              />
+                } />
               <p className="mt-1 text-[10px] text-slate-400">
                 Click a placeholder above to append it. Use &#123;curlyBrace&#125; syntax — substituted automatically when sending.
               </p>

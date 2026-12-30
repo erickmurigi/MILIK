@@ -15,6 +15,7 @@ import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import { printTabularList } from '../../utils/printKit';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_STYLE = {
   Draft:      'border-slate-200 bg-slate-50 text-slate-600',
@@ -128,7 +129,7 @@ function AdjustModal({ payslip, onClose, onSaved }) {
 
           <div className="mb-3">
             <label className="mb-1 block text-[10px] font-black uppercase tracking-widest text-slate-400">Adjustment Note</label>
-            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Performance bonus for Q2" className={`${inputCls} w-full`} />
+            <TextArea value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Performance bonus for Q2" />
           </div>
 
           {/* Preview */}
@@ -507,14 +508,11 @@ export default function PayrollPeriodDetail() {
               </div>
               <div>
                 <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Reason (optional)</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
                   value={reverseDialog.reason}
                   onChange={(e) => setReverseDialog((d) => ({ ...d, reason: e.target.value }))}
-                  placeholder="State the reason for reversal…"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-rose-400 resize-none"
-                />
+                  placeholder="State the reason for reversal…" />
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">

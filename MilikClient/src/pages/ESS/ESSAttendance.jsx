@@ -8,6 +8,7 @@ import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const fmtTime  = (d) => d ? new Date(d).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit' }) : '—';
 const fmtDuration = (mins) => {
@@ -123,13 +124,11 @@ export default function ESSAttendance() {
            'Not checked in today'}
         </div>
         {!checkedOut && (
-          <input
-            type="text"
+          <TextArea
             placeholder="Optional note (e.g. WFH, Site visit)"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, padding: '0.5rem 1rem', color: '#fff', width: '100%', maxWidth: 320, outline: 'none', fontSize: '0.85rem' }}
-          />
+            style={{ background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, padding: '0.5rem 1rem', color: '#fff', width: '100%', maxWidth: 320, outline: 'none', fontSize: '0.85rem' }} />
         )}
         {!checkedOut && (
           <button

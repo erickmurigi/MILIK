@@ -5,6 +5,7 @@ import SaleRecordPicker from "./SaleRecordPicker";
 import { useTerms } from "../../hooks/useTerm";
 
 import { ACTIVITY_TYPE_OPTIONS, OUTCOME_OPTIONS } from "./saleActivityForm";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
@@ -75,7 +76,7 @@ export default function SaleActivityFormModal({
 
           <div className="col-span-2">
             <label className={labelClass}>Notes</label>
-            <textarea rows={3} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={`${inputClass} h-auto py-1.5 resize-none`} />
+            <TextArea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
           </div>
           <div className="col-span-2">
             <label className={labelClass}>Next Action</label>

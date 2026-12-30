@@ -9,6 +9,7 @@ import Modal from "../../components/common/Modal";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
 import { todayISO } from "../../utils/dates";
+import TextArea from "../../components/common/TextArea";
 
 // Stable empty fallbacks, so memos keyed on them don't rerun every render
 const NO_ROWS = [];
@@ -178,7 +179,7 @@ const RecordOwnerPayoutModal = ({ ownerOptions, initialOwnerId = "", initialAmou
             </div>
             <div className="md:col-span-2">
               <label className={labelClass}>Notes</label>
-              <input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className={inputClass} />
+              <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
             </div>
           </div>
         </Section>

@@ -23,6 +23,7 @@ import { readCashier } from "../services/posPins.js";
 import { canSeeExpectedCash } from "../services/posBlindClose.js";
 import { assertBranch } from "../services/posBranches.js";
 import { attachPosEtims } from "../services/posEtims.js";
+import { creditOnSale, creditReturnedBySale } from "../services/posCredit.js";
 
 const BUILT_IN = new Set(["cash", "mpesa", "card", "credit"]);
 const EPS = 1e-9;
@@ -88,7 +89,8 @@ export const createReturn = async (req, res, next) => {
     }));
     const totalRefund = round2(priced.reduce((s, l) => s + l.lineTotal, 0));
     const totalVat = round2(priced.reduce((s, l) => s + l.vatAmount, 0));
-    const totalCost = round2(priced.filter((l) => l.restock).reduce((s, l) => s + l.qty * l.costPrice, 0));
+    // line by line, rounded the way each stock entry is, so the books match the stock records to the cent
+    const totalCost = round2(priced.filter((l) => l.restock).reduce((s, l) => s + round2(l.qty * l.costPrice), 0));
 
     // ── how the money goes back ─────────────────────────────────────────────────
     const byMethod = new Map();
@@ -111,19 +113,18 @@ export const createReturn = async (req, res, next) => {
       const bad = custom.find((m) => !ok.has(m));
       if (bad) throw createError(400, `Unknown refund method "${bad}"`);
     }
-    // Credit can only be taken off what this sale put on the customer's account.
+    // Credit can only be taken off what this sale still has on the customer's account: its credit part,
+    // less credit already taken back and what the customer has since paid (checked again in the transaction).
+    const creditLeft = async (doc, txn = null) => {
+      const back = (await creditReturnedBySale(business, [doc._id], txn)).get(String(doc._id)) || 0;
+      return round2(creditOnSale(doc) - back - Number(doc.creditPaid || 0));
+    };
+    const creditTooMuch = (left) => createError(400, left > 0.009
+      ? `Only KES ${left.toFixed(2)} of this sale is still owed on credit — refund the rest another way`
+      : creditOnSale(sale) > 0 ? "Nothing on this sale is still owed on credit — refund another way" : "This sale was not on credit — refund another way");
     if (byMethod.has("credit")) {
-      const creditOnSale = round2((sale.payments || []).filter((p) => p.method === "credit").reduce((s, p) => s + p.amount, 0));
-      const done = await POSReturn.aggregate([
-        { $match: { business: sale.business, sale: sale._id } },
-        { $unwind: "$refunds" },
-        { $match: { "refunds.method": "credit" } },
-        { $group: { _id: null, amount: { $sum: "$refunds.amount" } } },
-      ]);
-      const left = round2(creditOnSale - Number(done?.[0]?.amount || 0));
-      if (byMethod.get("credit") > left + 0.009) {
-        throw createError(400, left > 0 ? `Only KES ${left.toFixed(2)} of this sale is on credit` : "This sale was not on credit — refund another way");
-      }
+      const left = await creditLeft(sale);
+      if (byMethod.get("credit") > left + 0.009) throw creditTooMuch(left);
     }
     // Cash comes out of an open till.
     let till = null;
@@ -154,6 +155,10 @@ export const createReturn = async (req, res, next) => {
       }
       const doc = await POSSale.findOne({ _id: sale._id, business, status: "completed" }).session(txn);
       if (!doc) throw createError(400, "This sale was voided");
+      if (byMethod.has("credit")) {
+        const left = await creditLeft(doc, txn);
+        if (byMethod.get("credit") > left + 0.009) throw creditTooMuch(left);
+      }
       for (const l of priced) {
         const line = doc.lines.id(l.saleLine);
         const left = Number(line.qty) - Number(line.qtyReturned || 0);

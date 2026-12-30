@@ -16,6 +16,7 @@ import { inputClass, labelClass } from "../../utils/formStyles";
 import { useTerms } from "../../hooks/useTerm";
 import SaleRecordPicker from "./SaleRecordPicker";
 import SaleAdvocateTrustPosition from "./SaleAdvocateTrustPosition";
+import TextArea from "../../components/common/TextArea";
 
 const PAGE_SIZE = 50;
 
@@ -139,7 +140,7 @@ function RemitVoucherModal({ voucher, cashbookOptions, saving, onClose, onSubmit
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className={inputClass} />
+          <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
         </div>
       </div>
     </Modal>
@@ -201,7 +202,7 @@ function RemitMultipleModal({ vouchers, owner, cashbookOptions, saving, onClose,
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} className={inputClass} />
+          <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
         </div>
         <div>
           <div className={labelClass}>How this will be allocated (oldest due date first)</div>

@@ -150,6 +150,8 @@ const DEFINITIONS = [
   { resource: 'pos-pins',            moduleKey: 'inventory',        actions: ['manage'] },
   { resource: 'pos-sales',           moduleKey: 'inventory',        actions: ['view', 'export'] },
   { resource: 'pos-reports',         moduleKey: 'inventory',        actions: ['view'] },
+  // Credit customers: what they owe for sales put on credit at the till, and taking their payments
+  { resource: 'pos-credit',          moduleKey: 'inventory',        actions: ['view', 'receive', 'void'] },
 
   // ─── Communications ───────────────────────────────────────────────────────
   { resource: 'sms',                 moduleKey: null,               actions: ['view', 'send', 'manage'] },

@@ -96,6 +96,7 @@ const InvProductForm = ({ embedded = null }) => {
 
   const defaultMarkup = Number(posSettings?.defaultMarkupPercent || 0);
   const pricesIncludeVat = Boolean(posSettings?.pricesIncludeVat);
+  const marginTarget = Number(posSettings?.minMarginPercent ?? 10);
   const categoryOptions = useMemo(() => [{ value: "", label: "None" }, ...categories.map((c) => ({ value: c._id, label: c.name }))], [categories]);
   // the standard units plus the company's own (Inventory → Setup → Units)
   const { data: companyUnits } = useQuery({
@@ -219,8 +220,15 @@ const InvProductForm = ({ embedded = null }) => {
         <Row label="Cost">KES {fmtAmt(cost)}</Row>
         <div className="my-1 border-t border-slate-200" />
         <Row label="Profit" strong tone={profit < 0 ? "text-red-600" : "text-emerald-700"}>KES {fmtAmt(profit)}</Row>
-        <Row label="Margin" tone={margin !== null && margin < 0 ? "text-red-600" : ""}>{margin === null ? "-" : `${margin.toFixed(1)}%`}</Row>
+        <Row label="Margin" tone={margin !== null && margin < 0 ? "text-red-600" : margin !== null && cost > 0 && margin < marginTarget ? "text-amber-700" : ""}>{margin === null ? "-" : `${margin.toFixed(1)}%`}</Row>
         <Row label="Markup">{form.markup !== "" ? `${form.markup}%` : "-"}</Row>
+        {margin !== null && cost > 0 && price > 0 && (margin < 0 || (marginTarget > 0 && margin < marginTarget)) && (
+          <p role="alert" className={`mt-1 border px-1.5 py-1 text-[10px] font-semibold ${margin < 0 ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+            {margin < 0
+              ? `Below cost: every sale loses KES ${fmtAmt(-profit)}.`
+              : `Low margin: under your ${marginTarget}% target. It will show on the dashboard.`}
+          </p>
+        )}
         <p className="mt-1 text-[10px] text-slate-500">{pricesIncludeVat ? "Your till prices include VAT." : "Your till adds VAT on top of the price."} Change it in POS settings.</p>
       </Section>
       {isEdit && product?.trackStock !== false && (

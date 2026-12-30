@@ -29,7 +29,8 @@ import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch } from "./salePrint";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
-import { Required, labelClass, inputClass } from "./saleFormUi";
+import { Required, labelClass } from "./saleFormUi";
+import TextArea from "../../components/common/TextArea";
 
 const SOURCES      = ["walk_in", "referral", "online", "social_media", "agent", "cold_call", "other"];
 const KYC_STATUSES = ["pending", "verified", "rejected"];
@@ -116,7 +117,7 @@ function AssignBuyersModal({ selectedRows, agentFormOptions, saving, onAssign, o
         {needsReason && (
           <div>
             <label className={labelClass}>Reason for the change<Required /></label>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Agent left, rebalancing the team" className={inputClass} />
+            <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Agent left, rebalancing the team" />
             <p className="mt-1 text-[10px] text-slate-500">{owned.length} of these already belong to another {T.saleAgent.toLowerCase()}.</p>
           </div>
         )}

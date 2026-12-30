@@ -11,6 +11,7 @@ import { fmtDate } from '../../../utils/dates';
 import { revenueApi, apiError } from '../../../services/clientsBillingApi';
 import { StatusPill, Required, cell, cellLast, numCell, iconBtn, labelClass, inputClass, footerBtn, footerPrimary } from './BillingUi';
 import { fmtMonth, money, todayIso } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 const MilestoneModal = ({ schedule, onClose, onDone }) => {
   const [amount, setAmount] = useState('');
@@ -51,7 +52,7 @@ const MilestoneModal = ({ schedule, onClose, onDone }) => {
         </div>
         <div className="col-span-2">
           <label className={labelClass}>Milestone</label>
-          <input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Phase 1 go-live" maxLength={120} />
+          <TextArea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Phase 1 go-live" maxLength={120} />
         </div>
       </div>
     </Modal>

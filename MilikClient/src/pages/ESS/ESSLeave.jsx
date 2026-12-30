@@ -8,6 +8,7 @@ import { useStaleRows, STALE_BODY_CLASS } from '../../hooks/useStaleRows';
 import TableProgressBar from '../../components/common/TableProgressBar';
 import './ESS.css';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_BADGE = {
   Pending:   'ess-badge-yellow',
@@ -278,12 +279,10 @@ export default function ESSLeave() {
 
                   <div className="ess-form-group">
                     <label>Reason (optional)</label>
-                    <textarea
-                      rows={3}
+                    <TextArea
                       value={form.reason}
                       onChange={set('reason')}
-                      placeholder="Briefly describe the reason for leave"
-                    />
+                      placeholder="Briefly describe the reason for leave" />
                   </div>
                 </div>
               </div>

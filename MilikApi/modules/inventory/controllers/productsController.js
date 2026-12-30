@@ -13,6 +13,7 @@ import {
 import { getMultiLocationBalances, getMultiProductBalances, getProductTotals, runInvTransaction, ensureBusinessSeeded, companyOnHand } from "../services/stockLedger.js";
 import { postCostRevaluationLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { andInto, productSearchFilter } from "../services/inventorySearch.js";
+import { marginSettings, marginFilter, marginFlag, marginCounts } from "../services/margins.js";
 
 
 // The selling/buying extras shared by create and update. Only keys present in the body are returned.
@@ -55,12 +56,16 @@ export const listProducts = async (req, res, next) => {
     }
     // substring, every word must match (name / SKU / barcode / description) - $text only found whole words
     andInto(filter, productSearchFilter(req.query.search));
+    // margin alerts are judged with the company's VAT pricing and target, so read them once per request
+    const wantsMargins = req.query.summary === "1" || req.query.margin || req.query.withMargin === "1";
+    const margins = wantsMargins ? await marginSettings(business) : null;
+    andInto(filter, req.query.margin ? marginFilter(String(req.query.margin), margins) : null);
 
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 1000);
     const page = Math.max(Number(req.query.page || 1), 1);
     const skip = (page - 1) * limit;
 
-    const [products, total, summary] = await Promise.all([
+    const [products, total, summary, marginAlerts] = await Promise.all([
       InvProduct.find(filter)
         .populate("category", "name")
         .sort({ name: 1, _id: 1 })
@@ -69,7 +74,10 @@ export const listProducts = async (req, res, next) => {
         .lean(),
       InvProduct.countDocuments(filter),
       req.query.summary === "1" ? productListSummary(business, filter) : null,
+      // toolbar margin counts cover the whole catalogue (not this filter), so the tags read the same on every view
+      req.query.summary === "1" ? marginCounts(InvProduct, { business: new mongoose.Types.ObjectId(String(business)) }, margins) : undefined,
     ]);
+    if (margins) for (const p of products) p.marginFlag = marginFlag(p, margins);
 
     // Attach stock on hand: the balance at one location when ?location= is given, otherwise (?withStock=true) the total
     // across every location - the same figure the low-stock report compares with the reorder level.
@@ -88,7 +96,11 @@ export const listProducts = async (req, res, next) => {
       }
     }
 
-    res.json({ success: true, data: products, total, page, pages: Math.ceil(total / limit), summary });
+    res.json({
+      success: true, data: products, total, page, pages: Math.ceil(total / limit),
+      summary: summary && { ...summary, marginAlerts, pricesIncludeVat: margins?.pricesIncludeVat },
+      margins: margins || undefined,
+    });
   } catch (err) {
     next(err);
   }

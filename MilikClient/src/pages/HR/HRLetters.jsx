@@ -20,6 +20,7 @@ import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_STYLE = {
   draft:   'bg-slate-100 text-slate-600',
@@ -160,12 +161,9 @@ function ComposeModal({ employees, letterMeta, onClose, onCreate }) {
                     {f.label}{f.required && <span className="text-red-500 ml-0.5">*</span>}
                   </label>
                   {f.type === 'textarea' ? (
-                    <textarea
-                      rows={3}
+                    <TextArea
                       value={fields[f.key] ?? (f.default || '')}
-                      onChange={(e) => setFields((p) => ({ ...p, [f.key]: e.target.value }))}
-                      className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 resize-none"
-                    />
+                      onChange={(e) => setFields((p) => ({ ...p, [f.key]: e.target.value }))} />
                   ) : f.type === 'select' ? (
                     <AppSelect
                       value={fields[f.key] ?? (f.default || '')}
@@ -615,14 +613,11 @@ export default function HRLetters() {
               <div className="text-xs font-black text-slate-700 truncate">{selected?.subject}</div>
               <div>
                 <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Reason (optional)</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   autoFocus
                   value={revokeDialog.reason}
                   onChange={(e) => setRevokeDialog((d) => ({ ...d, reason: e.target.value }))}
-                  placeholder="State the reason for revoking…"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-rose-400 resize-none"
-                />
+                  placeholder="State the reason for revoking…" />
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">

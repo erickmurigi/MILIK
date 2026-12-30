@@ -12,6 +12,7 @@ import {
   getEffectivePermissionValue,
 } from "../../utils/accessMatrix";
 import { MODULE_KEY_MAP } from "../../utils/userProfileAssignment";
+import TextArea from "../../components/common/TextArea";
 
 const sectionCount = (permissions = {}, items = []) =>
   items.reduce((count, item) => count + (permissions?.[item.resource]?.[item.action] ? 1 : 0), 0);
@@ -86,12 +87,10 @@ const RoleEditor = ({ role, currentCompany, onClose, onSaved }) => {
           </div>
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Description</label>
-            <input
-              className="w-full border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+            <TextArea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Optional internal note"
-            />
+              placeholder="Optional internal note" />
           </div>
         </div>
 

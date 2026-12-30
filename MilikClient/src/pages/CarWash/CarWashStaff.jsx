@@ -21,6 +21,7 @@ import { fmtDate } from "../../utils/dates";
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const GRN = "#0B3B2E";
 const emptyForm = { name: "", phone: "", role: "", startDate: "", active: true, branch: "", commissionEligible: true };
@@ -117,7 +118,7 @@ const SavingsPayoutModal = ({ staff, balance, cashbooks, onClose, onSuccess }) =
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Annual savings payout…" />
+          <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Annual savings payout…" />
         </div>
       </form>
     </Modal>
@@ -245,15 +246,15 @@ const WalletDrawer = ({ row, cashbooks, onPayoutSuccess }) => {
 // ─── Main component ───────────────────────────────────────────────────────────
 const CarWashStaff = () => {
   const queryClient = useQueryClient();
-  const [form, setForm]         = useState(emptyForm);
-  const [editingId, setEditingId] = useState("");
+  const [form, setForm]         = useTabState("/carwash/staff:form", emptyForm);
+  const [editingId, setEditingId] = useTabState("/carwash/staff:editingId", "");
   const [filters, setFilters]   = useTabState("/carwash/staff:filters", { search: "", status: "" });
   const setFilter = (key) => (e) => setFilters((prev) => ({ ...prev, [key]: e.target.value }));
   const [appliedFilters, setAppliedFilters] = useTabState("/carwash/staff:appliedFilters", { search: "", status: "" });
   const [expandedIds, setExpandedIds] = useState([]);
   const [page, setPage]         = useTabState("/carwash/staff:page", 1);
   const [pageSize, setPageSize] = useTabState("/carwash/staff:pageSize", DEFAULT_PAGE_SIZE);
-  const [showModal, setShowModal] = useState(false);
+  const [showModal, setShowModal] = useTabState("/carwash/staff:showModal", false);
   const canManage = useCarWashPermission("carwash-staff", "manage");
 
   const staffQueryKey = ["cw-staff", appliedFilters, page, pageSize];

@@ -34,6 +34,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
+import TextArea from "../../components/common/TextArea";
 
 // ── Apply Leave Modal ─────────────────────────────────────────────────────────
 function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) {
@@ -113,10 +114,8 @@ function ApplyLeaveModal({ employees = [], leaveTypes = [], onClose, onSaved }) 
 
           <div>
             <label className="mb-0.5 block text-xs font-semibold text-slate-700">Reason</label>
-            <textarea value={form.reason} onChange={set('reason')} rows={2}
-              className="w-full rounded border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20 resize-none"
-              placeholder="Optional reason for leave..."
-            />
+            <TextArea value={form.reason} onChange={set('reason')}
+              placeholder="Optional reason for leave..." />
           </div>
 
           <div className="flex justify-end gap-2 pt-1">

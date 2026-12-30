@@ -19,6 +19,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money } from "./salePrint";
+import TextArea from "../../components/common/TextArea";
 
 // Agency commission on deposit-only deals is earned when the buyer's deposit completes and is then OWED
 // by the payer (the project's owner record — e.g. a programme like Boma Yangu). The payer settles later,
@@ -329,7 +330,7 @@ function RecordPaymentModal({ biz, owners, ownerOptions, cashbookOptions, initia
           </div>
           <div className="col-span-2 md:col-span-4">
             <label className={labelClass}>Notes</label>
-            <input value={form.notes} onChange={(e) => set("notes")(e.target.value)} className={inputClass} placeholder="e.g. covers March batch per remittance advice" />
+            <TextArea value={form.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="e.g. covers March batch per remittance advice" />
           </div>
         </div>
         <MatchPicker biz={biz} owner={form.owner} budget={gross} mode={mode} setMode={setMode} amounts={amounts} setAmounts={setAmounts} allowOnAccount />
@@ -416,7 +417,7 @@ function VoidModal({ receipt, onClose, onSaved }) {
         This reverses the {fmtKES(receipt.amountReceived)} received from {receipt.owner?.fullName || "the payer"} and puts every commission it covered back to owed.
       </p>
       <label className={labelClass}>Reason<Required /></label>
-      <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} autoFocus className="w-full border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-[#0B3B2E]" />
+      <TextArea value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
     </Modal>
   );
 }

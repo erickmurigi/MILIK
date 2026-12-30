@@ -9,34 +9,43 @@ import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
 import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
+import TextArea from "../../components/common/TextArea";
+import { useTabState } from "../../hooks/useTabState";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
+
+const NS = "/carwash/commissions/rules";
 
 const fmtSvc = (svc, fallback = "—") => svc ? (svc.category ? `${svc.category} — ${svc.name}` : svc.name) : fallback;
 const emptyRule = { name: "", service: "", staff: "", commissionType: "fixed", rate: "", priority: 0, active: true, notes: "" };
 
 // ─── Rule-edit modal — owns its own form state so keystrokes don't re-render the
 // rules table behind it ─────────────────────────────────────────────────────────
+// What was typed is kept as a draft (tab switch / refresh) until it is saved or cancelled.
 const RuleModal = ({ editId, initialForm, services, staff, canManage, onSave, onClose }) => {
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm, draft] = useDraftState(`${NS}:form:${editId || "new"}`, initialForm);
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
+  const close = () => { draft.clear(); onClose(); };
 
   const save = async (e) => {
     e.preventDefault();
-    await onSave(form);
+    if (await onSave(form)) draft.clear();
   };
 
   return (
     <Modal
       title={editId ? "Edit Commission Rule" : "New Commission Rule"}
       subtitle="Rules are matched by specificity: staff + service beats staff-only or service-only."
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
-          <button type="button" onClick={onClose} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
+          <button type="button" onClick={close} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
           {canManage && <button type="submit" form="cw-rule-form" className="inline-flex items-center gap-1.5 bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127]"><FaSave /> Save Rule</button>}
         </>
       }
     >
       <form id="cw-rule-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+        <DraftNotice draft={draft} className="sm:col-span-2" />
         <div className="sm:col-span-2">
           <label className={labelClass}>Rule Name *</label>
           <input className={inputClass} value={form.name} onChange={(e) => set("name", e.target.value)} required />
@@ -102,7 +111,7 @@ const RuleModal = ({ editId, initialForm, services, staff, canManage, onSave, on
         </div>
         <div className="sm:col-span-2">
           <label className={labelClass}>Notes</label>
-          <textarea className="min-h-16 w-full border border-slate-300 px-2 py-2 text-sm focus:border-[#0B3B2E] focus:outline-none" value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+          <TextArea value={form.notes} onChange={(e) => set("notes", e.target.value)} />
         </div>
       </form>
     </Modal>
@@ -113,9 +122,10 @@ const CarWashCommissionRules = () => {
   const queryClient = useQueryClient();
   const canManage = useCarWashPermission("carwash-commissions", "manage");
 
-  const [editInitialForm, setEditInitialForm] = useState(emptyRule);
-  const [editId, setEditId]     = useState("");
-  const [showModal, setShowModal] = useState(false);
+  // which rule form is open is tab memory: coming back to the tab reopens it with the draft
+  const [editInitialForm, setEditInitialForm] = useTabState(`${NS}:initial`, emptyRule);
+  const [editId, setEditId]     = useTabState(`${NS}:editId`, "");
+  const [showModal, setShowModal] = useTabState(`${NS}:open`, false);
 
   const { data: rulesRaw, isLoading: loading, refetch } = useQuery({
     queryKey: ["cw-commission-rules"],
@@ -178,8 +188,10 @@ const CarWashCommissionRules = () => {
       setShowModal(false);
       queryClient.invalidateQueries({ queryKey: ["cw-commission-rules"] });
       toast.success("Commission rule saved");
+      return true;
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to save rule");
+      return false;
     }
   };
 

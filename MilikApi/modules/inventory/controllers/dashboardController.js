@@ -9,6 +9,8 @@ import InvStockLevel from "../models/InvStockLevel.js";
 import { resolveActiveBusinessId, dayStart, dayEnd } from "../services/inventoryScope.js";
 import { ensureBusinessSeeded } from "../services/stockLedger.js";
 import { expiringSummary } from "./batchesController.js";
+import { marginSettings, marginCounts } from "../services/margins.js";
+import { todayStartEAT } from "./posSessionController.js";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ymd = (d) => new Date(d.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10); // EAT calendar day
@@ -50,6 +52,10 @@ export const getDashboard = async (req, res, next) => {
     const weekStart = new Date(start.getTime() - 6 * 24 * 3600 * 1000);
     await ensureBusinessSeeded(business);
     const expiringP = expiringSummary(business, 30).catch(() => ({ count: 0, value: 0, expired: 0 })); // batch-tracked stock expired / expiring within 30 days
+    // products selling below cost / under the company's target margin (Products → Margin filter)
+    // shifts still open from an earlier day: nobody closed the till
+    const leftOpenP = POSSession.countDocuments({ business: biz, status: "open", openedAt: { $lt: todayStartEAT() } }).catch(() => 0);
+    const marginsP = marginSettings(business).then((s) => marginCounts(InvProduct, { business: biz }, s)).catch(() => ({ belowCost: 0, low: 0, target: 0 }));
 
     const completedToday = { business: biz, status: "completed", createdAt: { $gte: start, $lt: end } };
     const [
@@ -108,7 +114,7 @@ export const getDashboard = async (req, res, next) => {
       ]),
     ]);
 
-    const expiring = await expiringP;
+    const [expiring, margins, leftOpenSessions] = await Promise.all([expiringP, marginsP, leftOpenP]);
     const trendMap = new Map(trend.map((t) => [t._id, t]));
     const days = Array.from({ length: 7 }, (_, i) => {
       const d = ymd(new Date(weekStart.getTime() + i * 24 * 3600 * 1000 + 12 * 3600 * 1000));
@@ -141,6 +147,7 @@ export const getDashboard = async (req, res, next) => {
         trend: days,
         counts: {
           openSessions,
+          leftOpenSessions,
           openPurchaseOrders: poCounts[0]?.count || 0,
           openPurchaseValue: round2(poCounts[0]?.value),
           inTransit,
@@ -150,6 +157,7 @@ export const getDashboard = async (req, res, next) => {
         stockValue: round2(stock[0]?.value),
         inTransitValue: round2(transit?.value),
         expiring,
+        margins,
         recentSales: recent,
       },
     });

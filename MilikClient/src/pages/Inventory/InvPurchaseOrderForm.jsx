@@ -92,7 +92,8 @@ const InvPurchaseOrderForm = () => {
   if (!isEdit && !form.location && locationOptions.length === 1) setForm((f) => ({ ...f, location: locationOptions[0].value }));
 
   const supplier = suppliers.find((s) => s._id === form.supplier) || null;
-  const productOptions = useMemo(() => products.map((p) => {
+  // services keep no stock, so they are never received on an order
+  const productOptions = useMemo(() => products.filter((p) => p.trackStock !== false).map((p) => {
     const mine = form.supplier && String(p.preferredSupplier || "") === form.supplier;
     return { value: p._id, label: `${p.name}${p.sku ? ` · ${p.sku}` : ""}${mine ? " ★" : ""}` };
   }), [products, form.supplier]);

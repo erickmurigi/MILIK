@@ -46,3 +46,9 @@ export const useConfirm = () => {
   if (!ctx) throw new Error("useConfirm must be used within ConfirmProvider");
   return ctx;
 };
+
+/** Like useConfirm, but outside a provider it falls back to the browser's confirm (shared shells use it). */
+export const useConfirmOrNative = () => {
+  const ctx = useContext(ConfirmContext);
+  return ctx || ((opts = {}) => Promise.resolve(window.confirm(opts.message || opts.title || "Are you sure?")));
+};

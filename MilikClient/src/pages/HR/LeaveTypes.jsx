@@ -12,6 +12,7 @@ import MilikConfirmDialog from '../../components/Modals/MilikConfirmDialog';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const BLANK = {
   name: '', code: '', description: '', daysPerYear: 21, maxCarryover: 5,
@@ -81,7 +82,7 @@ function LeaveTypeForm({ initial = BLANK, onSave, onCancel, saving }) {
         </div>
         <div className="sm:col-span-2">
           <label className="mb-0.5 block text-xs font-semibold text-slate-700">Description</label>
-          <input value={f.description} onChange={set('description')} className={inputCls} placeholder="Optional" />
+          <TextArea value={f.description} onChange={set('description')} placeholder="Optional" />
         </div>
       </div>
 

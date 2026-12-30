@@ -52,13 +52,13 @@ import useApprovalGuard from "../../hooks/useApprovalGuard";
 import SalePaymentCollectionFields from "./SalePaymentCollectionFields";
 import { collectionProblem, useCollectionRuleDefault } from "./saleCollectionRule";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
 // SaleActivityFormModal.jsx / AppSelect.jsx's label and selected-value weight).
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
-const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 const REFERENCE_REQUIRED_METHODS = ["mpesa", "bank_transfer", "cheque"];
 
@@ -225,7 +225,7 @@ function CancelDealModal({ deal, actionKey, onClose, onConfirm }) {
         </label>
       </div>
       <label className={labelClass}>Reason for Cancellation</label>
-      <textarea rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder={`Optional — e.g. ${T.saleBuyer.toLowerCase()} withdrew, financing fell through…`} className="w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-rose-500 focus:ring-1 focus:ring-rose-500/20" />
+      <TextArea value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder={`Optional — e.g. ${T.saleBuyer.toLowerCase()} withdrew, financing fell through…`} />
     </Modal>
   );
 }
@@ -257,7 +257,7 @@ function CloseDealModal({ deal, cashbookOptions, actionKey, onClose, onConfirm }
         </div>
         <div className="md:col-span-2">
           <label className={labelClass}>Handover Notes</label>
-          <textarea rows={2} value={closeForm.handoverNotes} onChange={(e) => setCloseForm((p) => ({ ...p, handoverNotes: e.target.value }))} className={textareaClass} />
+          <TextArea value={closeForm.handoverNotes} onChange={(e) => setCloseForm((p) => ({ ...p, handoverNotes: e.target.value }))} />
         </div>
         <div className="md:col-span-2 border-t border-slate-100 pt-3">
           <div className="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-500">Stamp Duty / Transfer Costs (Optional)</div>
@@ -454,7 +454,7 @@ function RecordPaymentModal({ deal, saving, cashbookOptions, useAdvocates, advoc
         </div>
         <div className="md:col-span-2">
           <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={payForm.notes} onChange={(e) => setPayForm((f) => ({ ...f, notes: e.target.value }))} className={textareaClass} />
+          <TextArea value={payForm.notes} onChange={(e) => setPayForm((f) => ({ ...f, notes: e.target.value }))} />
         </div>
       </div>
     </Modal>

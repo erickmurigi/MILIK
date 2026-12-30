@@ -18,6 +18,7 @@ import {
   money, humanize, useClientLookup, useClientsAccess, printReport,
   cell, cellLast, numCell, iconBtn, iconBtnDanger, inputClass, labelClass, footerBtn, footerPrimary,
 } from './clientHelpers';
+import TextArea from "../common/TextArea";
 
 // Small paged-fetch hook for the panels (each keeps its own state; lists are
 // short and change often, so no cross-mount cache here).
@@ -278,7 +279,7 @@ export const PromiseModal = ({ clientId: fixedClientId = '', onClose, onDone }) 
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+          <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
         </div>
         <div className="col-span-2">
           <p className={labelClass}>Covers invoices <span className="font-normal text-slate-500">(none ticked = all open invoices)</span></p>

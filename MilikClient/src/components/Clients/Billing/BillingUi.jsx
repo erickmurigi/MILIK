@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { FaCheckCircle, FaExclamationTriangle, FaRegCircle } from 'react-icons/fa';
 import Modal from '../../common/Modal';
 import { BILLING_TONES } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 // ─── Form classes (AddLandlord.jsx standard) ─────────────────────────────────
 export const labelClass = 'mb-1 block text-xs font-bold text-slate-900';
@@ -124,7 +125,7 @@ export const ReasonModal = ({ title, message, confirmLabel = 'Confirm', danger =
       {withReason && (
         <>
           <label className={labelClass}>Reason{required && <Required />}</label>
-          <textarea autoFocus rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being done?" />
+          <TextArea autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being done?" />
         </>
       )}
     </Modal>

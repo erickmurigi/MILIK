@@ -3,6 +3,7 @@ import { FaPlus, FaTrash } from "react-icons/fa";
 import { fmtKES } from "../../services/propertySaleApi";
 import { labelClass, inputClass, round2, FREQUENCY_OPTIONS, DEPOSIT_MODE_OPTIONS } from "./saleScheduleRules";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import TextArea from "../../components/common/TextArea";
 
 // Compact, editable rows (one header row, thin h-7 input rows) — a generated even-split rarely matches a
 // real negotiated schedule exactly, so every row stays editable and rows can be added/removed freely.
@@ -30,7 +31,7 @@ export function ScheduleRowsEditor({ items, setItems, agreedPrice }) {
                   <CurrencyInput prefix={null} value={item.expectedAmount} onChange={(e) => setItems((prev) => prev.map((x, i) => i === idx ? { ...x, expectedAmount: e.target.value } : x))} inputClassName={`${inputClass} font-mono font-normal`} />
                 </td>
                 <td className="px-2 py-1">
-                  <input type="text" value={item.description} onChange={(e) => setItems((prev) => prev.map((x, i) => i === idx ? { ...x, description: e.target.value } : x))} className={`${inputClass} font-normal`} placeholder={`Installment ${idx + 1}`} />
+                  <TextArea value={item.description} onChange={(e) => setItems((prev) => prev.map((x, i) => i === idx ? { ...x, description: e.target.value } : x))} placeholder={`Installment ${idx + 1}`} maxRows={3} />
                 </td>
                 <td className="px-2 py-1">
                   <button type="button" onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))} className="flex h-7 w-7 items-center justify-center border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100">

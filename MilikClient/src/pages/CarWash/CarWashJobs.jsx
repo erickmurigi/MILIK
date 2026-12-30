@@ -357,10 +357,11 @@ const CarWashJobs = () => {
     });
     return defs;
   }, [settingsAndBranch]);
-  const [paymentForm, setPaymentForm] = useState(emptyPaymentForm);
+  // the payment pop-up comes back as it was left after a tab switch (tab memory); a refresh keeps the draft
+  const [paymentForm, setPaymentForm] = useTabState("/carwash/jobs:paymentForm", emptyPaymentForm);
   const [filters, setFilters] = useTabState("/carwash/jobs:filters", () => filtersFromUrl(location.search));
   const [appliedFilters, setAppliedFilters] = useTabState("/carwash/jobs:appliedFilters", () => filtersFromUrl(location.search));
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useTabState("/carwash/jobs:showPaymentModal", false);
   const [paymentJobPaidSoFar, setPaymentJobPaidSoFar] = useState(0);
   const [plateCredit, setPlateCredit] = useState(null); // { creditBalance, credits, customer }
   const [applyCredit, setApplyCredit] = useState(false);
@@ -415,7 +416,7 @@ const CarWashJobs = () => {
       return o && j.status === o.from ? { ...j, status: o.to } : j;
     });
   }, [jobRows, statusOverrides]);
-  const [modalUnpaidJobs, setModalUnpaidJobs] = useState([]);
+  const [modalUnpaidJobs, setModalUnpaidJobs] = useTabState("/carwash/jobs:modalUnpaidJobs", []);
   const [smsTarget, setSmsTarget] = useState(null);
   const [smsBody, setSmsBody] = useState("");
   const [smsSending, setSmsSending] = useState(false);

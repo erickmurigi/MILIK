@@ -17,8 +17,9 @@ import { round2, PAYMENT_PLAN_OPTIONS, PAYMENT_PLAN_LABEL, blankScheduleGenerato
 import { SchedulePreviewSection } from "./SaleScheduleGenerator";
 import TierListEditor from "./TierListEditor";
 import ChargesEditor from "./ChargesEditor";
-import { Section, Field, Check, SummaryRow, SideNote, PageMessage, inputClass, textareaClass, footerBtn, footerPrimary } from "./saleFormUi";
+import { Section, Field, Check, SummaryRow, SideNote, PageMessage, inputClass, footerBtn, footerPrimary } from "./saleFormUi";
 import { kes, dateInput, idOf } from "./saleFormHelpers";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit sale (deal) — a full page (it outgrew the modal). Routes: /sale/deals/new and /sale/deals/:id/edit.
 // "Convert offer to sale" opens /sale/deals/new with navigate(path, { state: { offerId, returnTo } }): the unit and
@@ -441,7 +442,7 @@ function DealForm({ deal, offer, initial, biz, returnTo }) {
       </Section>
 
       <Section title="Notes">
-        <textarea rows={3} value={form.notes} onChange={set("notes")} className={textareaClass} placeholder={`Printed on the sale agreement under Additional Notes.`} />
+        <TextArea value={form.notes} onChange={set("notes")} placeholder={`Printed on the sale agreement under Additional Notes.`} />
       </Section>
     </FormPage>
   );

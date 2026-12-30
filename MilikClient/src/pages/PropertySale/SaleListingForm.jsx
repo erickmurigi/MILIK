@@ -18,9 +18,10 @@ import { SIZE_UNIT_OPTIONS, STATUS_LABEL } from "../../utils/saleListingConstant
 import { blankListingForm, listingFormFromRow } from "../../utils/saleListingForm";
 import {
   Section, Field, Check, SummaryRow, SideNote, PageMessage,
-  inputClass, textareaClass, footerBtn, footerPrimary,
+  inputClass, footerBtn, footerPrimary,
 } from "./saleFormUi";
 import { kes } from "./saleFormHelpers";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit listing or project unit — a full page (it outgrew the modal).
 // Routes: /sale/listings/new and /sale/listings/:id/edit.
@@ -310,10 +311,10 @@ function ListingForm({ listing, project, biz, returnTo }) {
               </Field>
             )}
             <Field label="Description" hint="Shown to buyers on the listing sheet.">
-              <textarea rows={3} value={form.description} onChange={set("description")} className={textareaClass} />
+              <TextArea value={form.description} onChange={set("description")} />
             </Field>
             <Field label="Internal notes" hint="Staff only.">
-              <textarea rows={3} value={form.notes} onChange={set("notes")} className={textareaClass} />
+              <TextArea value={form.notes} onChange={set("notes")} />
             </Field>
           </div>
         </Section>

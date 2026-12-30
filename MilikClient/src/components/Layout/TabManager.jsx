@@ -12,6 +12,7 @@ import {
   withoutOtherTabs, withoutTab, withoutTabsToRight, withPinned, withRoute,
 } from '../../utils/workspaceTabsStore';
 import { confirmLeave, dirtyPaths as listDirtyPaths, isDirty, subscribe as subscribeDirty } from '../../utils/unsavedChanges';
+import { pathHasDraft } from '../../utils/draftStore';
 import TabContextMenu from './TabContextMenu';
 import TabOverflowMenu from './TabOverflowMenu';
 import { getPageTitle, resolveRouteTitle } from '../../utils/tabRouteNames';
@@ -139,7 +140,8 @@ const TabManager = ({ darkMode }) => {
     const state = getCompanyTabs(companyId);
     const activeId = activeTabIdOf(state, currentWorkspace);
     if (tab.id === activeId && tabHref(tab, currentWorkspace) === location.pathname + location.search) return;
-    if (tab.id !== activeId && isDirty(location.pathname) && !(await confirmLeave([location.pathname]))) return;
+    // a page that keeps a draft loses nothing on a tab switch, so only pages without one ask
+    if (tab.id !== activeId && isDirty(location.pathname) && !pathHasDraft(location.pathname) && !(await confirmLeave([location.pathname]))) return;
     updateCompanyTabs(companyId, (s) => withActiveTab(s, currentWorkspace, tab.id)); // highlight now
     go(tabHref(tab, currentWorkspace));
   }, [companyId, currentWorkspace, location.pathname, location.search, go]);

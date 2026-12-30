@@ -48,6 +48,10 @@ const InvStockValuation = () => {
   const totalValue = useMemo(() => rows.reduce((s, r) => s + Number(r.totalValue || 0), 0), [rows]);
   const transitValue = useMemo(() => rows.reduce((s, r) => s + (r.inTransit ? Number(r.totalValue || 0) : 0), 0), [rows]);
   const productCount = useMemo(() => new Set(rows.map((r) => String(r.product?._id))).size, [rows]);
+  // Stock vs books — sent only for the whole company: the stock must equal the Inventory account (1300)
+  const booksValue = data?.booksValue;
+  const booksDiff = Number(data?.booksDifference || 0);
+  const booksOff = booksValue !== undefined && Math.abs(booksDiff) >= 1;
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
 
   const renderRow = useCallback((r) => (
@@ -80,7 +84,10 @@ const InvStockValuation = () => {
     subtitle: "Stock on hand × average cost",
     company,
     filters: [["Location", locationOptions.find((o) => o.value === location)?.label || "All locations"], ["Search", search]],
-    summaryItems: [["Stock value", `KES ${fmtAmt(totalValue)}`], ...(transitValue ? [["Of which in transit", `KES ${fmtAmt(transitValue)}`]] : []), ["Products", String(productCount)]],
+    summaryItems: [
+      ["Stock value", `KES ${fmtAmt(totalValue)}`], ...(transitValue ? [["Of which in transit", `KES ${fmtAmt(transitValue)}`]] : []), ["Products", String(productCount)],
+      ...(booksValue !== undefined && !search ? [["Inventory account (1300)", `KES ${fmtAmt(booksValue)}`]] : []),
+    ],
     columns: [
       { label: "Product", value: (r) => (r.inTransit && r.transfers?.length ? `${r.product?.name || "-"} · ${r.transfers.join(", ")}` : r.product?.name || "-") },
       { label: "SKU", value: (r) => r.product?.sku || "" },
@@ -100,6 +107,16 @@ const InvStockValuation = () => {
         <ListToolbar.Stat label="Stock value" value={`KES ${fmtAmt(totalValue)}`} />
         {transitValue > 0 && <ListToolbar.Stat label="In transit" value={`KES ${fmtAmt(transitValue)}`} title="Sent between locations but not yet received — still part of stock value" />}
         <ListToolbar.Stat label="Products" value={productCount} />
+        {booksValue !== undefined && !search && (
+          <ListToolbar.Stat
+            label={booksOff ? "Books differ" : "Books"}
+            value={booksOff ? `KES ${fmtAmt(booksDiff)}` : `KES ${fmtAmt(booksValue)} ✓`}
+            tone={booksOff ? "bad" : "neutral"}
+            title={booksOff
+              ? `The Inventory account (1300) holds KES ${fmtAmt(booksValue)} — KES ${fmtAmt(booksDiff)} ${booksDiff > 0 ? "more" : "less"} than the stock is worth. Tell support.`
+              : "The Inventory account (1300) matches the stock value"}
+          />
+        )}
         <ListToolbar.Divider />
         <ListToolbar.Input width="w-[180px]" placeholder="Product or SKU…" value={search} onChange={(e) => setSearch(e.target.value)} />
         <AppSelect value={location} onChange={(v) => setLocation(v ?? "")} options={locationOptions} placeholder="All locations" clearable compact />

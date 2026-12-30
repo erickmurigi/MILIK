@@ -3,6 +3,7 @@ import { toast } from "react-toastify";
 import { saleApi, fmtKES } from "../../services/propertySaleApi";
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "w-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
@@ -64,7 +65,7 @@ export default function SaleListingPriceApprovalModal({ listing, onClose, onAppr
         )}
         <div>
           <label className={labelClass}>Reason{discount > 0 ? "" : " (optional)"}</label>
-          <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className="w-full border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-[#0B3B2E] focus:outline-none" placeholder="Why this discount is approved…" />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why this discount is approved…" />
         </div>
       </div>
     </Modal>

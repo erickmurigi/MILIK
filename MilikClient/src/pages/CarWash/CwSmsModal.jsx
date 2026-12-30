@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { FaSms, FaTimes } from "react-icons/fa";
+import TextArea from "../../components/common/TextArea";
 
 // ─── SMS unit calculation ────────────────────────────────────────────────────
 // GSM-7 standard: 160 chars per SMS. Multi-part: 153 per segment.
@@ -195,16 +196,11 @@ const CwSmsModal = ({ target, defaultBody = "", templates = [], context = "", on
                 )}
               </span>
             </div>
-            <textarea
+            <TextArea minRows={5} maxRows={12}
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              rows={5}
               maxLength={MAX_CHARS}
-              placeholder="Type your message…"
-              className={`w-full resize-none border px-3 py-2 text-sm text-slate-800 outline-none focus:ring-1 ${
-                overLimit ? "border-red-400 focus:ring-red-300" : "border-slate-300 focus:border-[#0B3B2E] focus:ring-[#0B3B2E]/20"
-              }`}
-            />
+              placeholder="Type your message…" />
             {units >= 2 && !overLimit && (
               <p className="mt-1 text-[11px] text-amber-600">
                 This message will be sent as {units} SMS segments — some carriers charge per segment.

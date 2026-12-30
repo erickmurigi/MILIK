@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaEdit, FaPlus, FaRedoAlt, FaTrashAlt, FaTv } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -10,6 +10,8 @@ import Modal from "../../components/common/Modal";
 import ListToolbar from "../../components/common/ListToolbar";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { useConfirm } from "../../context/ConfirmContext";
+import useFormModal from "../../hooks/useFormModal";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const METHODS = ["cash", "mpesa", "bank", "card", "other"];
 const METHOD_LABELS = { cash: "Cash", mpesa: "M-Pesa", bank: "Bank Transfer", card: "Card / POS", other: "Other" };
@@ -30,9 +32,10 @@ const emptyForm = {
 const CarWashBranches = () => {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [form, setForm]         = useState(emptyForm);
-  const [editingId, setEditingId] = useState("");
-  const [showModal, setShowModal] = useState(false);
+  // the pop-up keeps what was typed across tab switches and refreshes
+  const modal = useFormModal("/carwash/branches", "form", emptyForm);
+  const { form, setForm, isOpen: showModal } = modal;
+  const editingId = modal.record?._id || "";
   const canManage = useCarWashPermission("carwash-branches", "manage");
 
   const { data: branchesRaw, isLoading: loading, refetch } = useQuery({
@@ -51,13 +54,12 @@ const CarWashBranches = () => {
   });
   const cashbooks = cashbooksRaw ?? [];
 
-  const closeModal = () => { setShowModal(false); setEditingId(""); setForm(emptyForm); };
+  const closeModal = modal.close;
 
-  const openCreate = () => { setEditingId(""); setForm(emptyForm); setShowModal(true); };
+  const openCreate = () => modal.open();
 
   const openEdit = (row) => {
-    setEditingId(row._id);
-    setForm({
+    modal.open(row, {
       name:          row.name || "",
       location:      row.location || "",
       address:       row.address || "",
@@ -71,7 +73,6 @@ const CarWashBranches = () => {
       active:    row.active !== false,
       isDefault: row.isDefault === true,
     });
-    setShowModal(true);
   };
 
   const setField = (field, value) => setForm((p) => ({ ...p, [field]: value }));
@@ -209,6 +210,7 @@ const CarWashBranches = () => {
           }
         >
           <form id="branch-form" onSubmit={submit} className="space-y-4">
+            <DraftNotice draft={modal.draft} />
 
             {/* Basic info */}
             <div className="grid gap-3 md:grid-cols-2">

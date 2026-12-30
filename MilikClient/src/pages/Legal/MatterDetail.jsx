@@ -10,7 +10,7 @@ import Modal from '../../components/common/Modal';
 import AppSelect from '../../components/common/AppSelect';
 import Spinner from '../../components/common/Spinner';
 import {
-  Section, Metric, TabStrip, EmptyNote, ReasonModal, barBtn, barDanger, labelClass, inputClass, textareaClass, footerBtn, footerPrimary, cell, cellLast,
+  Section, Metric, TabStrip, EmptyNote, ReasonModal, barBtn, barDanger, labelClass, inputClass, footerBtn, footerPrimary, cell, cellLast,
 } from '../../components/Clients/Billing/BillingUi';
 import { ConflictResult, LegalPill } from '../../components/Legal/legalUi';
 import { FEE_OPTIONS, SIDE_LABEL, checkPillStatus, personName, roleLabel, useLegalPeople, useLegalSettings } from '../../components/Legal/legalShared';
@@ -20,6 +20,7 @@ import { hasCompanyPermission } from '../../utils/permissions';
 import { fmtDate } from '../../utils/dates';
 import { money } from '../../components/Clients/clientHelpers';
 import { mattersApi, unwrapData, apiError } from '../../services/legalApi';
+import TextArea from "../../components/common/TextArea";
 
 const th = 'px-3 py-1 text-left text-[10px] font-black uppercase tracking-widest text-white';
 
@@ -275,7 +276,7 @@ const MatterDetail = () => {
         >
           <p className="mb-2 text-xs text-slate-700">A closed matter can&apos;t be changed until it is reopened. It stays searchable and in conflict checks.</p>
           <label className={labelClass}>Closing notes</label>
-          <textarea autoFocus rows={3} className={textareaClass} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} placeholder="Outcome, where the file went, anything to know later" />
+          <TextArea autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} placeholder="Outcome, where the file went, anything to know later" />
         </Modal>
       )}
 

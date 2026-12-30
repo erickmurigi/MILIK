@@ -10,6 +10,7 @@ import { clientsCollectionsApi, unwrap, apiError } from '../../services/clientsC
 import { fmtDate, todayISO } from '../../utils/dates';
 import { Required, StatusPill, UploadButton } from './clientUi';
 import { money, createListCache, useClientsAccess, cell, cellLast, numCell, iconBtn, inputClass, labelClass, footerBtn, footerPrimary } from './clientHelpers';
+import TextArea from "../common/TextArea";
 
 const cache = createListCache();
 
@@ -61,7 +62,7 @@ export const MarkReceivedModal = ({ cert, onClose, onDone }) => {
         </div>
         <div className="col-span-2">
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+          <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
         </div>
       </div>
     </Modal>

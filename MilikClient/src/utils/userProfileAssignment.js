@@ -97,3 +97,28 @@ export const applyProfileToAssignment = (profile, assignment, company) => {
   }
   return { ...assignment, permissions: newPermissions, moduleAccess: newModuleAccess };
 };
+
+// Granted rights as a sorted list of "path" strings (only true leaves: role presets write explicit false).
+const grantedPaths = (value, prefix = '', out = []) => {
+  if (value === true) out.push(prefix);
+  else if (typeof value === 'string' && value) out.push(`${prefix}=${value}`);
+  else if (Array.isArray(value)) value.forEach((v) => out.push(`${prefix}[]${v}`));
+  else if (value && typeof value === 'object') Object.keys(value).forEach((k) => grantedPaths(value[k], prefix ? `${prefix}.${k}` : k, out));
+  return out;
+};
+/**
+ * True when this assignment was changed by hand away from what the profile gives (the user then shows as
+ * "Custom"): it holds a right the profile doesn't give, or a different module level. Rights the profile
+ * gained after the user was saved (newer presets) don't count. Companies we can't see are ignored.
+ */
+export const assignmentIsCustom = (profile, assignment, company) => {
+  if (!profile || !assignment || !company) return false;
+  // can't judge an unknown/legacy profile, or a company record without its module list
+  if (!PROFILE_MODULE_ROLES[profile] || !getEnabledCompanyModuleKeys(company).length) return false;
+  const expected = applyProfileToAssignment(profile, assignment, company);
+  const given = new Set(grantedPaths(expected.permissions));
+  if (grantedPaths(assignment.permissions).some((p) => !given.has(p))) return true;
+  // module levels, only for modules the company runs (a leftover level for a switched-off module means nothing)
+  const mine = assignment.moduleAccess || {};
+  return Object.entries(expected.moduleAccess).some(([key, level]) => (mine[key] || 'View only') !== level);
+};

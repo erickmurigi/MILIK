@@ -55,6 +55,7 @@ import { completeLogin } from "../../redux/apiCalls";
 import { persistor } from "../../redux/store";
 import { deleteCompanySuccess } from "../../redux/companiesRedux";
 import MilikLoader from "../../components/common/MilikLoader";
+import { assignmentIsCustom } from "../../utils/userProfileAssignment";
 
 // System Administration (Milik admins only). Sections are chosen from the navbar's System Admin
 // menu (/system-setup/<section>), so the page carries no banner or tab bar of its own — each
@@ -126,11 +127,15 @@ const getPrimaryCompanyName = (user = {}, companyMap = new Map()) => {
   return "-";
 };
 
-const getUserRoleLabel = (user = {}) => {
+const getUserRoleLabel = (user = {}, companyMap = new Map()) => {
   if (user?.superAdminAccess || user?.isSystemAdmin) return "Milik Admin";
   if (user?.adminAccess) return "Company Admin";
   if (user?.setupAccess || user?.companySetupAccess) return "Setup Access";
-  if (user?.profile) return user.profile;
+  if (user?.profile) {
+    // rights changed by hand away from the profile in any company we can see
+    const custom = (user.companyAssignments || []).some((a) => assignmentIsCustom(user.profile, a, companyMap.get(normalizeId(a?.company))));
+    return custom ? `Custom (${user.profile})` : user.profile;
+  }
   return "User";
 };
 
@@ -599,7 +604,7 @@ const UsersPanel = ({ companies, companyMap, selectedCompanyId, onSelectedCompan
         {user?.email || "—"}
         {user?.phoneNumber && <span className="ml-1.5 text-slate-500">· {user.phoneNumber}</span>}
       </td>
-      <td className={`${CELL} truncate text-slate-700`}>{getUserRoleLabel(user)}</td>
+      <td className={`${CELL} truncate text-slate-700`}>{getUserRoleLabel(user, companyMap)}</td>
       <td className={`${CELL} truncate text-slate-700`}>{getPrimaryCompanyName(user, companyMap)}</td>
       <td className={`${CELL} text-right tabular-nums`}>{getUserAssignedCompanyIds(user).length}</td>
       <td className={`${CELL} text-center`}><Status status={getUserStatusLabel(user)} /></td>

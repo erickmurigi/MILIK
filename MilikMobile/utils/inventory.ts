@@ -76,6 +76,8 @@ type UserRef = { name?: string; username?: string; surname?: string; otherNames?
 export type Product = {
   _id: string;
   name: string;
+  /** set by the products list: below cost, or under the company's target margin (Settings → POS) */
+  marginFlag?: 'below_cost' | 'low' | null;
   sku?: string | null;
   barcode?: string | null;
   category?: { _id?: string; name?: string } | string | null;

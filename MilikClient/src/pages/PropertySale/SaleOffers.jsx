@@ -26,13 +26,13 @@ import SaleExportButton from "./SaleExportButton";
 import ChargesEditor from "./ChargesEditor";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import useApprovalGuard from "../../hooks/useApprovalGuard";
+import TextArea from "../../components/common/TextArea";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
 // SaleActivityFormModal.jsx / AppSelect.jsx's label and selected-value weight).
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
-const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
 const STATUS_BADGE = {
@@ -251,8 +251,7 @@ function CreateOfferModal({ saving, activeAgentOptions, chargeTypeOptions, onClo
           </div>
           <div className="md:col-span-2">
             <label className={labelClass}>Notes</label>
-            <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-              className={textareaClass} />
+            <TextArea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
           </div>
         </div>
         <div className="flex-shrink-0 flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -407,13 +406,10 @@ function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onAp
                 </div>
                 <div className="col-span-2">
                   <label className="mb-0.5 block text-xs font-semibold text-slate-700">Special Conditions</label>
-                  <textarea
-                    rows={2}
+                  <TextArea
                     value={statusForm.specialConditions}
                     onChange={(e) => setStatusForm((f) => ({ ...f, specialConditions: e.target.value }))}
-                    className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
-                    placeholder="e.g. Subject to buyer's mortgage approval by 30 Nov"
-                  />
+                    placeholder="e.g. Subject to buyer's mortgage approval by 30 Nov" />
                 </div>
               </div>
             </>
@@ -421,9 +417,8 @@ function OfferStatusModal({ offer, saving, saleSettings, onClose, onSubmit, onAp
 
           <div>
             <label className="mb-0.5 block text-xs font-semibold text-slate-700">Notes</label>
-            <textarea rows={2} value={statusForm.negotiationNotes}
-              onChange={(e) => setStatusForm((f) => ({ ...f, negotiationNotes: e.target.value }))}
-              className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none" />
+            <TextArea value={statusForm.negotiationNotes}
+              onChange={(e) => setStatusForm((f) => ({ ...f, negotiationNotes: e.target.value }))} />
           </div>
         </div>
         <div className="flex-shrink-0 flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -448,7 +443,6 @@ function CancellationModal({ offer, mode, saving, onClose, onSubmit }) {
   const req = offer.cancellationRequest || {};
   const [form, setForm] = useState({ reason: "", feeOutcome: "", note: "" });
   const reviewing = mode === "review";
-  const field = "w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none";
   return (
     <div className="fixed inset-0 z-[120] flex items-end justify-center bg-slate-950/45 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="flex w-full max-w-md flex-col bg-white shadow-2xl sm:border sm:border-slate-200 max-h-[92dvh] rounded-t-2xl sm:rounded-none">
@@ -472,7 +466,7 @@ function CancellationModal({ offer, mode, saving, onClose, onSubmit }) {
           {!reviewing && (
             <div>
               <label className="mb-0.5 block font-semibold text-slate-700">Reason *</label>
-              <textarea rows={2} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} className={field} placeholder="e.g. Buyer withdrew, financing declined" />
+              <TextArea value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} placeholder="e.g. Buyer withdrew, financing declined" />
             </div>
           )}
           {!reviewing && feeHeld && (
@@ -485,7 +479,7 @@ function CancellationModal({ offer, mode, saving, onClose, onSubmit }) {
           {reviewing && (
             <div>
               <label className="mb-0.5 block font-semibold text-slate-700">Note</label>
-              <textarea rows={2} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} className={field} placeholder="Optional" />
+              <TextArea value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="Optional" />
             </div>
           )}
         </div>
@@ -551,9 +545,8 @@ function ReservationDetailsModal({ offer, saving, onClose, onSubmit }) {
             </div>
             <div className="col-span-2">
               <label className="mb-0.5 block text-xs font-semibold text-slate-700">Special Conditions</label>
-              <textarea rows={2} value={form.specialConditions}
+              <TextArea value={form.specialConditions}
                 onChange={(e) => setForm((f) => ({ ...f, specialConditions: e.target.value }))}
-                className="w-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
                 placeholder="e.g. Subject to buyer's mortgage approval by 30 Nov" />
             </div>
           </div>

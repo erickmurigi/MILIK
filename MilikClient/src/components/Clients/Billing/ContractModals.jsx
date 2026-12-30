@@ -8,8 +8,9 @@ import CurrencyInput from '../../common/CurrencyInput';
 import { fmtDate } from '../../../utils/dates';
 import { contractsApi, apiError } from '../../../services/clientsBillingApi';
 import { UploadButton } from '../clientUi';
-import { Required, labelClass, inputClass, textareaClass, footerBtn, footerPrimary } from './BillingUi';
+import { Required, labelClass, inputClass, footerBtn, footerPrimary } from './BillingUi';
 import { addDaysIso, addMonthsIso, isoDate, money, monthsBetween, taxOf, todayIso, useBillingSettings } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 const dangerBtn = 'inline-flex h-8 items-center bg-red-600 px-4 text-xs font-black text-white hover:bg-red-700 disabled:opacity-50';
 
@@ -106,7 +107,7 @@ export const TerminateModal = ({ contract, onClose, onDone }) => {
         )}
         <div className="col-span-2">
           <label className={labelClass}>Reason<Required /></label>
-          <textarea rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client moved to an in-house team" />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client moved to an in-house team" />
         </div>
       </div>
     </Modal>
@@ -156,7 +157,7 @@ export const RenewModal = ({ contract, onClose }) => {
         </div>
         <div className="col-span-2">
           <label className={labelClass}>Notes</label>
-          <textarea rows={2} className={textareaClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
       </div>
     </Modal>
@@ -203,7 +204,7 @@ export const SuspendModal = ({ contract, resume = false, onClose, onDone }) => {
       {!resume && (
         <>
           <label className={labelClass}>Reason<Required /></label>
-          <textarea rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client requested a pause during relocation" />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client requested a pause during relocation" />
         </>
       )}
     </Modal>

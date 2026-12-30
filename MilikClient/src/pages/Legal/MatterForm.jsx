@@ -10,7 +10,7 @@ import AppSelect from '../../components/common/AppSelect';
 import CurrencyInput from '../../components/common/CurrencyInput';
 import Spinner from '../../components/common/Spinner';
 import {
-  Section, Required, ReasonModal, labelClass, inputClass, tableInputClass, textareaClass, footerBtn, footerPrimary, footerDark, iconBtnDanger,
+  Section, Required, ReasonModal, labelClass, inputClass, tableInputClass, footerBtn, footerPrimary, footerDark, iconBtnDanger,
 } from '../../components/Clients/Billing/BillingUi';
 import { ClientPicker, ConflictResult } from '../../components/Legal/legalUi';
 import { FEE_OPTIONS, ROLE_OPTIONS, SIDE_OPTIONS, nameKey, useLegalPeople, useLegalSettings } from '../../components/Legal/legalShared';
@@ -20,6 +20,7 @@ import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { clientsApi } from '../../services/clientsApi';
 import { conflictsApi, mattersApi, unwrapData, apiError } from '../../services/legalApi';
+import TextArea from "../../components/common/TextArea";
 
 const NEW_ROUTE = '/legal/matters/new';
 const FORM_ID = 'legal-matter-form';
@@ -317,7 +318,7 @@ const MatterForm = () => {
                 </div>
                 <div className="col-span-2 md:col-span-4">
                   <label className={labelClass}>Description</label>
-                  <textarea rows={2} className={textareaClass} value={form.description} onChange={(e) => set('description', e.target.value)} maxLength={2000} placeholder="Instructions received, what the client wants" />
+                  <TextArea value={form.description} onChange={(e) => set('description', e.target.value)} maxLength={2000} placeholder="Instructions received, what the client wants" />
                 </div>
               </div>
             </Section>

@@ -31,6 +31,7 @@ import FinancialLedgerEntry from "../../../models/FinancialLedgerEntry.js";
 import { postEntries, postReversal } from "../../../services/ledgerPostingService.js";
 import { aggregateChartOfAccountBalances } from "../../../services/chartAccountAggregationService.js";
 import { round2 } from "../../../utils/math.js";
+import { createError } from "../../../utils/error.js";
 
 const INV_ACCOUNT_TEMPLATES = {
   "1280": { name: "POS Trade Debtors",               type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
@@ -58,6 +59,42 @@ const dayRange = (value = new Date()) => {
   const end = new Date(start);
   end.setDate(end.getDate() + 1);
   return { start, end };
+};
+
+// Every inventory journal goes through here. The shared postEntries saves leg by leg and never checks the
+// total, so a leg with no account or a journal whose debits and credits differ would be saved as it is.
+// Here it can't: each journal (journalGroupId) must balance to the cent, or nothing is posted and the
+// whole sale / delivery / adjustment it belongs to rolls back with it.
+export const postInvJournal = async (legs, { session = null } = {}) => {
+  const groups = new Map();
+  for (const leg of legs) {
+    if (!leg.accountId) throw createError(500, `Inventory journal leg has no account (${leg.notes || leg.sourceTransactionType})`);
+    const amount = Number(leg.amount);
+    if (!(amount > 0) || round2(amount) !== amount) throw createError(500, `Inventory journal leg has a bad amount (${leg.notes || leg.sourceTransactionType}: ${leg.amount})`);
+    if (leg.direction !== "debit" && leg.direction !== "credit") throw createError(500, "Inventory journal leg has no direction");
+    const key = String(leg.journalGroupId || "");
+    if (!key) throw createError(500, "Inventory journal leg has no journal group");
+    const g = groups.get(key) || { d: 0, c: 0 };
+    if (leg.direction === "debit") g.d += amount; else g.c += amount;
+    groups.set(key, g);
+  }
+  for (const { d, c } of groups.values()) {
+    if (Math.abs(round2(d) - round2(c)) > 0.001) throw createError(500, `Inventory journal does not balance (debits ${round2(d)}, credits ${round2(c)}) — nothing was posted`);
+  }
+  return postEntries(legs, { session });
+};
+
+/** What an inventory system account (1300, 1280…) holds, debit side positive, summed from the journals
+ *  themselves rather than the cached chart balance. */
+export const accountBookBalance = async (businessId, code) => {
+  const business = new mongoose.Types.ObjectId(String(businessId));
+  const acc = await ChartOfAccount.findOne({ business, code }).select("_id").lean();
+  if (!acc) return 0;
+  const [row] = await FinancialLedgerEntry.aggregate([
+    { $match: { business, accountId: acc._id, status: { $nin: ["void", "draft"] } } },
+    { $group: { _id: null, net: { $sum: { $cond: [{ $eq: ["$direction", "debit"] }, "$amount", { $multiply: ["$amount", -1] }] } } } },
+  ]);
+  return round2(row?.net || 0);
 };
 
 const ids = (...accounts) => accounts.filter(Boolean).map((a) => String(a._id || a));
@@ -306,7 +343,7 @@ export const postPosSaleLedger = async ({ businessId, sale, userId, session = nu
       { ...cogsGroup, accountId: invAcc._id,  direction: "credit", amount: totalCOGS, notes: `POS sale ${sale.receiptNumber} — stock out` },
     );
   }
-  await postEntries(legs, { session });
+  await postInvJournal(legs, { session });
   return ids(...Object.values(payAccounts), revenueAcc, vatAcc, cogsAcc, invAcc);
 };
 
@@ -371,7 +408,7 @@ export const postPosReturnLedger = async ({ businessId, ret, userId, session = n
       { ...stockGroup, accountId: cogsAcc._id, direction: "credit", amount: restockCost, notes: `${label} — cost of sales reversed` },
     );
   }
-  await postEntries(legs, { session });
+  await postInvJournal(legs, { session });
   return ids(...Object.values(payAccounts), revenueAcc, vatAcc, cogsAcc, invAcc);
 };
 
@@ -406,7 +443,7 @@ export const postSessionVarianceLedger = async ({ businessId, posSession, userId
   };
   const amount = Math.abs(variance);
   const label = `Till ${posSession.sessionNumber} cash ${variance < 0 ? "short" : "over"}`;
-  await postEntries(variance < 0
+  await postInvJournal(variance < 0
     ? [
         { ...base, accountId: shortOverAcc._id, direction: "debit",  amount, notes: label },
         { ...base, accountId: cashAccId,        direction: "credit", amount, notes: label },
@@ -459,7 +496,7 @@ export const postTillMovementLedger = async ({ businessId, movement, sessionNumb
   };
   const out = movement.type === "cash_out";
   const label = `Till ${sessionNumber} cash ${out ? "out" : "in"}${movement.reason ? `: ${movement.reason}` : ""}`;
-  await postEntries([
+  await postInvJournal([
     { ...base, accountId: out ? movement.account : cashAccId, direction: "debit",  amount, notes: label },
     { ...base, accountId: out ? cashAccId : movement.account, direction: "credit", amount, notes: label },
   ], { session });
@@ -493,12 +530,50 @@ export const postPurchaseReceiptLedger = async ({ businessId, stockEntry, poNumb
     createdBy: userId,
     allowUnscoped: true,
   };
-  await postEntries([
+  await postInvJournal([
     ...(amount > 0 ? [{ ...base, accountId: inventoryAcc._id, direction: "debit", amount, notes: `Goods received PO ${poNumber} — stock in` }] : []),
     ...(vat > 0 ? [{ ...base, accountId: vatAcc._id, direction: "debit", amount: vat, notes: `Goods received PO ${poNumber} — VAT to claim` }] : []),
     { ...base, accountId: payableAcc._id,   direction: "credit", amount: round2(amount + vat), notes: `Goods received PO ${poNumber} — supplier payable` },
   ], { session });
   return vatAcc ? ids(inventoryAcc, payableAcc, vatAcc) : ids(inventoryAcc, payableAcc);
+};
+
+/**
+ * Taking a delivery back out can leave value in Inventory with no stock behind it: units sold since went
+ * out at a blended average, so q × the delivery's cost no longer matches what the shelf is worth (the
+ * stock engine works this out — postStockEntries' costResidual). It belongs to cost of sales:
+ *   residual > 0 (books too high): Dr 5000 / Cr 1300      residual < 0: Dr 1300 / Cr 5000
+ */
+export const postCostResidualLedger = async ({ businessId, amount, sourceId, label, userId, session = null }) => {
+  const value = round2(Number(amount) || 0);
+  if (Math.abs(value) < 0.01) return [];
+  const [inventoryAcc, cogsAcc] = await Promise.all([resolveInvAccount(businessId, "1300"), resolveInvAccount(businessId, "5000")]);
+  const date = new Date();
+  const { start, end } = dayRange(date);
+  const base = {
+    business: businessId,
+    sourceTransactionType: "inv_cost_revaluation",
+    sourceTransactionId: String(sourceId),
+    transactionDate: date,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category: "INVENTORY_REVALUATION",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  const amt = Math.abs(value);
+  const note = `${label} — cost already sold at the blended average`;
+  await postInvJournal(value > 0
+    ? [
+        { ...base, accountId: cogsAcc._id,      direction: "debit",  amount: amt, notes: note },
+        { ...base, accountId: inventoryAcc._id, direction: "credit", amount: amt, notes: note },
+      ]
+    : [
+        { ...base, accountId: inventoryAcc._id, direction: "debit",  amount: amt, notes: note },
+        { ...base, accountId: cogsAcc._id,      direction: "credit", amount: amt, notes: note },
+      ], { session });
+  return ids(inventoryAcc, cogsAcc);
 };
 
 /** Reverses the journals posted for the given goods-received stock entries. */
@@ -536,7 +611,7 @@ export const postSupplierPaymentLedger = async ({ businessId, payment, userId, s
     createdBy: userId,
     allowUnscoped: true,
   };
-  await postEntries([
+  await postInvJournal([
     { ...base, accountId: payableAcc._id,  direction: "debit",  amount, notes: `${narration} — payable cleared` },
     { ...base, accountId: cashbookAcc._id, direction: "credit", amount, notes: `${narration} — paid from ${cashbookAcc.name}` },
   ], { session });
@@ -545,6 +620,43 @@ export const postSupplierPaymentLedger = async ({ businessId, payment, userId, s
 
 export const reverseSupplierPaymentLedger = async ({ businessId, paymentId, userId, session = null, reversalDate = null }) =>
   reverseAll({ businessId, type: "inv_supplier_payment", sourceIds: [paymentId], reason: "Supplier payment voided", userId, session, reversalDate });
+
+// ─── Credit customer payment — Dr Cashbook / Cr 1280 POS Trade Debtors ──────
+export const postCreditPaymentLedger = async ({ businessId, payment, userId, session = null }) => {
+  const amount = round2(Number(payment.amount || 0));
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_credit_payment", payment._id, session)) > 0) return [];
+
+  const [debtorsAcc, cashbookAcc] = await Promise.all([
+    resolveInvAccount(businessId, "1280"),
+    ChartOfAccount.findOne({ _id: payment.cashbookAccountId, business: businessId }).lean(),
+  ]);
+  if (!cashbookAcc) throw createError(404, "The account the money went into was not found");
+
+  const who = payment.customerName || payment.customerPhone || "customer";
+  const narration = `Credit payment ${payment.paymentNumber} from ${who}${payment.reference ? ` ref ${payment.reference}` : ""}`;
+  const { start, end } = dayRange(payment.paymentDate || new Date());
+  const base = {
+    business: businessId,
+    sourceTransactionType: "pos_credit_payment",
+    sourceTransactionId: String(payment._id),
+    transactionDate: payment.paymentDate || new Date(),
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category: "POS_CREDIT_PAYMENT",
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+  await postInvJournal([
+    { ...base, accountId: cashbookAcc._id, direction: "debit",  amount, notes: `${narration} — received into ${cashbookAcc.name}` },
+    { ...base, accountId: debtorsAcc._id,  direction: "credit", amount, notes: `${narration} — debt cleared` },
+  ], { session });
+  return ids(cashbookAcc, debtorsAcc);
+};
+
+export const reverseCreditPaymentLedger = async ({ businessId, paymentId, userId, session = null, reversalDate = null }) =>
+  reverseAll({ businessId, type: "pos_credit_payment", sourceIds: [paymentId], reason: "Credit customer payment voided", userId, session, reversalDate });
 
 // ─── Manual stock movements ──────────────────────────────────────────────────
 /**
@@ -580,7 +692,7 @@ export const postStockAdjustmentLedger = async ({ businessId, stockEntry, userId
     createdBy: userId,
     allowUnscoped: true,
   };
-  await postEntries(isStockIn
+  await postInvJournal(isStockIn
     ? [
         { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: `Stock ${typeLabel} — stock in` },
         { ...base, accountId: offsetAcc._id,    direction: "credit", amount, notes: `Stock ${typeLabel} — ${offsetCode === "3050" ? "opening balance" : "adjustment"}` },
@@ -622,7 +734,7 @@ export const postCostRevaluationLedger = async ({ businessId, product, qtyOnHand
     allowUnscoped: true,
   };
   const note = `Cost of ${product.name} changed ${round2(oldCost)} → ${round2(newCost)} on ${qtyOnHand} in stock`;
-  await postEntries(up
+  await postInvJournal(up
     ? [
         { ...base, accountId: inventoryAcc._id, direction: "debit",  amount, notes: note },
         { ...base, accountId: adjAcc._id,       direction: "credit", amount, notes: note },

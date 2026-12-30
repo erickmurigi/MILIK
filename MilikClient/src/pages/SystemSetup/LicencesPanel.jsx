@@ -11,6 +11,7 @@ import Modal from "../../components/common/Modal";
 import PaginationBar from "../../components/PaginationBar";
 import { adminRequests, getErrorMessage } from "../../utils/requestMethods";
 import { fmtDate, fmtDateTime } from "../../utils/dates";
+import TextArea from "../../components/common/TextArea";
 
 // System Administration → Licences. A licence links a company to the client + contract that bills it
 // in the licence provider company (Milik Software Limited). Contract Management does the billing; the
@@ -313,7 +314,7 @@ const LicenceEditor = ({ row, onClose, onSaved }) => {
 
         <div>
           <label className={LABEL}>Notes</label>
-          <textarea rows={2} className="w-full border border-slate-300 px-2 py-1 text-xs outline-none focus:border-[#0B3B2E]" value={form.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="Agreed terms, discounts, contacts…" />
+          <TextArea value={form.notes} onChange={(e) => set("notes")(e.target.value)} placeholder="Agreed terms, discounts, contacts…" />
         </div>
 
         {row.licence?.statusReason && (

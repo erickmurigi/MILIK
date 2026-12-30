@@ -26,6 +26,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDate, fmtDateTime, todayISO, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/carwash/expenses";
 const DRAFT_KEY = "cw-expenses-form";
@@ -234,12 +235,12 @@ const ExpenseForm = ({ form, setForm, cashbooks, cashbookOptions, categories, is
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <label className={labelClass}>Description</label>
-          <input className={inputClass} placeholder="What was this expense for?" value={form.description}
+          <TextArea placeholder="What was this expense for?" value={form.description}
             onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))} />
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} placeholder="Internal notes…" value={form.notes}
+          <TextArea placeholder="Internal notes…" value={form.notes}
             onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} />
         </div>
       </div>
@@ -351,9 +352,9 @@ const CarWashExpenses = () => {
   const [appliedFilters, setAppliedFilters] = useTabState(`${NS}:rangeApplied`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, DEFAULT_PAGE_SIZE);
-  const [form, setForm] = useState(() => readDraft(DRAFT_KEY) || emptyForm());
-  const [editingRow, setEditingRow] = useState(null); // null = new expense
-  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useTabState("/carwash/expenses:form", () => readDraft(DRAFT_KEY) || emptyForm());
+  const [editingRow, setEditingRow] = useTabState("/carwash/expenses:editingRow", null); // null = new expense
+  const [showModal, setShowModal] = useTabState("/carwash/expenses:showModal", false);
   const [showCategories, setShowCategories] = useState(false);
   const [saving, setSaving] = useState(false);
   const [expandedMobile, setExpandedMobile] = useState(null);

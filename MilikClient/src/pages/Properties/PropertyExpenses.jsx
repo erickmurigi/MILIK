@@ -29,6 +29,9 @@ import MilikTable from '../../components/common/MilikTable';
 import ListToolbar from '../../components/common/ListToolbar';
 import { useTerm } from '../../hooks/useTerm';
 import TextArea from "../../components/common/TextArea";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
+import { readDraft } from "../../utils/draftStore";
 
 // ─── constants ────────────────────────────────────────────────────────────────
 const CATEGORIES = ['maintenance', 'repair', 'utility', 'tax', 'insurance', 'supplies', 'other'];
@@ -74,12 +77,15 @@ const EMPTY_FORM = {
 };
 
 // ─── ExpenseModal ─────────────────────────────────────────────────────────────
-const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, onSave }) => {
+// what was typed is a draft (tab switch / refresh) until it is saved or cancelled
+const ExpenseModal = ({ open, editing, properties, units, businessId, onClose: closeModal, onSave }) => {
   const termProperty  = useTerm('property');
   const termProperties = useTerm('properties');
   const termUnit      = useTerm('unit');
   const termReceipt   = useTerm('receipt');
-  const [form, setForm] = useState(EMPTY_FORM);
+  const draftKey = `/property-expenses:form:${editing?._id || 'new'}`;
+  const [form, setForm, draft] = useDraftState(draftKey, EMPTY_FORM, { enabled: open });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
   const [cashbookOptions, setCashbookOptions] = useState([]);
   const firstRef = useRef(null);
@@ -98,7 +104,9 @@ const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, o
 
   useEffect(() => {
     if (!open) return;
-    setForm(editing
+    setTimeout(() => firstRef.current?.focus(), 60);
+    if (readDraft(draftKey)) return; // a saved draft wins over the record
+    draft.load(editing
       ? {
           property: normalizeId(editing.property) || '',
           unit: normalizeId(editing.unit) || '',
@@ -113,7 +121,7 @@ const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, o
         }
       : { ...EMPTY_FORM, date: today() }
     );
-    setTimeout(() => firstRef.current?.focus(), 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -139,7 +147,7 @@ const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, o
     setSaving(true);
     try {
       await onSave({ ...form, amount: Number(form.amount) });
-      onClose();
+      onClose(); // clears the draft
     } catch (err) {
       toast.error(err?.response?.data?.message || err?.message || 'Failed to save expense.');
     } finally {
@@ -165,6 +173,7 @@ const ExpenseModal = ({ open, editing, properties, units, businessId, onClose, o
             <FaTimes size={14} />
           </button>
         </div>
+        <DraftNotice draft={draft} />
 
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 overflow-y-auto bg-white px-5 py-4">
@@ -310,8 +319,9 @@ const PropertyExpenses = () => {
   const [filters, setFilters] = useTabState("/property-expenses:filters", () => ({ startDate: defaultStart, endDate: today(), propertyId: '', category: '', search: '' }));
   const [page, setPage] = useTabState("/property-expenses:page", 1);
   const [pageSize, setPageSize] = useTabState("/property-expenses:pageSize", 20);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState(null);
+  // which pop-up is open is tab memory: coming back to the tab reopens it with the draft
+  const [modalOpen, setModalOpen] = useTabState("/property-expenses:modalOpen", false);
+  const [editing, setEditing] = useTabState("/property-expenses:editing", null);
   const [deleting, setDeleting] = useState(null);
 
   const setFilter = (k) => (e) => { setFilters((f) => ({ ...f, [k]: e.target.value })); setPage(1); };

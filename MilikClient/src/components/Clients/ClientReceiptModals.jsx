@@ -11,6 +11,7 @@ import {
   REFUND_METHOD_OPTIONS, useCashbooks, useClientsAccess,
 } from './clientHelpers';
 import { fmtDate, todayISO } from '../../utils/dates';
+import TextArea from "../common/TextArea";
 
 /**
  * Apply unapplied credit to open invoices. With `receipt` the credit comes
@@ -191,7 +192,7 @@ export const RefundModal = ({ receipt, onClose, onDone }) => {
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+          <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
         </div>
       </div>
     </Modal>

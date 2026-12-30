@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvStockLevel from "../models/InvStockLevel.js";
 import InvProduct from "../models/InvProduct.js";
+import InvStockTransfer from "../models/InvStockTransfer.js";
 import { createError } from "../../../utils/error.js";
 import { syncBatchBuckets, moveBatches } from "./stockBatches.js";
 import { checkSerialRows, moveSerials } from "./stockSerials.js";
@@ -109,6 +110,12 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
   const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice trackStock trackBatches serialized").session(session);
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   for (const id of productIds) if (!productMap.has(id)) throw createError(404, `Product ${id} not found`);
+  // A service keeps no stock: it must never gain a stock figure or a cost in Inventory. Returns are the
+  // one exception — a unit sold while the item was still stock-kept can come back after the switch.
+  for (const r of rows) {
+    const p = productMap.get(r.product);
+    if (p.trackStock === false && r.type !== "return") throw createError(400, `${p.name} is a service — it has no stock to move`);
+  }
   checkSerialRows(rows, productMap); // serial-tracked: exactly |qty| serials per entry
 
   // Make sure every touched (location, product) has its running row.
@@ -144,8 +151,14 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
       const cost = Math.max(0, Number(r.unitCost) || 0);
       r.unitCost = cost;
       const left = held - q;
-      if (left > 0) avg.set(r.product, Math.max(0, roundCost((held * current - q * cost) / left)));
+      const next = left > 0 ? Math.max(0, roundCost((held * current - q * cost) / left)) : current;
+      avg.set(r.product, next);
       onHand.set(r.product, left);
+      // The books take back exactly q × cost. What the stock was worth before, less that, less what is
+      // left on the shelf at the new average, is value with no stock behind it: units already sold went
+      // out at a blended average, and none (or too few) are left to carry the difference. The caller
+      // books it to cost of sales so Inventory still equals the stock valuation.
+      r.costResidual = round2(held * current - q * cost - Math.max(0, left) * next);
     } else if (r.costMode === "out") {
       r.unitCost = current;
       onHand.set(r.product, held - q);
@@ -206,6 +219,8 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
     }
   }
 
+  // reverse_in only: value left in Inventory with no stock behind it, per entry (see the cost walk)
+  saved.costResidual = round2(rows.reduce((s, r) => s + (Math.abs(r.costResidual || 0) >= 0.01 ? r.costResidual : 0), 0));
   return saved;
 };
 
@@ -265,8 +280,18 @@ export const companyOnHand = async (business, productIds = [], session = null) =
     { $match: { business: oid(business), product: { $in: ids } } },
     { $group: { _id: "$product", qty: { $sum: "$qty" } } },
   ]);
-  if (session) q.session(session);
+  // Goods on the road between branches are off every shelf but still the company's stock, still in the
+  // Inventory account: a delivery's cost must blend with them too, or the average comes out wrong.
+  const road = InvStockTransfer.aggregate([
+    { $match: { business: oid(business), status: { $in: ["in_transit", "partially_received"] }, "lines.product": { $in: ids } } },
+    { $unwind: "$lines" },
+    { $match: { "lines.product": { $in: ids } } },
+    { $group: { _id: "$lines.product", qty: { $sum: { $subtract: ["$lines.qtyDispatched", { $ifNull: ["$lines.qtyReceived", 0] }] } } } },
+  ]);
+  if (session) { q.session(session); road.session(session); }
+  // sequential: a transaction session can't run operations in parallel
   for (const t of await q) out.set(String(t._id), Number(t.qty) || 0);
+  for (const t of await road) if (Number(t.qty) > 0) out.set(String(t._id), roundQty((out.get(String(t._id)) || 0) + Number(t.qty)));
   return out;
 };
 

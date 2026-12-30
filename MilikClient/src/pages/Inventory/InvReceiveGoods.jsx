@@ -12,8 +12,8 @@ import FormPage from "../../components/common/FormPage";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import { inventoryApi } from "../../services/inventoryApi";
 import { Section, Field, inputClass, tableInputClass, footerBtn, footerPrimary } from "./invUi";
-import { apiError, fmtAmt, fmtQty, poLineMoney } from "./invHelpers";
-import { useSerialProductIds } from "./invStockPickers";
+import { apiError, fmtAmt, fmtQty, poLineMoney, spreadAmount } from "./invHelpers";
+import { useSerialProductIds, usePosSettings } from "./invStockPickers";
 import SerialsBox from "./SerialsBox";
 import { ExtraCostsEditor } from "./ExtraCosts";
 import { useExtraCostsState, filledRows, costVat } from "./extraCostsState";
@@ -39,6 +39,7 @@ const linesOf = (po) => (po.lines || []).map((l) => {
     unitCost: String(l.unitCost ?? ""), vatRate: Number(l.vatRate) || 0,
     batched: l.product?.trackBatches === true, batchNumber: "", expiryDate: "",
     pid: String(l.product?._id || l.product || ""), serials: [],
+    sellingPrice: Number(l.product?.sellingPrice || 0), productVat: Number(l.product?.vatRate || 0),
   };
 });
 
@@ -69,6 +70,22 @@ const ReceiveForm = ({ po }) => {
   const owedSupplier = goods.gross + costs.filter((c) => c.payTo === "supplier").reduce((s, c) => s + Number(c.amount || 0) + costVat(c), 0);
   const owedOthers = costs.filter((c) => c.payTo === "other").reduce((s, c) => s + Number(c.amount || 0) + costVat(c), 0);
   const paidNow = costs.filter((c) => c.payTo === "paid").reduce((s, c) => s + Number(c.amount || 0) + costVat(c), 0);
+  // margin alert: what each arriving unit now costs (goods + its share of the extra costs) against its selling price
+  const posSettings = usePosSettings();
+  const inclVat = posSettings?.pricesIncludeVat !== false;
+  const target = Number(posSettings?.minMarginPercent ?? 10);
+  const marginWarnings = useMemo(() => {
+    const shares = filledRows(extra.rows).reduce((acc, c) => spreadAmount(arriving, Number(c.amount || 0), c.spreadBy).map((x, i) => acc[i] + x), arriving.map(() => 0));
+    return arriving.flatMap((a, i) => {
+      const l = lines.find((x) => x.lineId === a.key);
+      if (!l || !(l.sellingPrice > 0)) return [];
+      const unit = a.unitCost + shares[i] / a.qty;
+      const net = inclVat ? l.sellingPrice / (1 + l.productVat / 100) : l.sellingPrice;
+      if (!(unit > 0)) return [];
+      const margin = ((net - unit) / net) * 100;
+      return margin < 0 || (target > 0 && margin < target) ? [{ key: a.key, name: a.name, unit, price: l.sellingPrice, margin }] : [];
+    });
+  }, [arriving, extra.rows, lines, inclVat, target]);
   const batchedAny = lines.some((l) => l.batched);
   const cols = 7 + (batchedAny ? 2 : 0);
 
@@ -123,6 +140,17 @@ const ReceiveForm = ({ po }) => {
         {owedOthers > 0 && <Row label="Owed to others">KES {fmtAmt(owedOthers)}</Row>}
         {paidNow > 0 && <Row label="Paid now">KES {fmtAmt(paidNow)}</Row>}
       </Section>
+      {marginWarnings.length > 0 && (
+        <Section title={`Margin alert · ${marginWarnings.length}`}>
+          {marginWarnings.map((w) => (
+            <div key={w.key} className="flex items-baseline justify-between gap-2 py-0.5 text-xs" title={`Costs KES ${fmtAmt(w.unit)} a unit with extra costs; sells at KES ${fmtAmt(w.price)}`}>
+              <span className="truncate text-slate-700">{w.name}</span>
+              <span className={`shrink-0 font-bold tabular-nums ${w.margin < 0 ? "text-red-600" : "text-amber-700"}`}>{w.margin < 0 ? "Below cost" : `${w.margin.toFixed(1)}%`}</span>
+            </div>
+          ))}
+          <p className="mt-1 text-[10px] text-slate-500">At this cost these sell {target > 0 ? `under your ${target}% target margin` : "below cost"}. Check their selling prices after receiving.</p>
+        </Section>
+      )}
       <p className="border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
         Stock goes in at its cost without VAT and blends into each product&apos;s average cost. Anything not received now stays pending on the order.
       </p>

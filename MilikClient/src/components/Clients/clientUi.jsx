@@ -4,7 +4,8 @@ import { toast } from 'react-toastify';
 import { FaUpload } from 'react-icons/fa';
 import { clientsCollectionsApi } from '../../services/clientsCollectionsApi';
 import Modal from '../common/Modal';
-import { STATUS_TONES, humanize, footerBtn, footerPrimary, labelClass, textareaClass } from './clientHelpers';
+import { STATUS_TONES, humanize, footerBtn, footerPrimary, labelClass } from './clientHelpers';
+import TextArea from "../common/TextArea";
 
 export const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
@@ -97,7 +98,7 @@ export const ReasonModal = ({ title, message, confirmLabel = 'Confirm', danger =
     >
       {message && <p className="mb-2 text-xs text-slate-700">{message}</p>}
       <label className={labelClass}>Reason{required && <Required />}</label>
-      <textarea autoFocus rows={3} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being done?" />
+      <TextArea autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this being done?" />
     </Modal>
   );
 };

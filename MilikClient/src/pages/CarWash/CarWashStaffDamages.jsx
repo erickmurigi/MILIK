@@ -11,6 +11,7 @@ import AppSelect from "../../components/common/AppSelect";
 import { useTabState } from "../../hooks/useTabState";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import TextArea from "../../components/common/TextArea";
 
 const icc = "h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
 const lc  = "mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500";
@@ -416,9 +417,8 @@ export default function CarWashStaffDamages() {
               </div>
               <div>
                 <label className={lc}>Description *</label>
-                <input type="text" value={form.description}
-                  onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                  className={icc} placeholder="e.g. Scratched customer's bumper" required />
+                <TextArea value={form.description}
+                  onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="e.g. Scratched customer's bumper" required />
               </div>
 
               {/* Recovery mode */}
@@ -462,9 +462,8 @@ export default function CarWashStaffDamages() {
 
               <div>
                 <label className={lc}>Notes (optional)</label>
-                <input type="text" value={form.notes}
-                  onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                  className={icc} placeholder="Additional details…" />
+                <TextArea value={form.notes}
+                  onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Additional details…" />
               </div>
               <div className="rounded bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-700">
                 <FaExclamationTriangle className="mr-1 inline text-[9px]" />

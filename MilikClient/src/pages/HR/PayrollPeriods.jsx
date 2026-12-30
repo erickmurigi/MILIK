@@ -17,6 +17,7 @@ import ListToolbar from "../../components/common/ListToolbar";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from '../../components/common/MilikTable';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const MONTHS = [
   '', 'January', 'February', 'March', 'April', 'May', 'June',
@@ -50,7 +51,6 @@ function NewPeriodForm({ onSave, onCancel, saving }) {
   const [year, setYear]   = useState(currentYear);
   const [notes, setNotes] = useState('');
 
-  const inputCls = 'h-7 w-full rounded border border-slate-200 bg-white px-3 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]';
 
   return (
     <div className="border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
@@ -64,7 +64,7 @@ function NewPeriodForm({ onSave, onCancel, saving }) {
         </div>
         <div>
           <label className="mb-0.5 block text-xs font-semibold text-slate-700">Notes</label>
-          <input value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
+          <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
         </div>
       </div>
       <div className="flex justify-end gap-2">

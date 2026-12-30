@@ -59,6 +59,7 @@ import {
 import Spinner from "../../components/common/Spinner";
 import { isSelectablePayable } from "../../utils/payableAccounts";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const MILIK_GREEN = "#0B3B2E";
 const CW_METHODS = ["cash", "mpesa", "bank", "card", "other"];
@@ -785,7 +786,7 @@ const INV_POS_DEFAULTS = {
   receiptHeader: "", receiptFooter: "Thank you for your business!",
   showVATBreakdown: true, showCashierName: true, showReceiptNumber: true,
   autoReceiptPrint: true, receiptPaper: "80", currency: "KES", currencySymbol: "Ksh",
-  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, pricesIncludeVat: true, maxDiscountPercent: 100, maxDiscountType: "percent", maxDiscountAmount: 0,
+  vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, minMarginPercent: 10, pricesIncludeVat: true, maxDiscountPercent: 100, maxDiscountType: "percent", maxDiscountAmount: 0,
   blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5, pinLength: "4",
   allowExpiredSale: false,
 };
@@ -1829,6 +1830,7 @@ const CompanySettings = () => {
           kraETIMSEnabled:   d.kraETIMSEnabled   ?? false,
           decimalPlaces:     d.decimalPlaces     ?? 2,
           defaultMarkupPercent: d.defaultMarkupPercent ?? 0,
+          minMarginPercent:  d.minMarginPercent  ?? 10,
           pricesIncludeVat:  d.pricesIncludeVat  ?? false,
           maxDiscountPercent: d.maxDiscountPercent ?? 100,
           maxDiscountType:   d.maxDiscountType === "amount" ? "amount" : "percent",
@@ -1915,6 +1917,7 @@ const CompanySettings = () => {
         ...invPOSForm,
         decimalPlaces: Number(invPOSForm.decimalPlaces),
         defaultMarkupPercent: Number(invPOSForm.defaultMarkupPercent) || 0,
+        minMarginPercent: Math.min(100, Math.max(0, Number(invPOSForm.minMarginPercent) || 0)),
         maxDiscountPercent: Math.min(100, Math.max(0, Number(invPOSForm.maxDiscountPercent) || 0)),
         maxDiscountType: invPOSForm.maxDiscountType === "amount" ? "amount" : "percent",
         maxDiscountAmount: Math.max(0, Number(invPOSForm.maxDiscountAmount) || 0),
@@ -4347,10 +4350,9 @@ const CompanySettings = () => {
                 Reset to default
               </button>
             </div>
-            <textarea rows={20} value={offerLetterForm.body}
+            <TextArea minRows={20} maxRows={40} value={offerLetterForm.body}
               onChange={(e) => setOfferLetterForm({ body: e.target.value })}
               placeholder={OFFER_LETTER_DEFAULTS.body}
-              className="w-full border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
               style={{ minHeight: 420 }} />
             {offerLetterMissingToken && (
               <p className="text-[10px] font-bold text-rose-600">
@@ -4429,10 +4431,9 @@ const CompanySettings = () => {
                 Reset to default
               </button>
             </div>
-            <textarea rows={20} value={saleAgreementForm.body}
+            <TextArea minRows={20} maxRows={40} value={saleAgreementForm.body}
               onChange={(e) => setSaleAgreementForm({ body: e.target.value })}
               placeholder={SALE_AGREEMENT_DEFAULTS.body}
-              className="w-full border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
               style={{ minHeight: 420 }} />
             {saleAgreementMissingToken && (
               <p className="text-[10px] font-bold text-rose-600">
@@ -4597,6 +4598,12 @@ const CompanySettings = () => {
                   value={invPOSForm.defaultMarkupPercent} onChange={setInvPOSVal("defaultMarkupPercent")} placeholder="e.g. 30" />
                 <p className="mt-0.5 text-[10px] text-slate-400">Selling price suggestion = cost price × (1 + markup / 100).</p>
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Warn when margin is below (%)</label>
+                <Input type="number" min="0" max="100" step="1"
+                  value={invPOSForm.minMarginPercent} onChange={setInvPOSVal("minMarginPercent")} placeholder="e.g. 10" />
+                <p className="mt-0.5 text-[10px] text-slate-400">Products under this margin (price before VAT vs cost) are flagged "Low margin". Below cost is always flagged. 0 = only below cost.</p>
+              </div>
             </div>
             <div className="mt-3">
               <ToggleRow checked={invPOSForm.pricesIncludeVat}
@@ -4659,14 +4666,14 @@ const CompanySettings = () => {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Header</label>
-                <textarea rows={3} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                <TextArea
                   value={invPOSForm.receiptHeader} onChange={setInvPOSVal("receiptHeader")}
                   placeholder="e.g. Open Mon–Sat 8am–8pm · Till no. 123456" />
                 <p className="mt-0.5 text-[10px] text-slate-400">Extra lines printed under your company details. One line per row.</p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">Receipt Footer</label>
-                <textarea rows={2} className="w-full resize-none border border-slate-300 bg-white px-2.5 py-1.5 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+                <TextArea
                   value={invPOSForm.receiptFooter} onChange={setInvPOSVal("receiptFooter")}
                   placeholder="e.g. Thank you for your business!" />
               </div>
@@ -5491,13 +5498,10 @@ const CompanySettings = () => {
           )}
           <div>
             <label className="mb-1 block text-xs font-bold text-slate-700">Body *</label>
-            <textarea
-              rows={6}
-              className="w-full border border-slate-300 bg-white px-3 py-2 text-[12px] text-slate-800 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
+            <TextArea minRows={6} maxRows={12}
               value={formData.body || ""}
               onChange={(e) => setFormData((prev) => ({ ...prev, body: e.target.value }))}
-              placeholder="Message text. Use placeholders the way your other SMS/email templates do."
-            />
+              placeholder="Message text. Use placeholders the way your other SMS/email templates do." />
           </div>
           <ToggleRow
             checked={formData.isActive !== false}
@@ -6005,13 +6009,10 @@ const CompanySettings = () => {
 
                   <div className="border border-slate-200 bg-slate-50 px-3 py-2">
                     <label className={labelClass}>Notes</label>
-                    <textarea
-                      rows={8}
-                      className={`${inputClass} min-h-[180px]`}
+                    <TextArea minRows={8} maxRows={16}
                       value={penaltyRuleForm.notes}
                       onChange={(e) => setPenaltyRuleForm((prev) => ({ ...prev, notes: e.target.value }))}
-                      placeholder="Optional internal guidance for the team."
-                    />
+                      placeholder="Optional internal guidance for the team." />
                   </div>
                 </div>
               </div>

@@ -10,6 +10,7 @@ import {
 } from '../../utils/workspaceTabsStore';
 import { preloadRoute, preloadRoutesWhenIdle } from '../../utils/routePreloader';
 import { confirmLeave, dirtyPaths } from '../../utils/unsavedChanges';
+import { pathHasDraft } from '../../utils/draftStore';
 import { openableRoute } from '../../utils/moduleLanding';
 import { WORKSPACE_MODULE_KEY } from '../../utils/workspaceTabsStore';
 import { useTerm } from '../../hooks/useTerm';
@@ -162,7 +163,8 @@ const ModuleTabManager = ({ darkMode }) => {
   const switchModule = useCallback(async (moduleId) => {
     if (!MODULES[moduleId] || !isWorkspaceAllowed(currentUser, currentCompany, moduleId)) return;
     const route = openableRoute(currentUser, currentCompany, lastRouteInWorkspace(companyId, moduleId), WORKSPACE_MODULE_KEY[moduleId]);
-    if (route.split('?')[0] !== location.pathname && !(await confirmLeave())) return;
+    // switching module keeps a page's draft, so only pages without one ask
+    if (route.split('?')[0] !== location.pathname && !pathHasDraft(location.pathname) && !(await confirmLeave())) return;
     updateCompanyModules(companyId, (prev) => (prev.activeModule === moduleId ? prev : { ...prev, activeModule: moduleId }));
     if (route === location.pathname + location.search) return;
     preloadRoute(route);

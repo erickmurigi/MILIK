@@ -4,6 +4,7 @@ import { useSelector } from "react-redux";
 import { FaEnvelope, FaTimes } from "react-icons/fa";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
+import TextArea from "../../components/common/TextArea";
 
 const BUILTIN_TEMPLATES = {
   buyer: [
@@ -123,12 +124,9 @@ export default function SaleEmailModal({ title, subtitle, emailForm, setEmailFor
           </div>
           <div>
             <label className="mb-1 block text-[10px] font-black uppercase tracking-wider text-slate-500">Message</label>
-            <textarea
-              rows={6}
+            <TextArea minRows={6} maxRows={12}
               value={emailForm.body}
-              onChange={(e) => setEmailForm((f) => ({ ...f, body: e.target.value }))}
-              className="w-full border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#1a4069] focus:outline-none"
-            />
+              onChange={(e) => setEmailForm((f) => ({ ...f, body: e.target.value }))} />
           </div>
         </div>
 

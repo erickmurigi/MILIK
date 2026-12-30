@@ -8,8 +8,9 @@ import CurrencyInput from '../../components/common/CurrencyInput';
 import { Section } from '../../components/Clients/clientUi';
 import { clientsCollectionsApi, unwrap, apiError } from '../../services/clientsCollectionsApi';
 import {
-  inputClass, labelClass, tableInputClass, textareaClass, footerBtn, footerPrimary, iconBtn, iconBtnDanger, useClientsAccess,
+  inputClass, labelClass, tableInputClass, footerBtn, footerPrimary, iconBtn, iconBtnDanger, useClientsAccess,
 } from '../../components/Clients/clientHelpers';
+import TextArea from "../../components/common/TextArea";
 
 const MERGE_FIELDS = ['clientName', 'invoiceNumber', 'amount', 'outstanding', 'dueDate', 'daysOverdue', 'payInstructions', 'companyName'];
 const LIMIT_ACTIONS = [
@@ -39,7 +40,7 @@ const TemplateField = ({ label, value, onChange, rows = 0 }) => {
         ))}
       </div>
       {rows
-        ? <textarea ref={ref} rows={rows} className={textareaClass} value={value} onChange={(e) => onChange(e.target.value)} />
+        ? <TextArea ref={ref} minRows={rows} maxRows={Math.max(12, rows * 2)} value={value} onChange={(e) => onChange(e.target.value)} />
         : <input ref={ref} className={inputClass} value={value} onChange={(e) => onChange(e.target.value)} />}
       {!rows && label.startsWith('SMS') && <p className="mt-0.5 text-[10px] text-slate-500">{value.length} chars</p>}
     </div>
@@ -176,7 +177,7 @@ const ClientDunningSettings = () => {
             <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
               <Section title="Payment instructions">
                 <label className={labelClass}>Shown in every reminder as {'{{payInstructions}}'}</label>
-                <textarea rows={3} maxLength={500} className={textareaClass} value={settings.payInstructions || ''} onChange={(e) => set('payInstructions', e.target.value)} placeholder="Pay via M-Pesa Paybill 123456, account = invoice number, or bank transfer to …" />
+                <TextArea maxLength={500} value={settings.payInstructions || ''} onChange={(e) => set('payInstructions', e.target.value)} placeholder="Pay via M-Pesa Paybill 123456, account = invoice number, or bank transfer to …" />
                 <div className="mt-2 w-48">
                   <label className={labelClass}>Skip balances below</label>
                   <CurrencyInput value={settings.minimumAmount} onChange={(e) => set('minimumAmount', e.target.value)} />

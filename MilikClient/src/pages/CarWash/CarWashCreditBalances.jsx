@@ -19,6 +19,7 @@ import AppSelect from "../../components/common/AppSelect";
 import { fmtDate } from "../../utils/dates";
 import { useConfirm } from "../../context/ConfirmContext";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const fmt = formatMoney;
 
@@ -221,12 +222,10 @@ const RefundModal = ({ credit, cashbooks, onRefund, onClose }) => {
             <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-widest text-slate-900">
               Note (optional)
             </label>
-            <input
-              className="h-9 w-full border border-slate-300 px-2 text-sm focus:border-orange-400 focus:outline-none"
+            <TextArea
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Customer requested refund in cash"
-            />
+              placeholder="e.g. Customer requested refund in cash" />
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">

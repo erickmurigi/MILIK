@@ -17,12 +17,13 @@ import { useTabState } from "../../hooks/useTabState";
 import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import MilikTable from "../../components/common/MilikTable";
-import { inputClass, labelClass } from "../../utils/formStyles";
+import { labelClass } from "../../utils/formStyles";
 import { useTerms, TERM_DEFAULTS } from "../../hooks/useTerm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
 import { agentPayTo } from "./saleCommissionStatementPrint";
+import TextArea from "../../components/common/TextArea";
 
 // Import preview: the first rows of the file, before anything is saved
 const AGENT_IMPORT_PREVIEW = [
@@ -92,7 +93,7 @@ function TransferBookModal({ agent, agentOptions, saving, onTransfer, onClose })
         <AppSelect label={`Transfer to (active ${T.saleAgent.toLowerCase()})`} value={toAgent} onChange={(v) => setToAgent(v ?? "")} options={options} size="md" />
         <div>
           <label className={labelClass}>Reason</label>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Left the company, long leave" className={inputClass} />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Left the company, long leave" />
         </div>
         <p className="text-[10px] text-slate-500">Every lead and customer moves. Offers, deals and commissions stay with {agent.fullName}, so who-sold-what and commission history don't change. The transfer is recorded in the audit log.</p>
       </div>

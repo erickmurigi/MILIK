@@ -27,6 +27,7 @@ import MilikTable from "../../components/common/MilikTable";
 import TierListEditor from "./TierListEditor";
 import { hasCompanyPermission } from "../../utils/permissions";
 import { selectCurrentUser } from "../../redux/selectors";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_BADGE = {
   pending:   "border-amber-200 bg-amber-50 text-amber-700",
@@ -417,7 +418,7 @@ function ChangeWhtModal({ commission, saving, onClose, onSubmit }) {
         </div>
         <div className="md:col-span-2">
           <label className={labelClass}>Reason<Required /></label>
-          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={inputClass} placeholder="e.g. KRA exemption certificate presented for this sale" />
+          <TextArea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. KRA exemption certificate presented for this sale" />
         </div>
       </div>
       <p className="mt-3 text-[10px] text-slate-400">Only possible before anything is paid out. Later changes to the agent's or company's WHT setting won't change this commission.</p>

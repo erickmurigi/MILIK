@@ -1,6 +1,7 @@
 ﻿import chartOfAccountsRoutes from "./routes/chartOfAccounts.js";
 import { Server } from "socket.io";
 import { setIO } from "./utils/socketManager.js";
+import { liveChangesMiddleware } from "./utils/liveChanges.js";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -108,6 +109,7 @@ import invCostTypeRoutes      from "./modules/inventory/routes/costTypes.js";
 import invPaymentMethodRoutes from "./modules/inventory/routes/paymentMethods.js";
 import invPOSSettingsRoutes      from "./modules/inventory/routes/posSettings.js";
 import invSupplierPaymentRoutes  from "./modules/inventory/routes/supplierPayments.js";
+import invCreditCustomerRoutes   from "./modules/inventory/routes/creditCustomers.js";
 import invDashboardRoutes       from "./modules/inventory/routes/dashboard.js";
 import carWashServiceRoutes from "./modules/carwash/routes/services.js";
 import carWashJobRoutes from "./modules/carwash/routes/jobs.js";
@@ -697,6 +699,9 @@ app.get("/api", (req, res) => {
 // Authenticated file serving — requires a valid, non-revoked session.
 app.use("/uploads", verifyToken, express.static(UPLOADS_ROOT));
 
+// after any successful save, the company's other open screens are told to refresh (utils/liveChanges.js)
+app.use(liveChangesMiddleware);
+
 app.use("/api/auth", authRoutes);
 app.use("/api/push", pushTokenRoutes);
 app.use("/api/trial", trialLimiter, trialRoutes);
@@ -848,6 +853,7 @@ app.use("/api/inventory/cost-types",      invCostTypeRoutes);
 app.use("/api/inventory/payment-methods", invPaymentMethodRoutes);
 app.use("/api/inventory/pos-settings",     invPOSSettingsRoutes);
 app.use("/api/inventory/supplier-payments", invSupplierPaymentRoutes);
+app.use("/api/inventory/credit-customers", invCreditCustomerRoutes);
 // Client Management — sub-resource routes must be registered BEFORE the parent
 // so that /api/clients/contracts is not caught by the /:id handler in clientRoutes
 // A provider write that can actually change what a licence owes (new/edited contract or

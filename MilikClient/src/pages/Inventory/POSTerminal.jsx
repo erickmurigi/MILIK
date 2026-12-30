@@ -4,7 +4,9 @@ import { useTabState, getTabCache } from "../../hooks/useTabState";
 import useDebounce from "../../hooks/useDebounce";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { selectCurrentCompany } from "../../redux/selectors";
+import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
+import { hasCompanyPermission } from "../../utils/permissions";
+import { useConfirmOrNative } from "../../context/ConfirmContext";
 import { toast } from "react-toastify";
 import { printReceipt } from "../../utils/posReceipt";
 import { printSessionReport } from "./invPrint";
@@ -31,6 +33,7 @@ import { cashCountRows, cashCountTotal } from "./cashCountMath";
 import { fmtAmt, isSerialProduct, serialsText } from "./invHelpers";
 import { SerialPickModal } from "./SerialsBox";
 import { useInvLocationsQuery, useInvCategories, usePosSettings, usePaymentMethods } from "./invStockPickers";
+import TextArea from "../../components/common/TextArea";
 
 /* Money on the till always reads "KES 1,250.00". */
 const kes = (v) => `KES ${fmtAmt(v)}`;
@@ -348,6 +351,11 @@ const POSTerminal = () => {
   /* Active company — used to detect company switches and reset POS state */
   const company   = useSelector(selectCurrentCompany);
   const companyId = company?._id;
+  const currentUser = useSelector(selectCurrentUser);
+  const myId = String(currentUser?._id || currentUser?.id || "");
+  const confirm = useConfirmOrNative();
+  // Moving a device to another till is a manager's call: the till decides whose drawer the cash lands in
+  const canManageTills = hasCompanyPermission(currentUser, company, "inv-tills", "manage", "inventory");
   // read once per mount; only used when this tab has no remembered cart yet (e.g. after a refresh)
   const liveDraftRef = useRef(undefined);
   if (liveDraftRef.current === undefined) liveDraftRef.current = readLiveCart(companyId);
@@ -449,7 +457,7 @@ const POSTerminal = () => {
   const [smsBusy,      setSmsBusy]      = useState(false);
 
   /* POS settings — whether shelf prices include VAT (shared cache; a settings save refreshes it) */
-  const posSettings = usePosSettings({ enabled: !!session, staleTime: 60_000 });
+  const posSettings = usePosSettings({ enabled: Boolean(companyId), staleTime: 60_000 });
 
   /* Till PINs: who is selling (cashier PIN, when the company turned it on) and manager approvals */
   const pin = useCashierPin(companyId, session?.till?._id || session?.till || selectedTill, {
@@ -574,7 +582,26 @@ const POSTerminal = () => {
       if (!next && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
     } catch { /* browser refused — the in-page full screen still applies */ }
   };
-  const changeTill = () => { writeDevice(companyId, { till: "" }); setSelectedTill(""); };
+  const changeTill = async () => {
+    if (!canManageTills) {
+      if (posSettings?.cashierPins) {
+        const token = await requestApproval("override", "Move this device to another till");
+        if (!token) return;
+      } else if (!(await confirm({ title: "Change till?", message: "This device is set to this till. Only change it if a manager asked you to.", confirmText: "Change till" }))) return;
+    }
+    writeDevice(companyId, { till: "" }); setSelectedTill("");
+  };
+  // Picking a till someone else has open: selling on it puts cash in their drawer, so ask first
+  const pickTill = async (t) => {
+    const owner = t.openSession?.openedBy;
+    const ownerId = String(owner?._id || owner || "");
+    if (t.openSession && ownerId && ownerId !== myId) {
+      const who = [owner?.otherNames, owner?.surname].filter(Boolean).join(" ") || owner?.name || "another cashier";
+      const ok = await confirm({ title: "Till in use", message: `${t.name} is open under ${who}. Sales here go into their drawer and their count. Use it anyway?`, confirmText: "Use this till" });
+      if (!ok) return;
+    }
+    setSelectedTill(t._id);
+  };
 
   /* Text the receipt to the customer */
   const sendSmsReceipt = async (sale, phone) => {
@@ -972,7 +999,7 @@ const POSTerminal = () => {
                   <p className="mb-1 text-[10px] font-black uppercase tracking-wide text-emerald-300">{branch}</p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {list.map((t) => (
-                      <button key={t._id} type="button" onClick={() => setSelectedTill(t._id)}
+                      <button key={t._id} type="button" onClick={() => pickTill(t)}
                         className="border border-white/20 bg-white/10 px-3 py-2.5 text-left text-white hover:border-[#F85A00] hover:bg-white/20">
                         <span className="block text-sm font-extrabold">{t.name}</span>
                         <span className="block truncate text-[10px] text-emerald-200/80">
@@ -1018,12 +1045,13 @@ const POSTerminal = () => {
             <button onClick={handleOpenSession} className="bg-[#F85A00] py-2 text-sm font-extrabold text-white hover:bg-[#E04F00]">
               Open Session
             </button>
-            <button onClick={changeTill} className="text-xs text-emerald-300 hover:text-white">← Change Till</button>
+            <button onClick={changeTill} className="text-xs text-emerald-300 hover:text-white">← Change Till{!canManageTills && posSettings?.cashierPins ? " (manager)" : ""}</button>
             <button onClick={toggleFullScreen} className="text-[11px] text-emerald-400/80 hover:text-white">
               {fullScreen ? "Exit full screen" : "Use full screen on this device"}
             </button>
           </div>
         </div>
+        {approvalModal}
       </PosShell>
     );
   }
@@ -1069,6 +1097,15 @@ const POSTerminal = () => {
             </button>
           </div>
         </div>
+
+        {/* A shift from an earlier day that nobody closed: the day's cash is mixed in until it is counted */}
+        {session.leftOpen && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+            <span className="font-bold">This shift was left open since {fmtDateTime(session.openedAt)}.</span>
+            <span className="truncate">Count the drawer and close it, then open a fresh shift for today.</span>
+            <button type="button" onClick={handleCloseSession} className="ml-auto shrink-0 font-bold text-amber-900 underline hover:text-amber-700">Close shift now</button>
+          </div>
+        )}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
 
@@ -1745,7 +1782,7 @@ const POSTerminal = () => {
 
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Notes</label>
-                <input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                <TextArea value={notes} onChange={(e) => setNotes(e.target.value)} />
               </div>
 
               <button

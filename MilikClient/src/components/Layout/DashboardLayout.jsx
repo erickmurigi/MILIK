@@ -41,6 +41,8 @@ import { useQuery } from "@tanstack/react-query";
 import { saleApi } from "../../services/propertySaleApi";
 import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { useUnsavedChangesGuard } from "../../utils/unsavedChanges";
+import { setDraftScope } from "../../utils/draftStore";
+import { useLiveRefresh } from "../../utils/liveRefresh";
 
 const MENU_PERMISSION_MAP = {
   "properties-list": { resource: "properties", action: "view", moduleKey: "propertyManagement" },
@@ -140,6 +142,8 @@ const MENU_PERMISSION_MAP = {
   "pos-terminal":        { resource: "pos-terminal",        action: "view",   moduleKey: "inventory" },
   "pos-sales":           { resource: "pos-sales",           action: "view",   moduleKey: "inventory" },
   "pos-returns":         { resource: "pos-sales",           action: "view",   moduleKey: "inventory" },
+  "pos-credit":          { resource: "pos-credit",          action: "view",   moduleKey: "inventory" },
+  "pos-credit-payments": { resource: "pos-credit",          action: "view",   moduleKey: "inventory" },
   "pos-sessions":        { resource: "pos-sessions",        action: "view",   moduleKey: "inventory" },
   "inv-adjustments":       { resource: "inv-stock",      action: "adjust", moduleKey: "inventory" },
   "inv-stock-takes":       { resource: "inv-stock-takes", action: "view",  moduleKey: "inventory" },
@@ -323,6 +327,10 @@ export const DashboardChrome = ({ children, lockContentScroll = false, setLockCo
   const contentRef = useRef(null);
   useScrollMemory(contentRef, location.pathname, currentCompany?._id);
   useUnsavedChangesGuard(contentRef, location.pathname);
+  // drafts (utils/draftStore) are kept per signed-in user + active company; set before any page renders
+  setDraftScope(currentUser?._id || currentUser?.id, currentCompany?._id || localStorage.getItem("milik_active_company_id"));
+  // other people's saves refresh what's on screen (utils/liveRefresh)
+  useLiveRefresh(currentCompany?._id || null, currentUser?._id || currentUser?.id || null);
 
   return (
     <div
@@ -875,6 +883,8 @@ const TopToolbar = React.memo(({
         "pos-terminal":        "/pos/terminal",
         "pos-sales":           "/pos/sales",
         "pos-returns":         "/pos/returns",
+        "pos-credit":          "/inventory/credit-customers",
+        "pos-credit-payments": "/inventory/credit-payments",
         "pos-sessions":        "/pos/sessions",
         documentation: "/help/documentation",
         support: "/help/support",
@@ -1815,6 +1825,9 @@ const TopToolbar = React.memo(({
             { id: "pos-terminal", label: "POS Terminal",  icon: FaCashRegister },
             { id: "pos-sales",    label: "Sales History", icon: FaFileInvoice },
             { id: "pos-returns",  label: "Returns",       icon: FaUndoAlt },
+            { type: "separator" },
+            { id: "pos-credit",   label: "Credit Customers", icon: FaHandHolding },
+            { id: "pos-credit-payments", label: "Credit Payments", icon: FaMoneyBillWave },
           ],
         },
         {

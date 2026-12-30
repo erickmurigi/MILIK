@@ -24,6 +24,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDate, fmtDateTime, todayISO, datePresetRanges, matchDatePreset, DATE_PRESET_OPTIONS } from "../../utils/dates";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const NS = "/carwash/deposits";
 const DEFAULT_PAGE_SIZE = 50;
@@ -86,8 +87,8 @@ const CarWashDeposits = () => {
   const [appliedFilters, setAppliedFilters] = useTabState(`${NS}:rangeApplied`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, DEFAULT_PAGE_SIZE);
-  const [form, setForm] = useState(() => readDraft("cw-deposits-form") || emptyForm());
-  const [showModal, setShowModal] = useState(false);
+  const [form, setForm] = useTabState("/carwash/deposits:form", () => readDraft("cw-deposits-form") || emptyForm());
+  const [showModal, setShowModal] = useTabState("/carwash/deposits:showModal", false);
   const [saving, setSaving] = useState(false);
   const [expandedMobile, setExpandedMobile] = useState(null);
 
@@ -365,7 +366,7 @@ const CarWashDeposits = () => {
                 onChange={(v) => setForm((prev) => ({ ...prev, cashbookAccount: v ?? "" }))} options={cashbookOptions} />
             </div>
             <div className="md:col-span-2"><label className={labelClass}>Reference</label><input className={inputClass} value={form.reference} onChange={(e) => setForm((prev) => ({ ...prev, reference: e.target.value }))} placeholder="Bank slip, M-Pesa ref..." /></div>
-            <div className="md:col-span-2"><label className={labelClass}>Notes</label><textarea className="min-h-20 w-full border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none" value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} /></div>
+            <div className="md:col-span-2"><label className={labelClass}>Notes</label><TextArea value={form.notes} onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))} /></div>
           </form>
         </Modal>
       )}

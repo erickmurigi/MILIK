@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import {
   FaBan, FaBoxes, FaBoxOpen, FaCalendarAlt, FaCashRegister, FaChartLine, FaChevronLeft, FaChevronRight, FaClipboardCheck,
-  FaExclamationTriangle, FaExchangeAlt, FaFileInvoice, FaMoneyBillWave, FaReceipt, FaRedoAlt, FaTruck, FaUndoAlt, FaWarehouse,
+  FaExclamationTriangle, FaExchangeAlt, FaFileInvoice, FaMoneyBillWave, FaPercent, FaReceipt, FaRedoAlt, FaTruck, FaUndoAlt, FaWarehouse,
 } from "react-icons/fa";
 import { selectCurrentCompany } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
@@ -75,7 +75,7 @@ const InventoryDashboard = () => {
   const c = d?.counts;
   const isToday = date === today;
   const day = isToday ? "today" : dayLabel(date);
-  const go = useCallback((to) => () => navigate(to), [navigate]);
+  const go = useCallback((to, state) => () => navigate(to, state ? { state } : undefined), [navigate]);
   const methods = useMemo(() => Object.entries(s?.byMethod || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), [s]);
   const methodMax = methods[0]?.[1] || 0;
   const methodTotal = methods.reduce((t, [, v]) => t + v, 0);
@@ -104,12 +104,16 @@ const InventoryDashboard = () => {
 
   const attention = [
     { label: "Tills open now", icon: FaCashRegister, count: c?.openSessions, to: "/pos/sessions" },
+    { label: "Shifts left open", icon: FaExclamationTriangle, count: c?.leftOpenSessions, note: c?.leftOpenSessions ? "From an earlier day: count and close" : null, to: "/pos/sessions", state: { listFilters: { status: "left_open" }, tabTitle: "Sessions" } },
     { label: "Out of stock", icon: FaBan, count: c?.outOfStock, to: "/inventory/low-stock" },
     { label: "Low stock", icon: FaExclamationTriangle, count: c?.lowStock, to: "/inventory/low-stock" },
     {
       label: "Expiring in 30 days", icon: FaCalendarAlt, count: d?.expiring?.count, to: "/inventory/expiring",
       note: d?.expiring?.count ? `${kes(d.expiring.value)}${d.expiring.expired ? ` · ${d.expiring.expired} expired` : ""}` : null,
     },
+    // margin alerts open Products already filtered (target set in Settings → POS)
+    { label: "Selling below cost", icon: FaPercent, count: d?.margins?.belowCost, note: d?.margins?.belowCost ? "Price before VAT is under average cost" : null, to: "/inventory/products", state: { listFilters: { margin: "below_cost" }, tabTitle: "Products" } },
+    { label: "Low margin", icon: FaPercent, count: d?.margins?.low, note: d?.margins?.low ? `Under your ${d.margins.target}% target` : null, to: "/inventory/products", state: { listFilters: { margin: "low" }, tabTitle: "Products" } },
     { label: "Transfers on the road", icon: FaExchangeAlt, count: c?.inTransit, note: c?.inTransit ? kes(d.inTransitValue) : null, to: "/inventory/transfers" },
     { label: "Purchase orders open", icon: FaFileInvoice, count: c?.openPurchaseOrders, note: c?.openPurchaseOrders ? kes(c.openPurchaseValue) : null, to: "/inventory/purchase-orders" },
   ];
@@ -223,7 +227,7 @@ const InventoryDashboard = () => {
               right={<span className="text-[10px] font-bold text-[#0B3B2E]">{loading ? "…" : `${live} need${live === 1 ? "s" : ""} attention`}</span>}
             >
               <div className="divide-y divide-slate-100">
-                {attention.map((a) => <DashboardActionRow key={a.label} icon={a.icon} label={a.label} note={a.note} count={a.count} onClick={go(a.to)} />)}
+                {attention.map((a) => <DashboardActionRow key={a.label} icon={a.icon} label={a.label} note={a.note} count={a.count} onClick={go(a.to, a.state)} />)}
               </div>
             </DashboardCard>
 

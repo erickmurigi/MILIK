@@ -1,12 +1,11 @@
 import mongoose from "mongoose";
 import ChartOfAccount from "../../../models/ChartOfAccount.js";
 import InvProduct from "../models/InvProduct.js";
-import InvStockLevel from "../models/InvStockLevel.js";
 import InvSupplier from "../models/InvSupplier.js";
 import InvCostType from "../models/InvCostType.js";
 import { createError } from "../../../utils/error.js";
-import { postEntries } from "../../../services/ledgerPostingService.js";
-import { resolveInvAccount, resolveSupplierApAccount, reverseInvJournals } from "./inventoryAccountingService.js";
+import { resolveInvAccount, resolveSupplierApAccount, reverseInvJournals, postInvJournal } from "./inventoryAccountingService.js";
+import { companyOnHand } from "./stockLedger.js";
 
 // ─── Extra costs on a delivery ("landed costs") ──────────────────────────────────────────────
 // Transport, clearing, duty, loading — what it cost to get a delivery onto the shelf. IAS 2 (and Sage,
@@ -27,12 +26,10 @@ const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const roundCost = (n) => Math.round(Number(n) * 10000) / 10000;
 const isId = (v) => mongoose.Types.ObjectId.isValid(String(v || ""));
 
+// company-wide on hand, stock on the road between branches included (it carries the cost too)
 const onHandTotals = async (business, productIds, session) => {
-  const rows = await InvStockLevel.aggregate([
-    { $match: { business: new mongoose.Types.ObjectId(String(business)), product: { $in: productIds.map((id) => new mongoose.Types.ObjectId(String(id))) } } },
-    { $group: { _id: "$product", qty: { $sum: "$qty" } } },
-  ]).session(session);
-  return new Map(rows.map((r) => [String(r._id), Math.max(0, Number(r.qty) || 0)]));
+  const held = await companyOnHand(business, productIds, session);
+  return new Map([...held].map(([id, qty]) => [id, Math.max(0, Number(qty) || 0)]));
 };
 
 /** Cleans and checks the costs a request sends. Returns plain objects ready to apply. */
@@ -167,7 +164,7 @@ export const applyExtraCosts = async ({ business, order, receipt, costs, userId,
       ...base, accountId: payee._id, direction: "credit", amount: round2(cost.amount + cost.vatAmount),
       notes: cost.payTo === "paid" ? `${note} — paid from ${payee.name || "cashbook"}` : `${note} — payable`,
     });
-    await postEntries(entries, { session });
+    await postInvJournal(entries, { session });
   }
 
   for (const p of products) {
@@ -215,7 +212,7 @@ export const removeExtraCosts = async ({ business, order, receipt, costId = null
       journalGroupId: new mongoose.Types.ObjectId(), category: "POS_PURCHASE", createdBy: userId, allowUnscoped: true,
     };
     const note = `Extra cost removed on PO ${order.poNumber} — stock already sold`;
-    await postEntries([
+    await postInvJournal([
       { ...base, accountId: inventoryAcc._id, direction: "debit", amount: leftover, notes: note },
       { ...base, accountId: cogsAcc._id, direction: "credit", amount: leftover, notes: note },
     ], { session });

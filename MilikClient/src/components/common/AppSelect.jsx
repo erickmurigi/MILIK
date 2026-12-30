@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { FaChevronDown, FaPlus, FaSearch, FaTimes } from "react-icons/fa";
+import { announceEdit } from "../../utils/unsavedChanges";
 
 /**
  * AppSelect — drop-in replacement for <select> across the app.
@@ -92,6 +93,7 @@ const AppSelect = ({
     (opt) => {
       if (opt.disabled) return;
       onChange?.(opt.value);
+      announceEdit(triggerRef.current); // a pick counts as an edit for "unsaved changes" (filters are ignored there)
       close();
     },
     [onChange, close]
@@ -273,6 +275,7 @@ const AppSelect = ({
               onMouseDown={(e) => {
                 e.stopPropagation();
                 onChange?.(null);
+                announceEdit(triggerRef.current);
               }}
               className="p-0.5 text-slate-400 hover:text-slate-700"
               aria-label="Clear"

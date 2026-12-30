@@ -42,7 +42,9 @@ import {
   makeDefaultAssignment,
   applyProfileToAssignment,
   applyRoleToAssignment,
+  assignmentIsCustom,
 } from '../../utils/userProfileAssignment';
+import { useConfirmOrNative } from '../../context/ConfirmContext';
 
 const PROFILE_OPTIONS = [
   { value: 'Administrator',  label: 'Administrator',  description: 'Full access across all modules — can manage users, settings & all operations' },
@@ -434,6 +436,12 @@ export default function AddUserPage() {
     () => PROFILE_OPTIONS.find((p) => p.value === form.profile)?.description,
     [form.profile]
   );
+  const confirm = useConfirmOrNative();
+  // Companies where this user's rights were changed by hand away from the profile: the user is "Custom" there
+  const customCompanyNames = useMemo(() => form.companyAssignments.flatMap((a) => {
+    const company = companies.find((c) => c._id === a.company);
+    return assignmentIsCustom(form.profile, a, company) ? [company.companyName || 'a company'] : [];
+  }), [form.companyAssignments, form.profile, companies]);
 
   const primaryCompanyName = useMemo(
     () => availableCompanies.find((c) => c._id === form.primaryCompany)?.companyName || '—',
@@ -450,8 +458,19 @@ export default function AddUserPage() {
       ),
     }));
 
-  const handleProfileChange = (profile) => {
-    if (!profile) return;
+  const handleProfileChange = async (profile) => {
+    if (!profile || profile === form.profile) return;
+    // A profile change rewrites the rights in every company: say so before hand-made changes are lost
+    if (customCompanyNames.length || isEditing) {
+      const ok = await confirm({
+        title: `Change profile to ${profile}?`,
+        message: customCompanyNames.length
+          ? `This resets the rights in ${customCompanyNames.join(', ')} to the ${profile} profile. The changes made by hand there will be lost.`
+          : `This resets this user's rights in every company to the ${profile} profile.`,
+        confirmText: 'Change profile',
+      });
+      if (!ok) return;
+    }
     setForm((prev) => ({
       ...prev,
       profile,
@@ -735,6 +754,11 @@ export default function AddUserPage() {
                         options={PROFILE_SELECT_OPTIONS}
                         size="sm"
                       />
+                      {customCompanyNames.length > 0 && (
+                        <p className="mt-0.5 text-[11px] font-semibold text-amber-700" title={`Rights changed by hand in: ${customCompanyNames.join(', ')}`}>
+                          Custom: rights changed from this profile{customCompanyNames.length > 1 ? ` in ${customCompanyNames.length} companies` : ''}
+                        </p>
+                      )}
                     </div>
 
                     {/* setting someone else's password: admins only, never on another admin (server enforces; Reset password emails one) */}

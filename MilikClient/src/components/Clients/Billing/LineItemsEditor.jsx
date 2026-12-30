@@ -9,6 +9,7 @@ import { blankLine } from './billingLines';
 import {
   FREQUENCY_OPTIONS, TIMING_OPTIONS, RECOGNITION_OPTIONS, lineAmounts, taxOf, money,
 } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 const LineRow = memo(function LineRow({ line, idx, mode, taxCodes, taxOptions, taxMode, incomeOptions, disabled, onField, onRemove, canRemove }) {
   const a = lineAmounts({ ...line, ...taxOf(taxCodes, line.taxCodeKey), taxMode });
@@ -27,7 +28,7 @@ const LineRow = memo(function LineRow({ line, idx, mode, taxCodes, taxOptions, t
           <input className={tableInputClass} value={line.itemName} disabled={disabled} onChange={set('itemName')} placeholder={`Item / service ${idx + 1}`} maxLength={120} />
         </td>
         <td className="px-1 py-1">
-          <input className={tableInputClass} value={line.description} disabled={disabled} onChange={set('description')} placeholder="Description" maxLength={300} />
+          <TextArea value={line.description} disabled={disabled} onChange={set('description')} placeholder="Description" maxLength={300} maxRows={3} />
         </td>
         <td className="w-14 px-1 py-1">
           <input className={`${tableInputClass} text-right`} inputMode="decimal" value={line.quantity} disabled={disabled} onChange={(e) => onField(line.key, 'quantity', e.target.value.replace(/[^0-9.]/g, ''))} />

@@ -15,6 +15,9 @@ import { inputClass, labelClass } from "../../utils/formStyles";
 import { fmtDate } from "../../utils/dates";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import TextArea from "../../components/common/TextArea";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const fmtSvc  = (svc, fallback = "—") => svc ? (svc.category ? `${svc.category} — ${svc.name}` : svc.name) : fallback;
 
@@ -139,12 +142,10 @@ function ReversePayoutModal({ target, onClose, onConfirm }) {
           </div>
           <div>
             <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Reason / Notes (optional)</label>
-            <input
-              className="h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-rose-400 focus:outline-none"
+            <TextArea
               placeholder="Enter reason for reversal…"
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
+              onChange={(e) => setNotes(e.target.value)} />
           </div>
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -165,8 +166,9 @@ function ReversePayoutModal({ target, onClose, onConfirm }) {
 
 // Pay-out creation modal — owns form/damages/savings state locally so keystrokes
 // in Reference/Notes no longer re-render the parent page or its MilikTable.
-function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSaved }) {
-  const [form, setForm] = useState(() => {
+// what was typed is a draft (tab switch / refresh) until it is saved or cancelled
+function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose: closeModal, onSaved }) {
+  const [form, setForm, draft] = useDraftState("/carwash/commissions/payouts:form", () => {
     const firstStaff = payableComms[0]?.staff?._id || "";
     return {
       staff: firstStaff,
@@ -178,6 +180,7 @@ function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSa
       notes: "",
     };
   });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [refError, setRefError]                     = useState(false);
   const [pendingSavings, setPendingSavings]         = useState(0);
   const [pendingDamages, setPendingDamages]         = useState(0);
@@ -243,6 +246,7 @@ function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSa
     try {
       await carWashApi.createCommissionPayout(form);
       toast.success("Commission payout recorded");
+      draft.clear();
       onSaved();
     } catch (err) {
       toast.error(err?.response?.data?.message || "Failed to record payout");
@@ -270,6 +274,7 @@ function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSa
       }
     >
       <form id="cw-payout-form" onSubmit={savePayout} className="grid gap-3 sm:grid-cols-2">
+        <DraftNotice draft={draft} className="sm:col-span-2" />
         <div>
           <AppSelect
             label="Staff"
@@ -323,7 +328,7 @@ function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSa
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <input className={inputClass} value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional" />
+          <TextArea value={form.notes} onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))} placeholder="Optional" />
         </div>
 
         {/* Payout breakdown */}
@@ -436,12 +441,12 @@ function PayoutModal({ payableComms, staffList, cashbooks, canPay, onClose, onSa
 
 const CarWashCommissionPayouts = () => {
   const currentCompany = useSelector(selectCurrentCompany);
-  const [payableComms, setPayableComms] = useState([]);
+  const [payableComms, setPayableComms] = useTabState("/carwash/commissions/payouts:payable", []);
   const [page, setPage]                 = useTabState("/carwash/commissions/payouts:page", 1);
   const [pageSize, setPageSize]         = useTabState("/carwash/commissions/payouts:pageSize", DEFAULT_PAGE_SIZE);
   const [filters, setFilters]           = useTabState("/carwash/commissions/payouts:filters", emptyFilters);
   const [applied, setApplied]           = useTabState("/carwash/commissions/payouts:applied", emptyFilters);
-  const [showModal, setShowModal]       = useState(false);
+  const [showModal, setShowModal]       = useTabState("/carwash/commissions/payouts:showModal", false);
   const [reverseTarget, setReverseTarget]   = useState(null);
   const canPay = useCarWashPermission("carwash-commissions", "pay");
 

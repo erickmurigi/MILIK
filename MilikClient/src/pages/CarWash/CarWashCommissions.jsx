@@ -12,6 +12,7 @@ import AppSelect from "../../components/common/AppSelect";
 import StatusBadge from "../../components/common/StatusBadge";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import TextArea from "../../components/common/TextArea";
 
 const fmtSvc = (svc, fallback = "—") => svc ? (svc.category ? `${svc.category} — ${svc.name}` : svc.name) : fallback;
 
@@ -131,13 +132,10 @@ function ReversalModal({ target, onClose, onConfirm }) {
           {/* Notes */}
           <div>
             <label className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-400">Reversal Notes (optional)</label>
-            <textarea
-              className="w-full border border-slate-300 px-2 py-1.5 text-xs text-slate-800 focus:border-[#0B3B2E] focus:outline-none resize-none"
-              rows={2}
+            <TextArea
               placeholder="Reason for reversal…"
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
+              onChange={(e) => setNotes(e.target.value)} />
           </div>
         </div>
 

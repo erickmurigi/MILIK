@@ -15,7 +15,7 @@ import "../models/InvCategory.js"; // registers the model getLowStock populates
 import {
   postStockEntries, getStockBalance as computeBalance, runInvTransaction, getProductTotals, ensureBusinessSeeded,
 } from "../services/stockLedger.js";
-import { postStockAdjustmentLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import { postStockAdjustmentLedger, refreshInvBalances, accountBookBalance } from "../services/inventoryAccountingService.js";
 import { assertOwnedRefs } from "../services/ownership.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
@@ -307,8 +307,9 @@ export const stockValuation = async (req, res, next) => {
     ]);
 
     // Goods dispatched but not yet received belong to no shelf, but they are still the company's stock
-    // (the Inventory account still holds them). Shown as their own group, at the cost they left at,
-    // when the whole business is being valued.
+    // (the Inventory account still holds them). Shown as their own group when the whole business is being
+    // valued, at the product's current average cost — the same cost the books carry them at (a delivery
+    // that arrives while they are on the road blends into their cost too).
     let transitRows = [];
     if (!match.location && req.query.inTransit !== "0") {
       transitRows = await InvStockTransfer.aggregate([
@@ -322,7 +323,7 @@ export const stockValuation = async (req, res, next) => {
           _id: "$lines.product",
           product: { $first: { _id: "$lines.product", name: "$productDoc.name", sku: "$productDoc.sku", unitOfMeasure: "$productDoc.unitOfMeasure" } },
           balance: { $sum: "$onRoad" },
-          totalValue: { $sum: { $multiply: ["$onRoad", { $ifNull: ["$lines.unitCost", 0] }] } },
+          totalValue: { $sum: { $multiply: ["$onRoad", { $ifNull: ["$productDoc.costPrice", 0] }] } },
           transfers: { $addToSet: "$transferNumber" },
         } },
         { $sort: { "product.name": 1 } },
@@ -340,7 +341,12 @@ export const stockValuation = async (req, res, next) => {
     const all = [...rows, ...transitRows];
     const grandTotal = Math.round(all.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
     const inTransitValue = Math.round(transitRows.reduce((acc, r) => acc + r.totalValue, 0) * 100) / 100;
-    res.json({ success: true, data: all, grandTotal, inTransitValue });
+    // Stock vs books: the whole company's stock should equal the Inventory account (1300) to the cent
+    const books = match.location || req.query.inTransit === "0" ? null : await accountBookBalance(match.business, "1300");
+    res.json({
+      success: true, data: all, grandTotal, inTransitValue,
+      ...(books === null ? {} : { booksValue: books, booksDifference: Math.round((books - grandTotal) * 100) / 100 }),
+    });
   } catch (err) {
     next(err);
   }

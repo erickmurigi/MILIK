@@ -44,6 +44,8 @@ import MilikTable from "../../components/common/MilikTable";
 import PaginationBar from "../../components/PaginationBar";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import TextArea from "../../components/common/TextArea";
+import useFormModal from "../../hooks/useFormModal";
+import DraftNotice from "../../components/common/DraftNotice";
 
 // This page's own list (take-on balances) and its modal-only lookups (chart of
 // accounts, utility types) are local component state, not Redux — so unlike
@@ -166,6 +168,7 @@ function TakeOnBalanceModal({
   onClose,
   onSave,
   saving,
+  draft,
 }) {
   const { tenant: termTenant, unit: termUnit, property: termProperty } = useTerms("tenant", "unit", "property");
   const selectedTenant =
@@ -266,6 +269,7 @@ function TakeOnBalanceModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto bg-white px-5 py-4">
+          <DraftNotice draft={draft} className="mb-3" />
           <div className="grid grid-cols-1 gap-5 md:grid-cols-[1fr_260px]">
             {/* Left — form fields */}
             <div className="space-y-4">
@@ -528,9 +532,10 @@ const TakeOnBalances = () => {
   const [appliedFilters, setAppliedFilters] = useTabState("/tenants/take-on-balances:appliedFilters", emptyFilters);
   const [draftFilters, setDraftFilters] = useState(appliedFilters);
   const setFilter = (key) => (e) => setDraftFilters((prev) => ({ ...prev, [key]: e.target.value }));
-  const [showModal, setShowModal] = useState(false);
-  const [modalMode, setModalMode] = useState("create");
-  const [form, setForm] = useState(emptyForm);
+  // the pop-up keeps what was typed across tab switches and refreshes (hooks/useFormModal)
+  const takeOnModal = useFormModal("/tenants/take-on-balances", "form", emptyForm);
+  const { isOpen: showModal, form, setForm } = takeOnModal;
+  const modalMode = takeOnModal.isNew ? "create" : "edit";
   const [selectedRow, setSelectedRow] = useTabState("/tenants/take-on-balances:selectedRow", null);
   const [rowToDelete, setRowToDelete] = useState(null);
   const [currentPage, setCurrentPage] = useTabState("/tenants/take-on-balances:currentPage", 1);
@@ -754,9 +759,7 @@ const TakeOnBalances = () => {
   }, [filteredRows]);
 
   const openCreateModal = () => {
-    setModalMode("create");
-    setForm({ ...emptyForm });
-    setShowModal(true);
+    takeOnModal.open("new", { ...emptyForm });
   };
 
   const openEditModal = useCallback((row) => {
@@ -764,9 +767,8 @@ const TakeOnBalances = () => {
       toast.error("This take-on balance has allocations and cannot be edited. Reverse it instead.");
       return;
     }
-    setModalMode("edit");
     setSelectedRow(row);
-    setForm({
+    takeOnModal.open(row, {
       tenantId: normalizeId(row.tenant?._id || row.tenant),
       billItem:
         row.billItemKey?.startsWith("utility:") || row.billItemKey === "utility"
@@ -782,8 +784,7 @@ const TakeOnBalances = () => {
       openingBalanceAccountId: row?.metadata?.openingBalanceAccountId || "",
       propertyId: normalizeId(row.property?._id || row.property || getTenantPropertyId(row.tenant) || ""),
     });
-    setShowModal(true);
-  }, [setSelectedRow]);
+  }, [setSelectedRow, takeOnModal.open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const buildPayloadFromForm = () => {
     const selectedTenant = modalTenants.find(
@@ -934,9 +935,8 @@ const TakeOnBalances = () => {
         toast.success("Take-on balance created successfully.");
       }
 
-      setShowModal(false);
+      takeOnModal.close();
       setSelectedRow(null);
-      setForm({ ...emptyForm });
       await loadRows({ force: true });
     } catch (error) {
       toast.error(
@@ -1145,10 +1145,10 @@ const TakeOnBalances = () => {
         chartAccounts={chartAccounts}
         utilityTypeOptions={utilityTypeOptions}
         onClose={() => {
-          setShowModal(false);
+          takeOnModal.close();
           setSelectedRow(null);
-          setForm({ ...emptyForm });
         }}
+        draft={takeOnModal.draft}
         onSave={handleSave}
         saving={saving}
       />

@@ -11,8 +11,9 @@ import { saleApi } from "../../services/propertySaleApi";
 import { adminRequests } from "../../utils/requestMethods";
 import { useTerms, TERM_DEFAULTS } from "../../hooks/useTerm";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
-import { Section, Field, SummaryRow, SideNote, PageMessage, inputClass, textareaClass, footerBtn, footerPrimary } from "./saleFormUi";
+import { Section, Field, SummaryRow, SideNote, PageMessage, inputClass, footerBtn, footerPrimary } from "./saleFormUi";
 import { kes, kraPinBad } from "./saleFormHelpers";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit sales agent — a full page: identity and tax (KRA PIN, withholding tax), commission terms, where
 // commission is paid and the login link. Routes: /sale/agents/new and /sale/agents/:id/edit.
@@ -219,7 +220,7 @@ function AgentForm({ agent, biz, returnTo }) {
       </Section>
 
       <Section title="Notes">
-        <textarea rows={3} value={form.notes} onChange={set("notes")} className={textareaClass} placeholder="Anything the team should know" />
+        <TextArea value={form.notes} onChange={set("notes")} placeholder="Anything the team should know" />
       </Section>
     </FormPage>
   );

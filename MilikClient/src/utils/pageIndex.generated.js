@@ -87,6 +87,8 @@ const PAGE_INDEX = [ { "path": "/dashboard", "moduleKey": "propertyManagement" }
   { "path": "/pos/terminal", "moduleKey": "inventory", "resource": "pos-terminal" },
   { "path": "/pos/sales", "moduleKey": "inventory", "resource": "pos-sales" },
   { "path": "/pos/returns", "moduleKey": "inventory", "resource": "pos-sales" },
+  { "path": "/inventory/credit-customers", "moduleKey": "inventory", "resource": "pos-credit" },
+  { "path": "/inventory/credit-payments", "moduleKey": "inventory", "resource": "pos-credit" },
   { "path": "/pos/sessions", "moduleKey": "inventory", "resource": "pos-sessions" },
   { "path": "/inventory/setup/tax-groups", "moduleKey": "inventory", "resource": "inv-locations" },
   { "path": "/inventory/setup/units", "moduleKey": "inventory", "resource": "inv-locations" },

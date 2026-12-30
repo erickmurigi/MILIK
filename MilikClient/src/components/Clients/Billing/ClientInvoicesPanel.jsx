@@ -19,10 +19,11 @@ import { selectCurrentCompany, selectCurrentUser } from '../../../redux/selector
 import { invoicesApi, apiError } from '../../../services/clientsBillingApi';
 import { clientsApi } from '../../../services/clientsApi';
 import NoteModal from './NoteModal';
-import { Chip, EtimsIcon, ReasonModal, SentTags, StatusPill, cell, cellLast, numCell, iconBtn, iconBtnDanger, labelClass, textareaClass, footerBtn, footerPrimary } from './BillingUi';
+import { Chip, EtimsIcon, ReasonModal, SentTags, StatusPill, cell, cellLast, numCell, iconBtn, iconBtnDanger, labelClass, footerBtn, footerPrimary } from './BillingUi';
 import {
   INVOICE_STATUS_OPTIONS, PAGE_SIZES, invoiceDisplayStatus, money, invalidateList, useBillingClients, useClientContracts, useServerList,
 } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 const OPEN = ['posted', 'sent', 'partial', 'partially_paid', 'overdue'];
 const kpiCache = new Map();
@@ -52,7 +53,7 @@ const SmsModal = ({ invoice, onClose }) => {
     )}>
       <p className="mb-2 text-xs text-slate-600">To {client.name} · {client.phone && client.phone !== '-' ? client.phone : 'no phone on file'}</p>
       <label className={labelClass}>Message</label>
-      <textarea rows={4} className={textareaClass} value={body} onChange={(e) => setBody(e.target.value)} maxLength={480} />
+      <TextArea minRows={4} maxRows={12} value={body} onChange={(e) => setBody(e.target.value)} maxLength={480} />
       <p className="mt-1 text-right text-[10px] text-slate-500">{body.length} chars · {Math.ceil(body.length / 160) || 1} SMS</p>
     </Modal>
   );

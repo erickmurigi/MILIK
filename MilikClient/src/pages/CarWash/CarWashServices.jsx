@@ -18,6 +18,7 @@ import StatusBadge from "../../components/common/StatusBadge";
 import Modal from "../../components/common/Modal";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const SERVICE_STATUS_MAP = {
   active: "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -35,14 +36,14 @@ const NEW_CATEGORY_SENTINEL = "__new__";
 
 const CarWashServices = () => {
   const queryClient = useQueryClient();
-  const [form, setForm]               = useState(emptyForm);
-  const [editingId, setEditingId]     = useState("");
+  const [form, setForm]               = useTabState("/carwash/services:form", emptyForm);
+  const [editingId, setEditingId]     = useTabState("/carwash/services:editingId", "");
   const [filters, setFilters]         = useTabState("/carwash/services:filters", { search: "", status: "" });
   const [appliedFilters, setApplied]  = useTabState("/carwash/services:appliedFilters", { search: "", status: "" });
   const [expandedIds, setExpandedIds] = useState(new Set());
   const [page, setPage]               = useTabState("/carwash/services:page", 1);
   const [pageSize, setPageSize]       = useTabState("/carwash/services:pageSize", DEFAULT_PAGE_SIZE);
-  const [showModal, setShowModal]     = useState(false);
+  const [showModal, setShowModal]     = useTabState("/carwash/services:showModal", false);
   const [categoryMode, setCategoryMode] = useState("select");
   const addAnotherRef = React.useRef(false);
   const canManage = useCarWashPermission("carwash-services", "manage");
@@ -563,13 +564,10 @@ const CarWashServices = () => {
                   {form.isCombo && (
                     <div className="p-3">
                       <label className={labelClass}>What's Included <span className="font-normal normal-case text-slate-400">(shown to staff when selecting this combo)</span></label>
-                      <textarea
-                        className="w-full border border-slate-300 px-2 py-1.5 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none resize-none"
-                        rows={3}
+                      <TextArea
                         value={form.comboDescription}
                         onChange={(e) => setForm((p) => ({ ...p, comboDescription: e.target.value }))}
-                        placeholder="e.g. Full body wash, Vacuum, Engine wash, Wet shampoo of Seatbelt, Roof, Floor, Carpet, Mats, Interior & Exterior Polish, Tyre Shine"
-                      />
+                        placeholder="e.g. Full body wash, Vacuum, Engine wash, Wet shampoo of Seatbelt, Roof, Floor, Carpet, Mats, Interior & Exterior Polish, Tyre Shine" />
                     </div>
                   )}
                 </div>

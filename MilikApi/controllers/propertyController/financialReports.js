@@ -1684,6 +1684,7 @@ const CASH_FLOW_LABELS = {
   pos_session_close:               "POS Till Cash Differences",
   inv_cost_revaluation:            "Stock Revaluations (Non-Cash)",
   inv_supplier_payment:            "Supplier Payments",
+  pos_credit_payment:              "POS Credit Customer Payments",
   pos_return:                      "POS Customer Refunds",
   pos_till_movement:               "POS Till Cash In / Out",
   property_sale_payment:           "Property Sale Receipts",

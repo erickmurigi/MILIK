@@ -47,6 +47,7 @@ import { matchTenantIds, matchUnitIds } from "../../utils/listSearch.js";
 import { createError } from "../../utils/error.js";
 import { round2 } from "../../utils/math.js";
 import { claimPaymentReference, releasePaymentReference } from "../../services/paymentReferenceGuard.js";
+import { noteCompanyChange } from "../../utils/liveChanges.js";
 
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ""));
 
@@ -5066,5 +5067,6 @@ export const createAutoReceipt = async ({
   }
 
   emitToCompany(businessId, "payment:new", saved);
+  noteCompanyChange(businessId, "rent-payments"); // open Receipts / tenant screens refresh live
   return RentPayment.findById(saved._id).lean();
 };

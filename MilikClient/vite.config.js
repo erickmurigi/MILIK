@@ -43,6 +43,8 @@ export default defineConfig(({ isSsrBuild }) => ({
     proxy: {
       "/api": "http://localhost:8800",
       "/uploads": "http://localhost:8800",
+      // live refresh (utils/liveRefresh.js) talks to the API's Socket.IO server
+      "/socket.io": { target: "http://localhost:8800", ws: true },
     },
   },
 

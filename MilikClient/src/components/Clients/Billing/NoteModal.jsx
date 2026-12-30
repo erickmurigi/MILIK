@@ -8,8 +8,9 @@ import AppSelect from '../../common/AppSelect';
 import CurrencyInput from '../../common/CurrencyInput';
 import Spinner from '../../common/Spinner';
 import { invoicesApi, apiError } from '../../../services/clientsBillingApi';
-import { Required, TotalsBlock, labelClass, inputClass, tableInputClass, tableMoneyClass, textareaClass, footerBtn, footerPrimary, iconBtnDanger } from './BillingUi';
+import { Required, TotalsBlock, labelClass, inputClass, tableMoneyClass, footerBtn, footerPrimary, iconBtnDanger } from './BillingUi';
 import { money, round2, taxOf, todayIso, useBillingSettings, newLineKey } from './billingShared';
+import TextArea from "../../common/TextArea";
 
 const lineRate = (invoice, line) => {
   if (invoice.taxCalculation === 'line') return String(line.taxType || '').toLowerCase() === 'vat' ? Number(line.taxRate || 0) : 0;
@@ -197,7 +198,7 @@ const NoteModal = ({ invoiceId, type = 'credit', onClose, onDone }) => {
                   <tbody className="divide-y divide-slate-100">
                     {debitLines.map((l) => (
                       <tr key={l.key}>
-                        <td className="px-1 py-1"><input className={tableInputClass} value={l.description} onChange={(e) => setDebit(l.key, 'description', e.target.value)} placeholder="e.g. Additional on-site support hours" maxLength={200} /></td>
+                        <td className="px-1 py-1"><TextArea value={l.description} onChange={(e) => setDebit(l.key, 'description', e.target.value)} placeholder="e.g. Additional on-site support hours" maxLength={200} maxRows={3} /></td>
                         <td className="px-1 py-1"><AppSelect size="sm" value={l.taxCodeKey || defaultTaxCodeKey} onChange={(v) => setDebit(l.key, 'taxCodeKey', v || '')} options={taxOptions} /></td>
                         <td className="px-1 py-1"><CurrencyInput prefix={null} value={l.amount} onChange={(e) => setDebit(l.key, 'amount', e.target.value)} inputClassName={tableMoneyClass} /></td>
                         <td className="px-1 py-1 text-center">
@@ -222,7 +223,7 @@ const NoteModal = ({ invoiceId, type = 'credit', onClose, onDone }) => {
               </div>
               <div className="col-span-3">
                 <label className={labelClass}>Reason<Required /></label>
-                <textarea rows={2} className={textareaClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={isCredit ? 'e.g. Service credit for March downtime' : 'e.g. Out-of-scope work approved by client'} />
+                <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder={isCredit ? 'e.g. Service credit for March downtime' : 'e.g. Out-of-scope work approved by client'} />
               </div>
             </div>
             <TotalsBlock rows={[

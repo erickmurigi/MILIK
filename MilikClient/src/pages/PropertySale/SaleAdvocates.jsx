@@ -20,6 +20,7 @@ import { useTerms } from "../../hooks/useTerm";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, printAfterFetch } from "./salePrint";
+import TextArea from "../../components/common/TextArea";
 
 const PAGE_SIZE = 50;
 
@@ -110,7 +111,7 @@ function AdvocateFormModal({ editingId, initial, saving, onClose, onSubmit }) {
 
         <div className="md:col-span-2">
           <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={form.notes} onChange={f("notes")} className="w-full border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#0B3B2E] focus:outline-none" />
+          <TextArea value={form.notes} onChange={f("notes")} />
         </div>
       </div>
     </Modal>

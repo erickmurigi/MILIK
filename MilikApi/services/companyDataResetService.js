@@ -100,6 +100,7 @@ const TRANSACTIONS = [
   ["POSSale", "Inventory", "POS sales"],
   ["POSSession", "Inventory", "POS sessions"],
   ["InvSupplierPayment", "Inventory", "Supplier payments"],
+  ["POSCreditPayment", "Inventory", "Credit customer payments"],
   ["InvStockTransfer", "Inventory", "Stock transfers"],
   ["InvStockTake", "Inventory", "Stock takes"],
   ["InvStockEntry", "Inventory", "Stock entries"],

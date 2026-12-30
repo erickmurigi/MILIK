@@ -10,6 +10,9 @@ import useCarWashPermission from "../../hooks/useCarWashPermission";
 import { useConfirm } from "../../context/ConfirmContext";
 import AppSelect from "../../components/common/AppSelect";
 import ListToolbar from "../../components/common/ListToolbar";
+import { useTabState } from "../../hooks/useTabState";
+import useFormModal from "../../hooks/useFormModal";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const PAGE_SIZE = 30;
 const defaultFilters = { search: "", type: "" };
@@ -80,12 +83,13 @@ const CarWashChartOfAccounts = () => {
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const currentCompany = useSelector(selectCurrentCompany);
-  const [filters, setFilters] = useState(defaultFilters);
-  const [appliedFilters, setAppliedFilters] = useState(defaultFilters);
+  const [filters, setFilters] = useTabState("/carwash/chart-of-accounts:filters", defaultFilters);
+  const [appliedFilters, setAppliedFilters] = useTabState("/carwash/chart-of-accounts:applied", defaultFilters);
   const [selectedIds, setSelectedIds] = useState([]);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState("");
-  const [form, setForm] = useState(emptyForm);
+  // the pop-up keeps what was typed across tab switches and refreshes
+  const modal = useFormModal("/carwash/chart-of-accounts", "form", emptyForm);
+  const { form, setForm, isOpen: showForm } = modal;
+  const editingId = modal.record?._id || "";
   const [activityModal, setActivityModal] = useState({ open: false, account: null, rows: [], openingBalance: 0, closingBalance: 0 });
   const [saving, setSaving] = useState(false);
   const [groupPages, setGroupPages] = useState({}); // { [group.key]: pageNumber } — keeps accounts past PAGE_SIZE reachable
@@ -168,11 +172,7 @@ const CarWashChartOfAccounts = () => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  const openCreate = () => {
-    setEditingId("");
-    setForm(emptyForm);
-    setShowForm(true);
-  };
+  const openCreate = () => modal.open();
 
   const openEdit = () => {
     if (!selectedAccount) {
@@ -183,15 +183,13 @@ const CarWashChartOfAccounts = () => {
       toast.info("System accounts are locked. Create a custom Car Wash account for changes.");
       return;
     }
-    setEditingId(selectedAccount._id);
-    setForm({
+    modal.open(selectedAccount, {
       code: selectedAccount.code || "",
       name: selectedAccount.name || "",
       type: selectedAccount.type || "income",
       subGroup: selectedAccount.subGroup || subGroupForType(selectedAccount.type || "income"),
       isPosting: selectedAccount.isPosting !== false,
     });
-    setShowForm(true);
   };
 
   const saveAccount = async (event) => {
@@ -220,9 +218,7 @@ const CarWashChartOfAccounts = () => {
       if (editingId) await carWashApi.updateChartAccount(editingId, payload);
       else await carWashApi.createChartAccount(payload);
       toast.success(editingId ? "Car Wash account updated." : "Car Wash account created.");
-      setShowForm(false);
-      setEditingId("");
-      setForm(emptyForm);
+      modal.close();
       await queryClient.invalidateQueries({ queryKey: ["cw-chart-accounts"] });
     } catch (error) {
       toast.error(error?.response?.data?.error || error?.response?.data?.message || "Failed to save chart account");
@@ -431,16 +427,17 @@ const CarWashChartOfAccounts = () => {
           <div className="w-full max-w-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-[#0B3B2E] px-4 py-3 text-white">
               <h2 className="text-sm font-extrabold uppercase tracking-wide">{editingId ? "Edit Car Wash Account" : "Add Car Wash Account"}</h2>
-              <button type="button" onClick={() => setShowForm(false)} className="p-1 text-white/80 hover:bg-white/10 hover:text-white"><FaTimes /></button>
+              <button type="button" onClick={modal.close} className="p-1 text-white/80 hover:bg-white/10 hover:text-white"><FaTimes /></button>
             </div>
             <form onSubmit={saveAccount} className="grid gap-3 p-4 md:grid-cols-2">
+              <DraftNotice draft={modal.draft} className="md:col-span-2" />
               <div><label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Code</label><input className="h-9 w-full border border-slate-300 px-2 text-sm focus:border-[#0B3B2E] focus:outline-none" value={form.code} onChange={(event) => setForm((prev) => ({ ...prev, code: event.target.value }))} required autoFocus /></div>
               <div><label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Account Name</label><input className="h-9 w-full border border-slate-300 px-2 text-sm focus:border-[#0B3B2E] focus:outline-none" value={form.name} onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))} required /></div>
               <div><AppSelect label="Type" value={form.type} onChange={(v) => setForm((prev) => ({ ...prev, type: v ?? "income", subGroup: subGroupForType(v ?? "income") }))} options={[{ value: "asset", label: "Asset" }, { value: "income", label: "Income" }, { value: "expense", label: "Expense" }]} searchable size="md" /></div>
               <div><label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Class</label><input className="h-9 w-full border border-slate-300 px-2 text-sm focus:border-[#0B3B2E] focus:outline-none" value={form.subGroup} onChange={(event) => setForm((prev) => ({ ...prev, subGroup: event.target.value }))} required /></div>
               <label className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600 md:col-span-2"><input type="checkbox" checked={form.isPosting} onChange={(event) => setForm((prev) => ({ ...prev, isPosting: event.target.checked }))} /> Posting account</label>
               <div className="flex justify-end gap-2 border-t border-slate-200 pt-3 md:col-span-2">
-                <button type="button" onClick={() => setShowForm(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
+                <button type="button" onClick={modal.close} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
                 <button type="submit" disabled={saving} className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-60">{saving ? "Saving..." : "Save Account"}</button>
               </div>
             </form>

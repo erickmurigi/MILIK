@@ -15,6 +15,7 @@ import {
 } from 'react-icons/fa';
 import { clientsApi } from '../../services/clientsApi';
 import PaginationBar from '../PaginationBar';
+import TextArea from "../common/TextArea";
 
 // ─── Formatting helpers ───────────────────────────────────────────────────────
 
@@ -135,13 +136,10 @@ const LogInteractionModal = ({ clientId, defaultType, onClose, onCreated }) => {
         </div>
         <div>
           <label className={labelClass}>Content *</label>
-          <textarea
-            className={`${inputClass} resize-none`}
-            rows={5}
+          <TextArea minRows={5} maxRows={12}
             value={form.body}
             onChange={(e) => set('body', e.target.value)}
-            placeholder="Details…"
-          />
+            placeholder="Details…" />
         </div>
       </div>
     </Modal>
@@ -202,14 +200,11 @@ const SendSmsModal = ({ clientId, defaultPhone, onClose, onSent }) => {
         </div>
         <div>
           <label className={labelClass}>Message *</label>
-          <textarea
-            className={`${inputClass} resize-none`}
-            rows={5}
+          <TextArea minRows={5} maxRows={12}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder="Message content…"
-            maxLength={480}
-          />
+            maxLength={480} />
           <p className="mt-0.5 text-right text-[10px] text-slate-400">{body.length}/480</p>
         </div>
       </div>

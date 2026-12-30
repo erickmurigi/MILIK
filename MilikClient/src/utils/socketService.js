@@ -40,8 +40,8 @@ const ensureSocketConnected = () => {
   socketInstance = io(socketUrl, {
     reconnection: true,
     reconnectionDelay: 1000,
-    reconnectionDelayMax: 5000,
-    reconnectionAttempts: 5,
+    reconnectionDelayMax: 30000,
+    reconnectionAttempts: Infinity, // live refresh stays on through a dropped connection
     // A callback, not a static object: socket.io-client re-invokes this on every (re)connection
     // attempt, so a reconnect always carries whatever token is CURRENTLY in localStorage. The old
     // static `{ token }` snapshot was read once at construction time and then reused unchanged on

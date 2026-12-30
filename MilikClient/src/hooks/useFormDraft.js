@@ -1,14 +1,15 @@
 import { useCallback } from "react";
+import { readDraft as read, writeDraft as write, clearDraft as clear } from "../utils/draftStore";
 
-const PREFIX = "milik-form-draft:";
-
-export const readDraft  = (key) => { try { const s = localStorage.getItem(PREFIX + key); return s ? JSON.parse(s) : null; } catch { return null; } };
-export const writeDraft = (key, data) => { try { localStorage.setItem(PREFIX + key, JSON.stringify(data)); } catch { /* storage unavailable */ } };
-export const clearDraft = (key) => { localStorage.removeItem(PREFIX + key); };
+// Kept for the pages already using it; drafts now go through utils/draftStore (per user + company,
+// cleared on logout, secrets never stored). New pages use hooks/useDraftState.
+export const readDraft = (key) => read(key);
+export const writeDraft = (key, data) => write(key, data);
+export const clearDraft = (key) => clear(key);
 
 export const useFormDraft = (key) => {
-  const read  = useCallback(() => readDraft(key), [key]);
-  const write = useCallback((data) => writeDraft(key, data), [key]);
-  const clear = useCallback(() => clearDraft(key), [key]);
-  return { read, write, clear };
+  const r = useCallback(() => read(key), [key]);
+  const w = useCallback((data) => write(key, data), [key]);
+  const c = useCallback(() => clear(key), [key]);
+  return { read: r, write: w, clear: c };
 };

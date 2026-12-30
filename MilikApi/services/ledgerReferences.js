@@ -30,6 +30,7 @@ const DOCUMENTS = {
   pos_session_close: ["POSSession", "sessionNumber"],
   inv_cost_revaluation: ["InvProduct", "sku"],
   inv_supplier_payment: ["InvSupplierPayment", "paymentNumber"],
+  pos_credit_payment: ["POSCreditPayment", "paymentNumber"],
   pos_return: ["POSReturn", "returnNumber"],
   pos_till_movement: ["POSTillMovement", "reference"],
   payroll_period: ["HRPayrollPeriod", "label"],

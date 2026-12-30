@@ -11,6 +11,7 @@ import { useStaleRows, STALE_BODY_CLASS } from "../../hooks/useStaleRows";
 import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const fmt = formatMoney;
 
@@ -272,7 +273,7 @@ export default function CarWashOpeningBalances() {
                         <input className={ic} type="date" value={row.date} onChange={(e) => updateRow(row._key, "date", e.target.value)} />
                       </td>
                       <td className="px-3 py-1.5">
-                        <input className={ic} value={row.notes} onChange={(e) => updateRow(row._key, "notes", e.target.value)} placeholder="e.g. Jan–Mar balance" />
+                        <TextArea value={row.notes} onChange={(e) => updateRow(row._key, "notes", e.target.value)} placeholder="e.g. Jan–Mar balance" maxRows={3} />
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <button

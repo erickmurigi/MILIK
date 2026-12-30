@@ -12,9 +12,9 @@ import { errorMessage } from "./SaleProjectShared";
 import SaleCustomField from "./SaleCustomField";
 import useSaleFormOptions from "../../hooks/useSaleFormOptions";
 import { SIZE_UNIT_OPTIONS } from "../../utils/saleListingConstants";
+import TextArea from "../../components/common/TextArea";
 
 const MAX_PER_CALL = 500;
-const textareaClass = "w-full border border-slate-200 bg-white px-3 py-2 text-xs focus:border-[#0B3B2E] focus:outline-none";
 
 const NO_TYPE_DEF = { fields: [], hiddenFields: [] };
 
@@ -294,7 +294,7 @@ export default function SaleGenerateUnitsModal({ project, propertyTypeOptions, a
         )}
         <div className="md:col-span-4">
           <label className={labelClass}>Description</label>
-          <textarea rows={2} value={form.description} onChange={set("description")} className={textareaClass} />
+          <TextArea value={form.description} onChange={set("description")} />
         </div>
       </div>
     </Modal>

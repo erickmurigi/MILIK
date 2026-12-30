@@ -9,8 +9,9 @@ import AppSelect from "../../components/common/AppSelect";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { saleApi } from "../../services/propertySaleApi";
 import { useTerms } from "../../hooks/useTerm";
-import { Section, Field, Check, SummaryRow, SideNote, PageMessage, inputClass, textareaClass, footerBtn, footerPrimary } from "./saleFormUi";
+import { Section, Field, Check, SummaryRow, SideNote, PageMessage, inputClass, footerBtn, footerPrimary } from "./saleFormUi";
 import { kraPinBad } from "./saleFormHelpers";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit owner (whose property the company sells, or the programme that pays commission on deposit-only
 // projects) — a full page. Routes: /sale/owners/new and /sale/owners/:id/edit.
@@ -172,7 +173,7 @@ function OwnerForm({ owner, biz, returnTo }) {
       </Section>
 
       <Section title="Notes">
-        <textarea rows={3} value={form.notes} onChange={set("notes")} className={textareaClass} placeholder="Anything the team should know" />
+        <TextArea value={form.notes} onChange={set("notes")} placeholder="Anything the team should know" />
       </Section>
     </FormPage>
   );

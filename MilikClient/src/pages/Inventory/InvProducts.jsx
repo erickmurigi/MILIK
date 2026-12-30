@@ -1,6 +1,6 @@
 ﻿import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FaBarcode, FaChartLine, FaChevronDown, FaEdit, FaFileImport, FaPlus, FaPrint, FaRedoAlt, FaToggleOff, FaToggleOn, FaTrashAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
@@ -13,7 +13,7 @@ import AppSelect from "../../components/common/AppSelect";
 import Modal from "../../components/common/Modal";
 import ProductImportModal from "./ProductImportModal";
 import { useConfirm } from "../../context/ConfirmContext";
-import { useTabState } from "../../hooks/useTabState";
+import { useArrivalFilters, useTabState } from "../../hooks/useTabState";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import useDebounce from "../../hooks/useDebounce";
@@ -34,7 +34,16 @@ const unitWord = (p, n) => (isSerialProduct(p) ? (Number(n) === 1 ? "unit" : "un
 const openSerials = (navigate, p) => navigate("/inventory/serials", { state: { product: p._id, productName: p.name } });
 const VAT_FILTER_OPTIONS = [{ value: "0", label: "VAT 0%" }, { value: "8", label: "VAT 8%" }, { value: "16", label: "VAT 16%" }];
 
-const defaultFilters = () => ({ search: "", category: "", status: "", track: "", vat: "" });
+const defaultFilters = () => ({ search: "", category: "", status: "", track: "", vat: "", margin: "" });
+// margin alerts (Settings → POS → "Warn when margin is below"): below cost, or under the company's target
+const MARGIN_OPTIONS = [{ value: "alert", label: "Any margin alert" }, { value: "below_cost", label: "Below cost" }, { value: "low", label: "Low margin" }];
+const MARGIN_TAG = { below_cost: ["red", "Below cost"], low: ["amber", "Low margin"] };
+const marginPct = (p, incl) => {
+  const cost = Number(p.costPrice || 0); const price = Number(p.sellingPrice || 0);
+  if (!(cost > 0) || !(price > 0)) return null;
+  const net = incl ? price / (1 + Number(p.vatRate || 0) / 100) : price;
+  return ((net - cost) / net) * 100;
+};
 
 // ── Stock card: every movement of one product with the true running balance ────
 const TYPE_LABELS = {
@@ -150,6 +159,8 @@ const InvProducts = () => {
   const confirm = useConfirm();
   const business = activeBusinessId(currentCompany);
 
+  // the dashboard's "Selling below cost" / "Low margin" links open this list already filtered
+  useArrivalFilters(NS, useLocation().state?.listFilters, (f) => ({ filters: { ...defaultFilters(), ...f }, page: 1 }));
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
@@ -163,7 +174,7 @@ const InvProducts = () => {
 
   const search = useDebounce(filters.search, 350);
   const setF = useCallback((k, v) => setFilters((p) => ({ ...p, [k]: v })), [setFilters]);
-  useChangeEffect(() => { setPage(1); setSelected(new Set()); }, [search, filters.category, filters.status, filters.track, filters.vat, pageSize]);
+  useChangeEffect(() => { setPage(1); setSelected(new Set()); }, [search, filters.category, filters.status, filters.track, filters.vat, filters.margin, pageSize]);
 
   const params = useMemo(() => (business ? {
     business,
@@ -172,14 +183,17 @@ const InvProducts = () => {
     active: filters.status === "active" ? true : filters.status === "inactive" ? false : undefined,
     trackStock: filters.track === "tracked" ? true : filters.track === "untracked" ? false : undefined,
     vatRate: filters.vat || undefined,
+    margin: filters.margin || undefined,
     withStock: "true",
     summary: "1",
     page,
     limit: pageSize,
-  } : null), [business, search, filters.category, filters.status, filters.track, filters.vat, page, pageSize]);
+  } : null), [business, search, filters.category, filters.status, filters.track, filters.vat, filters.margin, page, pageSize]);
   const fetchPage = useCallback(({ business: _b, ...p }, opts) => inventoryPages.products(p, opts).then(toPage), []);
   const onError = useCallback(() => toast.error("Could not load products"), []);
   const { rows, total, pages, meta: summary, loading, reload, prefetchPage } = usePagedList(NS, params, fetchPage, { onError });
+  const alerts = summary?.marginAlerts;
+  const pricesIncludeVat = summary?.pricesIncludeVat !== false;
 
   const categories = useInvCategories();
   const categoryOptions = useMemo(() => categories.map((c) => ({ value: c._id, label: c.name })), [categories]);
@@ -193,7 +207,7 @@ const InvProducts = () => {
       title: "Stock List",
       subtitle: "Products, prices and stock on hand",
       company: currentCompany,
-      filters: [["Search", search], ["Category", categoryOptions.find((o) => o.value === filters.category)?.label], ["Status", filters.status], ["VAT", filters.vat ? `${filters.vat}%` : ""]],
+      filters: [["Search", search], ["Category", categoryOptions.find((o) => o.value === filters.category)?.label], ["Status", filters.status], ["VAT", filters.vat ? `${filters.vat}%` : ""], ["Margin", MARGIN_OPTIONS.find((o) => o.value === filters.margin)?.label]],
       summaryItems: [["Products", String(pg.total)], ...(pg.meta ? [["Stock value", `KES ${fmtAmt(pg.meta.stockValue)}`], ["Low stock", String(pg.meta.lowStock), pg.meta.lowStock ? "neg" : ""]] : [])],
       columns: [
         { label: "Product", value: (p) => p.name },
@@ -293,7 +307,12 @@ const InvProducts = () => {
           {p.sellOnPos === false && <span className="ml-1.5"><Pill tone="slate" title="Not offered at the till">Not at till</Pill></span>}
         </td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{p.category?.name || "-"}</td>
-        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>{fmtAmt(p.sellingPrice)}</td>
+        <td className={`${cell} text-right font-bold tabular-nums text-slate-900`}>
+          {MARGIN_TAG[p.marginFlag] && (() => { const m = marginPct(p, pricesIncludeVat); return (
+            <span className="mr-1.5"><Pill tone={MARGIN_TAG[p.marginFlag][0]} title={m === null ? undefined : `Margin ${m.toFixed(1)}% (price before VAT vs average cost)`}>{MARGIN_TAG[p.marginFlag][1]}</Pill></span>
+          ); })()}
+          {fmtAmt(p.sellingPrice)}
+        </td>
         <td className={`${cell} text-right tabular-nums text-slate-700`}>{fmtAmt(p.costPrice)}</td>
         <td className={`${cell} text-right tabular-nums text-slate-700`}>{Number(p.vatRate || 0)}%</td>
         <td className={`${cell} text-right tabular-nums`} title={tracked && Number(p.reorderLevel) > 0 ? `Reorder level ${fmtQty(p.reorderLevel)}` : undefined}>
@@ -308,7 +327,7 @@ const InvProducts = () => {
         <td className={`${cellLast}`}><ActivePill active={p.active !== false} /></td>
       </>
     );
-  }, []);
+  }, [pricesIncludeVat]);
 
   const renderActions = useCallback((p) => (
     <div className="flex items-center justify-end gap-0.5">
@@ -331,12 +350,21 @@ const InvProducts = () => {
         <ListToolbar.Stat label="Products" value={total.toLocaleString()} />
         {summary && <ListToolbar.Stat label="Stock value" value={`KES ${fmtAmt(summary.stockValue)}`} title="On hand × average cost, for the products in this filter" />}
         {summary && <ListToolbar.Stat label="Low stock" value={summary.lowStock} tone={summary.lowStock > 0 ? "warn" : "neutral"} title="Tracked products at or below their reorder level" />}
+        {alerts?.belowCost > 0 && (
+          <ListToolbar.Stat label="Below cost" value={alerts.belowCost} tone="bad" active={filters.margin === "below_cost"}
+            onClick={() => setF("margin", filters.margin === "below_cost" ? "" : "below_cost")} title="Active products whose price before VAT is less than their average cost. Click to show them." />
+        )}
+        {alerts?.low > 0 && (
+          <ListToolbar.Stat label="Low margin" value={alerts.low} tone="warn" active={filters.margin === "low"}
+            onClick={() => setF("margin", filters.margin === "low" ? "" : "low")} title={`Active products under your ${alerts.target}% target margin. Click to show them.`} />
+        )}
         <ListToolbar.Divider />
         <ListToolbar.Input width="w-[190px]" placeholder="Name, SKU, barcode…" value={filters.search} onChange={(e) => setF("search", e.target.value)} />
         <AppSelect value={filters.category} onChange={(v) => setF("category", v ?? "")} options={categoryOptions} placeholder="All categories" searchable clearable compact />
         <AppSelect value={filters.status} onChange={(v) => setF("status", v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
         <AppSelect value={filters.track} onChange={(v) => setF("track", v ?? "")} options={TRACK_OPTIONS} placeholder="Stock or service" clearable compact />
         <AppSelect value={filters.vat} onChange={(v) => setF("vat", v ?? "")} options={VAT_FILTER_OPTIONS} placeholder="Any VAT" clearable compact />
+        <AppSelect value={filters.margin} onChange={(v) => setF("margin", v ?? "")} options={MARGIN_OPTIONS} placeholder="Any margin" clearable compact />
         {hasFilters && <ListToolbar.Button onClick={() => setFilters(defaultFilters())} icon={FaRedoAlt} variant="dark">Reset</ListToolbar.Button>}
         <ListToolbar.Divider />
         <ListToolbar.Button onClick={reload} icon={FaRedoAlt} variant="outline" iconClassName={loading ? "animate-spin" : ""}>Refresh</ListToolbar.Button>

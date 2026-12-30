@@ -10,8 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const app = readFileSync(join(root, "src/App.jsx"), "utf8");
 const MODULE_GROUPS = { GL_ACCESS_MODULES: ["accounts", "propertyManagement", "hr", "carwash", "propertySale"] };
 
-// Pages a search should never offer: the module picker, and pages that need a record (edit, print).
-const SKIP = [/^\/moduleDashboard$/, /^\/first-time-password$/, /\/(edit|print)(\/|$)/];
+// Pages a search should never offer: the module picker, and pages that need a record (edit, print, a statement).
+const SKIP = [/^\/moduleDashboard$/, /^\/first-time-password$/, /\/(edit|print|statement)(\/|$)/];
 
 const pages = [];
 const seen = new Set();

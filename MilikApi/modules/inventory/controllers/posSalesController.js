@@ -315,7 +315,8 @@ export const createSale = async (req, res, next) => {
           vatAmount: l.vatAmount,
           netAmount: l.netAmount,
           lineTotal: l.lineTotal,
-          costPrice: costByProduct.get(l.product) ?? (Number(productMap.get(l.product)?.costPrice) || 0),
+          // the cost the units left the shelf at; a service has no stock, so no cost leaves Inventory for it
+          costPrice: l.trackStock ? costByProduct.get(l.product) ?? 0 : 0,
           priceOverridden: l.priceOverridden,
           batches: batchesByLine.get(l) || [],
           ...(serialsByLine.get(l)?.length ? { serials: serialsByLine.get(l) } : {}),
@@ -377,18 +378,20 @@ export const voidSale = async (req, res, next) => {
     const voidReason = String(req.body?.voidReason || "").trim();
     if (!voidReason) throw createError(400, "Void reason is required");
 
-    const existing = await POSSale.findOne({ _id: req.params.id, business }).select("status createdAt returnedTotal").lean();
+    const existing = await POSSale.findOne({ _id: req.params.id, business }).select("status createdAt returnedTotal creditPaid").lean();
     if (!existing) throw createError(404, "Sale not found");
     if (existing.status !== "completed") throw createError(400, "Only completed sales can be voided");
     // Items already taken back have been refunded — voiding as well would pay the customer twice.
     if (Number(existing.returnedTotal || 0) > 0) throw createError(400, "Part of this sale was returned — use Return for the rest instead of voiding");
+    // The customer has paid part of the credit: voiding would wipe the debt but leave their payment on the books.
+    if (Number(existing.creditPaid || 0) > 0) throw createError(400, "The customer has paid towards this credit sale — void their payment first, or use Return");
     // QuickBooks/Xero rule: reverse in the sale's own period while it is open, otherwise today.
     const reversalDate = await resolveVoidDate({ businessId: business, originalDate: existing.createdAt });
 
     const { sale, touched } = await runInvTransaction(async (txn) => {
       // Claim the sale first — a second click finds it already voided and stops here.
       const doc = await POSSale.findOneAndUpdate(
-        { _id: req.params.id, business, status: "completed", returnedTotal: { $in: [0, null] } },
+        { _id: req.params.id, business, status: "completed", returnedTotal: { $in: [0, null] }, creditPaid: { $in: [0, null] } },
         { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason, voidApprovedBy: approval?.userId || null } },
         { new: true, session: txn }
       );

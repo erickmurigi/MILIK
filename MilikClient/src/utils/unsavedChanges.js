@@ -1,6 +1,7 @@
 import { useContext, useEffect, useSyncExternalStore } from "react";
 import { UNSAFE_NavigationContext } from "react-router-dom";
 import { useConfirm } from "../context/ConfirmContext";
+import { clearDraftsForPaths, pathHasDraft } from "./draftStore";
 
 // Pages (by pathname) holding edits that were not saved. An edit is user input inside a <form>
 // (or a [data-dirty-track] block) on the page; filter forms and lookups don't count (see editSource).
@@ -72,7 +73,7 @@ export const confirmLeave = (paths = [currentPath()]) => {
       : window.confirm(message)
   )
     .then((ok) => {
-      if (ok) clearDirty(...dirty);
+      if (ok) { clearDirty(...dirty); clearDraftsForPaths(...dirty); } // "Leave" = discard: its kept draft goes too
       return Boolean(ok);
     })
     .finally(() => { pendingConfirm = null; });
@@ -137,7 +138,8 @@ const guardNavigator = (navigator) => {
   const { push, replace, go } = navigator;
   const leaves = (to) => {
     const from = currentPath();
-    if (!entries.has(from)) return false;
+    // a page that keeps a draft loses nothing by being left: it comes back as it was
+    if (!entries.has(from) || pathHasDraft(from)) return false;
     if (to === undefined) return true;
     const target = typeof to === "string" ? new URL(to, window.location.href).pathname : to?.pathname;
     return target != null && target !== from;
@@ -171,15 +173,27 @@ export const useUnsavedChangesGuard = (rootRef, pathname) => {
       const source = editSource(event.target);
       if (source) markDirty(pathname, source, pageLabel());
     };
+    // custom pickers (AppSelect…) aren't native inputs: they announce a user's choice with "milik:edit"
+    const onPick = (event) => {
+      const source = editSource(event.target);
+      if (source) markDirty(pathname, source, pageLabel());
+    };
     root.addEventListener("input", onEdit);
     root.addEventListener("change", onEdit);
+    root.addEventListener("milik:edit", onPick);
     const stopWatching = watchDetached(root, pathname);
     return () => {
       root.removeEventListener("input", onEdit);
       root.removeEventListener("change", onEdit);
+      root.removeEventListener("milik:edit", onPick);
       stopWatching();
-      // the page's form state leaves with it (pages don't keep form drafts across navigations)
-      clearDirty(pathname);
+      // the page's form state leaves with it, unless it kept a draft: then the tab still shows unsaved work
+      if (!pathHasDraft(pathname)) clearDirty(pathname);
     };
   }, [rootRef, pathname]);
+};
+
+/** For custom pickers: tell the guard a user changed a value inside `el` (counts like typing in a form). */
+export const announceEdit = (el) => {
+  if (el instanceof Element) el.dispatchEvent(new CustomEvent("milik:edit", { bubbles: true }));
 };

@@ -34,10 +34,20 @@ ListToolbar.Divider = function Divider() {
 const STAT_TONES = {
   neutral: "border-slate-200 bg-white text-slate-700",
   warn: "border-orange-200 bg-orange-50 text-orange-700",
+  bad: "border-red-200 bg-red-50 text-red-700",
 };
-ListToolbar.Stat = function Stat({ label, value, tone = "neutral", title }) {
+// onClick turns the figure into a quick filter (e.g. "Below cost 3" shows those products); active = that filter is on
+ListToolbar.Stat = function Stat({ label, value, tone = "neutral", title, onClick, active = false }) {
+  const cls = `shrink-0 whitespace-nowrap border px-1.5 py-0.5 text-[10px] font-bold ${STAT_TONES[tone] || STAT_TONES.neutral}${active ? " ring-1 ring-current" : ""}`;
+  if (onClick) {
+    return (
+      <button type="button" title={title} onClick={onClick} aria-pressed={active} className={`${cls} hover:brightness-95`}>
+        {label} <span className="tabular-nums">{value}</span>
+      </button>
+    );
+  }
   return (
-    <span title={title} className={`shrink-0 whitespace-nowrap border px-1.5 py-0.5 text-[10px] font-bold ${STAT_TONES[tone] || STAT_TONES.neutral}`}>
+    <span title={title} className={cls}>
       {label} <span className="tabular-nums">{value}</span>
     </span>
   );

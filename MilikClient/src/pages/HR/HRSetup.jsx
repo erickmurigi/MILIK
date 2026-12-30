@@ -13,6 +13,7 @@ import MilikConfirmDialog from '../../components/Modals/MilikConfirmDialog';
 import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LETTER_TYPE_LABELS = {
@@ -65,7 +66,7 @@ function DeptForm({ initial = DEPT_BLANK, onSave, onCancel, saving }) {
         <div><Label>Name *</Label><input value={f.name} onChange={set('name')} className={inp} placeholder="e.g. Finance" /></div>
         <div><Label>Code</Label><input value={f.code} onChange={set('code')} className={inp} placeholder="e.g. FIN" /></div>
       </div>
-      <div><Label>Description</Label><input value={f.description} onChange={set('description')} className={inp} placeholder="Optional" /></div>
+      <div><Label>Description</Label><TextArea value={f.description} onChange={set('description')} placeholder="Optional" /></div>
       <div className="flex justify-end gap-2">
         <button onClick={onCancel} className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"><FaTimes size={9}/> Cancel</button>
         <button onClick={() => onSave(f)} disabled={saving || !f.name.trim()} className="inline-flex h-7 items-center gap-1 rounded bg-[#0B3B2E] px-3 text-xs font-black text-white hover:bg-[#0A3127] disabled:opacity-50"><FaCheck size={9}/> {saving ? 'Saving…' : 'Save'}</button>
@@ -83,7 +84,7 @@ function DesigForm({ initial = DESIG_BLANK, onSave, onCancel, saving }) {
         <div><Label>Name *</Label><input value={f.name} onChange={set('name')} className={inp} placeholder="e.g. Senior Accountant" /></div>
         <div><Label>Grade / Level</Label><input value={f.gradeLevel} onChange={set('gradeLevel')} className={inp} placeholder="e.g. G5" /></div>
       </div>
-      <div><Label>Description</Label><input value={f.description} onChange={set('description')} className={inp} placeholder="Optional" /></div>
+      <div><Label>Description</Label><TextArea value={f.description} onChange={set('description')} placeholder="Optional" /></div>
       <div className="flex justify-end gap-2">
         <button onClick={onCancel} className="inline-flex h-7 items-center gap-1 rounded border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50"><FaTimes size={9}/> Cancel</button>
         <button onClick={() => onSave(f)} disabled={saving || !f.name.trim()} className="inline-flex h-7 items-center gap-1 rounded bg-[#F85A00] px-3 text-xs font-black text-white hover:bg-[#D94E00] disabled:opacity-50"><FaCheck size={9}/> {saving ? 'Saving…' : 'Save'}</button>

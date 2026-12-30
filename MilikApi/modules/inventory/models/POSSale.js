@@ -79,6 +79,7 @@ const posSaleSchema = new mongoose.Schema(
     smsSentAt:     { type: Date, default: null },             // last receipt texted to the customer
     smsSentTo:     { type: String, trim: true, default: "" },
     returnedTotal: { type: Number, default: 0 },              // refunded so far across all returns
+    creditPaid:    { type: Number, default: 0 },              // credit part paid off later by the customer (POSCreditPayment)
     etims:         { type: posEtimsStatusSchema, default: undefined }, // KRA eTIMS for the sale (services/posEtims.js)
     etimsVoid:     { type: posEtimsStatusSchema, default: undefined }, // KRA credit note when the sale was voided
   },
@@ -92,6 +93,8 @@ posSaleSchema.index({ business: 1, session: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, status: 1, createdAt: -1 });
 posSaleSchema.index({ business: 1, "etims.status": 1, createdAt: -1 }, { partialFilterExpression: { "etims.status": { $exists: true } } });
 posSaleSchema.index({ business: 1, cashier: 1, createdAt: -1 });
+// credit customers' balances (services/posCredit.js): only sales with a credit part
+posSaleSchema.index({ business: 1, createdAt: 1 }, { name: "credit_sales", partialFilterExpression: { "payments.method": "credit" } });
 posSaleSchema.index({ business: 1, cashier: 1, status: 1, createdAt: -1 });
 
 export default mongoose.model("POSSale", posSaleSchema);

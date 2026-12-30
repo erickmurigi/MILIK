@@ -32,6 +32,7 @@ import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, fetchAllRows, printAfterFetch, shortDate } from "./salePrint";
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 // Local override, not the shared utils/formStyles.js — that file's labelClass/inputClass predate the
 // bold-value-matches-label-weight convention now standard across PropertySale forms (see
@@ -213,11 +214,11 @@ function LeadFormModal({ editingId, initial, saving, sourceOptions, statusOption
           </div>
           <div className="col-span-2 sm:col-span-3">
             <label className={labelClass}>Purchase Requirements</label>
-            <textarea rows={2} value={form.purchaseRequirements} onChange={(e) => setForm((f) => ({ ...f, purchaseRequirements: e.target.value }))} className={`${modalInputCls} resize-none`} />
+            <TextArea value={form.purchaseRequirements} onChange={(e) => setForm((f) => ({ ...f, purchaseRequirements: e.target.value }))} />
           </div>
           <div className="col-span-2 sm:col-span-3">
             <label className={labelClass}>Notes</label>
-            <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={`${modalInputCls} resize-none`} />
+            <TextArea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
           </div>
         </div>
         <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -310,7 +311,7 @@ function ConvertOfferModal({ leadName, agentOptions, converting, onClose, onSubm
           </div>
           <div className="col-span-2">
             <label className={labelClass}>Notes</label>
-            <textarea rows={2} value={offerForm.notes} onChange={(e) => setOfferForm((f) => ({ ...f, notes: e.target.value }))} className={`${modalInputCls} resize-none`} />
+            <TextArea value={offerForm.notes} onChange={(e) => setOfferForm((f) => ({ ...f, notes: e.target.value }))} />
           </div>
         </div>
         <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">

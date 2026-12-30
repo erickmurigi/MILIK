@@ -14,6 +14,8 @@ import { adminRequests } from '../../utils/requestMethods';
 import PaginationBar from '../../components/PaginationBar';
 import { useTerm } from '../../hooks/useTerm';
 import TextArea from "../../components/common/TextArea";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
 
 // ── constants ────────────────────────────────────────────────────────────────
 const ZONE_COLORS = [
@@ -111,9 +113,10 @@ const OfficerMultiSelect = ({ label, value, options, onChange }) => {
 };
 
 // ── ZoneFormModal ─────────────────────────────────────────────────────────────
-const ZoneFormModal = ({ zone, officers, onClose, onSaved }) => {
+// what was typed is a draft (tab switch / refresh) until it is saved or cancelled
+const ZoneFormModal = ({ zone, officers, onClose: closeModal, onSaved }) => {
   const isEditing = Boolean(zone?._id);
-  const [form, setForm] = useState(() => {
+  const [form, setForm, draft] = useDraftState(`/properties/zones:form:${zone?._id || 'new'}`, () => {
     if (!zone) return { ...EMPTY_FORM };
     return {
       name:          zone.name          || '',
@@ -125,6 +128,7 @@ const ZoneFormModal = ({ zone, officers, onClose, onSaved }) => {
       supervisors:   (zone.supervisors   || []).map((u) => u._id || u),
     };
   });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
 
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
@@ -141,6 +145,7 @@ const ZoneFormModal = ({ zone, officers, onClose, onSaved }) => {
         await adminRequests.post('/zones', form);
         toast.success('Zone created');
       }
+      draft.clear();
       onSaved();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Failed to save zone');
@@ -170,6 +175,7 @@ const ZoneFormModal = ({ zone, officers, onClose, onSaved }) => {
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+            <DraftNotice draft={draft} />
             {/* Name + Code */}
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2 sm:col-span-1">
@@ -274,7 +280,7 @@ export default function Zones() {
   const [officers, setOfficers] = useState([]);
   const [loading,  setLoading]  = useState(false);
   const [deleting, setDeleting] = useState(null);
-  const [modalZone, setModalZone] = useState(null); // null=closed, false=new, obj=edit
+  const [modalZone, setModalZone] = useTabState('/properties/zones:modalZone', null); // null=closed, false=new, obj=edit (tab memory)
 
   // applied filters + paging survive a tab switch; drafts start from what's applied
   const [search,       setSearch]       = useTabState('/properties/zones:search', '');

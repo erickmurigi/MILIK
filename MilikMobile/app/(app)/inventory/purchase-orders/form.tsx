@@ -90,7 +90,8 @@ export default function PurchaseOrderFormScreen() {
 
   const supOptions = useMemo(() => sups.rows.map(s => ({ key: s._id, label: s.name, sub: [termsText(s.paymentTermsDays), Number(s.leadTimeDays) > 0 ? `delivers in ${s.leadTimeDays} days` : null].filter(Boolean).join(' · ') })), [sups.rows]);
   const locOptions = useMemo(() => locs.rows.map(l => ({ key: l._id, label: l.name })), [locs.rows]);
-  const productOptions = useMemo(() => prods.rows.map(p => {
+  // services keep no stock, so they are never received on an order
+  const productOptions = useMemo(() => prods.rows.filter(p => p.trackStock !== false).map(p => {
     const mine = !!form.supplier && idOf(p.preferredSupplier) === form.supplier;
     return {
       key: p._id,

@@ -19,6 +19,9 @@ const invPOSSettingsSchema = new mongoose.Schema(
     // Convenience only — used to auto-suggest a selling price from cost price when a product is
     // created/edited. Never enforced or recalculated elsewhere.
     defaultMarkupPercent: { type: Number, default: 0, min: 0, max: 1000 },
+    // Margin alerts: products whose margin (price before VAT vs cost) is under this % are flagged as "low margin";
+    // below cost is always flagged. 0 = only flag below cost.
+    minMarginPercent:     { type: Number, default: 10, min: 0, max: 100 },
     // Shelf prices already include VAT (most retail). Off = VAT is added on top at the till.
     // new companies: shelf prices include VAT (how shops price). Existing companies keep their saved choice.
     pricesIncludeVat:     { type: Boolean, default: true },

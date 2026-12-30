@@ -12,9 +12,10 @@ import { clientsApi } from '../../services/clientsApi';
 import { clientsCollectionsApi, unwrap, apiError } from '../../services/clientsCollectionsApi';
 import { fmtDate, todayISO } from '../../utils/dates';
 import {
-  RECEIPT_METHOD_OPTIONS, money, round2, inputClass, labelClass, tableInputClass, textareaClass,
+  RECEIPT_METHOD_OPTIONS, money, round2, inputClass, labelClass, tableInputClass, 
   footerBtn, footerPrimary, useCashbooks, useClientLookup, useClientsAccess, receiptDocSpec, printAfterFetch,
 } from '../../components/Clients/clientHelpers';
+import TextArea from "../../components/common/TextArea";
 
 const EMPTY = {
   clientId: '', receiptDate: todayISO(), method: 'bank_transfer', reference: '',
@@ -215,7 +216,7 @@ const AddClientReceipt = () => {
                   ) : (
                     <div>
                       <label className={labelClass}>Notes</label>
-                      <input className={inputClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+                      <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
                     </div>
                   )}
                 </div>
@@ -313,7 +314,7 @@ const AddClientReceipt = () => {
               )}
               {form.method === 'cheque' && (
                 <Section title="Notes">
-                  <textarea rows={2} className={textareaClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+                  <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
                 </Section>
               )}
             </div>

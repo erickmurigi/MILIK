@@ -27,6 +27,7 @@ import { createError } from "../../../utils/error.js";
 import { round2 } from "../../../utils/math.js";
 import { escapeRegex } from "../../../utils/escapeRegex.js";
 import { phoneSearchRegex, searchRegex } from "../../../utils/listSearch.js";
+import { noteCompanyChange } from "../../../utils/liveChanges.js";
 
 const normalizeText = (v = "") => String(v || "").trim();
 const normalizeUpper = (v = "") => normalizeText(v).toUpperCase();
@@ -620,6 +621,8 @@ export const confirmCarWashCallback = async (req, res) => {
     const { company, config, branch } = resolved;
     const businessId = company._id;
     const branchId = branch?._id || null;
+    // whatever this payment ends up doing (job paid, wallet topped up…), open Car Wash screens refresh
+    res.on("finish", () => noteCompanyChange(businessId, "carwash/mpesa"));
     notifBase = { ...notifBase, business: businessId, branch: branchId };
 
     const { billRefNumber, amount, msisdn, senderName, transTimeRaw, transactionCode } = extractCallbackFields(rawPayload);

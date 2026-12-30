@@ -721,6 +721,9 @@ export const MODULE_ROLE_PRESETS = {
           { resource: 'pos-sales',           action: 'view'     },
           { resource: 'pos-sales',           action: 'export'   },
           { resource: 'pos-reports',         action: 'view'     },
+          { resource: 'pos-credit',          action: 'view'     },
+          { resource: 'pos-credit',          action: 'receive'  },
+          { resource: 'pos-credit',          action: 'void'     },
         ],
       },
       admin: {

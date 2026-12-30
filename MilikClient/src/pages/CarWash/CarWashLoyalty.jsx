@@ -17,6 +17,10 @@ import Modal from "../../components/common/Modal";
 import { inputClass, labelClass } from "../../utils/formStyles";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
+import TextArea from "../../components/common/TextArea";
+import useFormModal from "../../hooks/useFormModal";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const LOYALTY_COLUMNS = [
   { label: "Customer" },
@@ -129,7 +133,7 @@ const ManualStampModal = React.memo(({ customer, stampsRequired, mutation, onClo
         </div>
         <div>
           <label className={labelClass}>Reason / note</label>
-          <input className={inputClass} value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Correcting missed stamp from Jan 5" />
+          <TextArea value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Correcting missed stamp from Jan 5" />
         </div>
       </div>
     </Modal>
@@ -137,29 +141,31 @@ const ManualStampModal = React.memo(({ customer, stampsRequired, mutation, onClo
 });
 
 // ─── Bulk SMS modal ───────────────────────────────────────────────────────────
+// the message is kept as a draft until it is sent or cancelled
 const BulkSmsModal = React.memo(({ count, onSend, onClose, sending }) => {
-  const [body, setBody] = useState("");
+  const [body, setBody, draft] = useDraftState("/carwash/loyalty:bulkSms", "");
+  const close = () => { draft.clear(); onClose(); };
+  const send = async () => { if (await onSend(body)) draft.clear(); };
   return (
     <Modal
       title={`Bulk SMS — ${count} customer${count !== 1 ? "s" : ""}`}
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
-          <button onClick={onClose} className="border border-slate-300 px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
-          <button onClick={() => onSend(body)} disabled={!body.trim() || sending} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black uppercase tracking-wide text-white hover:bg-[#0A3127] disabled:opacity-50">
+          <button onClick={close} className="border border-slate-300 px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+          <button onClick={send} disabled={!body.trim() || sending} className="bg-[#0B3B2E] px-4 py-1.5 text-xs font-black uppercase tracking-wide text-white hover:bg-[#0A3127] disabled:opacity-50">
             {sending ? "Sending…" : `Send to ${count}`}
           </button>
         </>
       }
     >
       <div>
+        <DraftNotice draft={draft} className="mb-2" />
         <label className={labelClass}>Message</label>
-        <textarea
-          className="h-28 w-full resize-none border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+        <TextArea
           value={body}
           onChange={e => setBody(e.target.value)}
-          placeholder="Type your message here…"
-        />
+          placeholder="Type your message here…" />
         <div className="mt-1 text-right text-[10px] text-slate-400">{body.length} chars</div>
       </div>
     </Modal>
@@ -545,16 +551,18 @@ const CarWashLoyalty = () => {
   const [dormantDays, setDormantDays] = useTabState("/carwash/loyalty:dormantDays", 0);
 
   // ── Selection for bulk SMS ────────────────────────────────────────────────
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
+  // kept with the tab, so an open bulk SMS still knows who it is for after a tab switch
+  const [selectedIds, setSelectedIds] = useTabState("/carwash/loyalty:selectedIds", () => new Set());
+  const [bulkSmsOpen, setBulkSmsOpen] = useTabState("/carwash/loyalty:bulkSmsOpen", false);
   const [bulkSmsSending, setBulkSmsSending] = useState(false);
 
   // ── Modal targets ─────────────────────────────────────────────────────────
   const [smsTarget,    setSmsTarget]    = useState(null);
   const [stampTarget,  setStampTarget]  = useState(null);
-  const [showCustomerModal, setShowCustomerModal] = useState(false);
-  const [editingCustomer,   setEditingCustomer]   = useState(null);
-  const [customerForm,      setCustomerForm]       = useState(emptyForm);
+  // the customer pop-up keeps what was typed across tab switches and refreshes
+  const customerModal = useFormModal("/carwash/loyalty", "customer", emptyForm);
+  const { isOpen: showCustomerModal, record: editingCustomer, form: customerForm, setForm: setCustomerForm } = customerModal;
+  const { open: openCustomerModal, close: closeCustomerModal } = customerModal;
 
   const debounceRef = useRef(null);
   const searchRef   = useRef(null);
@@ -615,12 +623,12 @@ const CarWashLoyalty = () => {
 
   const registerMutation = useMutation({
     mutationFn: payload => carWashApi.registerLoyaltyCustomer(payload),
-    onSuccess: () => { invalidateCustomers(); setShowCustomerModal(false); toast.success("Customer registered"); },
+    onSuccess: () => { invalidateCustomers(); closeCustomerModal(); toast.success("Customer registered"); },
     onError: err => toast.error(err?.response?.data?.message || "Failed to register customer"),
   });
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }) => carWashApi.updateLoyaltyCustomer(id, payload),
-    onSuccess: () => { invalidateCustomers(); setShowCustomerModal(false); toast.success("Customer updated"); },
+    onSuccess: () => { invalidateCustomers(); closeCustomerModal(); toast.success("Customer updated"); },
     onError: err => toast.error(err?.response?.data?.message || "Failed to update customer"),
   });
   const stampMutation = useMutation({
@@ -641,18 +649,12 @@ const CarWashLoyalty = () => {
   }, [customers]);
 
   const handleEdit  = useCallback(c => {
-    setEditingCustomer(c);
-    setCustomerForm({ name: c.name, phone: c.phone || "", plates: c.plates?.length ? c.plates : [""], notes: c.notes || "" });
-    setShowCustomerModal(true);
-  }, []);
+    openCustomerModal(c, { name: c.name, phone: c.phone || "", plates: c.plates?.length ? c.plates : [""], notes: c.notes || "" });
+  }, [openCustomerModal]);
   const handleSms   = useCallback(c => setSmsTarget(c), []);
   const handleStamp = useCallback(c => setStampTarget(c), []);
 
-  const openAdd = useCallback(() => {
-    setEditingCustomer(null);
-    setCustomerForm(emptyForm);
-    setShowCustomerModal(true);
-  }, []);
+  const openAdd = useCallback(() => openCustomerModal(), [openCustomerModal]);
 
   const saveCustomer = () => {
     if (!customerForm.name.trim()) { toast.error("Name is required"); return; }
@@ -681,8 +683,10 @@ const CarWashLoyalty = () => {
       toast.success(`SMS sent to ${selectedIds.size} customer${selectedIds.size !== 1 ? "s" : ""}`);
       setBulkSmsOpen(false);
       setSelectedIds(new Set());
+      return true;
     } catch (err) {
       toast.error(err?.response?.data?.message || "Bulk SMS failed");
+      return false;
     } finally {
       setBulkSmsSending(false);
     }
@@ -998,10 +1002,10 @@ const CarWashLoyalty = () => {
       {showCustomerModal && (
         <Modal
           title={editingCustomer ? "Edit Customer" : "Register Customer"}
-          onClose={() => setShowCustomerModal(false)}
+          onClose={closeCustomerModal}
           footer={
             <>
-              <button onClick={() => setShowCustomerModal(false)} className="border border-slate-300 px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button onClick={closeCustomerModal} className="border border-slate-300 px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
               {canManage && (
                 <button
                   onClick={saveCustomer}
@@ -1015,6 +1019,7 @@ const CarWashLoyalty = () => {
           }
         >
           <div className="space-y-3">
+            <DraftNotice draft={customerModal.draft} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className={labelClass}>Full name *</label>
@@ -1055,7 +1060,7 @@ const CarWashLoyalty = () => {
             </div>
             <div>
               <label className={labelClass}>Notes</label>
-              <input className={inputClass} value={customerForm.notes} onChange={e => setField("notes", e.target.value)} placeholder="Optional" />
+              <TextArea value={customerForm.notes} onChange={e => setField("notes", e.target.value)} placeholder="Optional" />
             </div>
           </div>
         </Modal>

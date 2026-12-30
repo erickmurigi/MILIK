@@ -37,7 +37,8 @@ export const inventoryApi = {
   // Stock movements
   listMovements:    (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements", { params: p, signal: o.signal }).then(unwrap),
   getBalance:       (p)      => adminRequests.get("/inventory/stock-movements/balance", { params: p }).then(unwrap),
-  getValuation:     (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/valuation", { params: p, signal: o.signal }).then(unwrap),
+  // the whole body: rows in data, plus booksValue / booksDifference (stock vs the Inventory account)
+  getValuation:     (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/valuation", { params: p, signal: o.signal }).then((r) => r?.data),
   getLowStock:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/low-stock", { params: p, signal: o.signal }).then(unwrap),
   createManualEntry:(b)      => adminRequests.post("/inventory/stock-movements", b).then(unwrap),
   listBatches:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/batches", { params: p, signal: o.signal }).then(unwrap),
@@ -77,6 +78,13 @@ export const inventoryApi = {
 
   // Posting asset accounts for cashbook picker (inventory-scoped, no GL_ACCESS_MODULES needed)
   listCashbookAccounts: () => adminRequests.get("/inventory/supplier-payments/cashbook-accounts").then((r) => r?.data ?? []),
+
+  // Credit customers (till sales on credit) and the payments they bring in later
+  getCreditCustomer:    (key)    => adminRequests.get("/inventory/credit-customers/customer", { params: { key } }).then(unwrap),
+  getCreditStatement:   (key)    => adminRequests.get("/inventory/credit-customers/statement", { params: { key } }).then(unwrap),
+  createCreditPayment:  (b)      => adminRequests.post("/inventory/credit-customers/payments", b).then(unwrap),
+  voidCreditPayment:    (id, reason) => adminRequests.post(`/inventory/credit-customers/payments/${id}/void`, { reason }).then(unwrap),
+  listCreditCashbooks:  () => adminRequests.get("/inventory/credit-customers/cashbook-accounts").then((r) => r?.data ?? []),
 
   // Tills
   listTills:        (p = {}, o = {}) => adminRequests.get("/inventory/tills", { params: p, signal: o.signal }).then(unwrap),
@@ -172,6 +180,8 @@ export const inventoryPages = {
   transfers:       pageOf("/inventory/transfers"),
   purchaseOrders:  pageOf("/inventory/purchase-orders"),
   supplierPayments: pageOf("/inventory/supplier-payments"),
+  creditCustomers: pageOf("/inventory/credit-customers"),
+  creditPayments:  pageOf("/inventory/credit-customers/payments"),
   sales:           pageOf("/pos/sales"),
   returns:         pageOf("/pos/returns"),
   sessions:        pageOf("/pos/sessions"),

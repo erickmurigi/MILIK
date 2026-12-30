@@ -29,9 +29,14 @@ import AppSelect from "../../components/common/AppSelect";
 import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
+import useFormModal from "../../hooks/useFormModal";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const GRN = "#0B3B2E";
 const fmt = formatMoney;
+
+const EMPTY_CUSTOMER_EDIT = { name: "", phone: "" };
 
 const CUSTOMER_COLUMNS = [
   { label: "Customer", sortKey: "name" },
@@ -409,7 +414,8 @@ export default function CarWashCustomers() {
   }, []);
 
   // ── Bulk selection ──
-  const [selectedIds, setSelectedIds] = useState(new Set());
+  // kept with the tab so the bulk SMS form, if open, still knows who it is for
+  const [selectedIds, setSelectedIds] = useTabState("/carwash/customers:selectedIds", () => new Set());
   const toggleSelect = useCallback((id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -432,8 +438,9 @@ export default function CarWashCustomers() {
   const [expandedId, setExpandedId] = useTabState("/carwash/customers:expandedId", null);
 
   // ── Edit modal ──
-  const [editTarget, setEditTarget] = useState(null);
-  const [editForm, setEditForm]     = useState({ name: "", phone: "" });
+  // pop-up forms keep what was typed across tab switches and refreshes (hooks/useFormModal)
+  const editModal = useFormModal("/carwash/customers", "edit", EMPTY_CUSTOMER_EDIT);
+  const { record: editTarget, form: editForm, setForm: setEditForm } = editModal;
   const [editSaving, setEditSaving] = useState(false);
 
   // ── SMS modal (single) ──
@@ -441,8 +448,8 @@ export default function CarWashCustomers() {
   const [smsSending, setSmsSending] = useState(false);
 
   // ── Bulk SMS modal ──
-  const [bulkSmsOpen, setBulkSmsOpen]   = useState(false);
-  const [bulkSmsBody, setBulkSmsBody]   = useState("");
+  const bulkSms = useFormModal("/carwash/customers", "bulkSms", "");
+  const { isOpen: bulkSmsOpen, form: bulkSmsBody, setForm: setBulkSmsBody } = bulkSms;
   const [bulkSmsSending, setBulkSmsSending] = useState(false);
 
   // ── Merge duplicates modal ──
@@ -576,7 +583,7 @@ export default function CarWashCustomers() {
       await carWashApi.updateLoyaltyCustomer(editTarget._id, { name: editForm.name.trim(), phone: editForm.phone.trim() });
       queryClient.invalidateQueries({ queryKey: ["cw-customers"] });
       toast.success("Customer updated");
-      setEditTarget(null);
+      editModal.close();
     } catch (err) { toast.error(err?.message || "Failed to update customer"); }
     finally { setEditSaving(false); }
   };
@@ -600,8 +607,7 @@ export default function CarWashCustomers() {
     try {
       const r = await carWashApi.bulkSendCustomerSms({ customerIds: [...selectedIds], body: bulkSmsBody });
       toast.success(r?.message || "SMS sent");
-      setBulkSmsOpen(false);
-      setBulkSmsBody("");
+      bulkSms.close();
       clearSelection();
     } catch (e) { toast.error(e?.message || "Failed to send bulk SMS"); }
     finally { setBulkSmsSending(false); }
@@ -622,7 +628,8 @@ export default function CarWashCustomers() {
     finally { setStkPushing(false); }
   };
 
-  const openEdit   = useCallback((e, c) => { e.stopPropagation(); setEditTarget(c); setEditForm({ name: c.name || "", phone: c.phone || "" }); }, []);
+  const openEditModal = editModal.open;
+  const openEdit   = useCallback((e, c) => { e.stopPropagation(); openEditModal(c, { name: c.name || "", phone: c.phone || "" }); }, [openEditModal]);
   const openSms    = useCallback((e, c) => { e.stopPropagation(); setSmsTarget(c); }, []);
   const viewJobs   = useCallback((e, c) => { e.stopPropagation(); const plate = (c.plates || [])[0] || c.name || ""; navigate(plate ? `/carwash/jobs?search=${encodeURIComponent(plate)}` : "/carwash/jobs"); }, [navigate]);
   const toggleExpand = useCallback((id) => setExpandedId((prev) => prev === id ? null : id), []);
@@ -893,7 +900,7 @@ export default function CarWashCustomers() {
         </ListToolbar.Button>
         <ListToolbar.Divider />
         {canManage && (
-          <ListToolbar.Button icon={FaCommentDots} variant="accent" disabled={selectedIds.size === 0} onClick={() => setBulkSmsOpen(true)}>
+          <ListToolbar.Button icon={FaCommentDots} variant="accent" disabled={selectedIds.size === 0} onClick={() => bulkSms.open()}>
             SMS Selected{selectedIds.size > 0 ? ` (${selectedIds.size})` : ""}
           </ListToolbar.Button>
         )}
@@ -1105,10 +1112,10 @@ export default function CarWashCustomers() {
 
       {/* ── Bulk SMS modal ─────────────────────────────────────────────────── */}
       {bulkSmsOpen && (
-        <Modal title={`SMS to ${selectedIds.size} customer${selectedIds.size !== 1 ? "s" : ""}`} onClose={() => setBulkSmsOpen(false)}
+        <Modal title={`SMS to ${selectedIds.size} customer${selectedIds.size !== 1 ? "s" : ""}`} onClose={bulkSms.close}
           footer={
             <>
-              <button type="button" onClick={() => setBulkSmsOpen(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={bulkSms.close} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
               <button type="button" onClick={sendBulkSms} disabled={bulkSmsSending || !bulkSmsBody.trim()}
                 className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-50">
                 {bulkSmsSending ? "Sending…" : `Send to ${selectedIds.size}`}
@@ -1116,14 +1123,14 @@ export default function CarWashCustomers() {
             </>
           }>
           <div className="space-y-3">
+            <DraftNotice draft={bulkSms.draft} />
             <div className="border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
               This will send an SMS to {selectedIds.size} selected customer{selectedIds.size !== 1 ? "s" : ""} who have a phone number. Customers without a phone are skipped automatically.
             </div>
             <div>
               <label className={labelClass}>Message</label>
-              <textarea value={bulkSmsBody} onChange={(e) => setBulkSmsBody(e.target.value)} rows={4}
-                placeholder="Type your message here…"
-                className="w-full border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]/20 resize-none" />
+              <TextArea minRows={4} maxRows={12} value={bulkSmsBody} onChange={(e) => setBulkSmsBody(e.target.value)}
+                placeholder="Type your message here…" />
               <p className="mt-1 text-right text-[10px] text-slate-400">{bulkSmsBody.length} chars</p>
             </div>
           </div>
@@ -1288,10 +1295,10 @@ export default function CarWashCustomers() {
 
       {/* ── Edit customer modal ─────────────────────────────────────────────── */}
       {editTarget && (
-        <Modal title="Edit Customer" onClose={() => setEditTarget(null)}
+        <Modal title="Edit Customer" onClose={editModal.close}
           footer={
             <>
-              <button type="button" onClick={() => setEditTarget(null)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
+              <button type="button" onClick={editModal.close} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>
               <button type="submit" form="cw-edit-customer-form" disabled={editSaving}
                 className="bg-[#0B3B2E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A3127] disabled:opacity-50">
                 {editSaving ? "Saving…" : "Save Changes"}
@@ -1299,6 +1306,7 @@ export default function CarWashCustomers() {
             </>
           }>
           <form id="cw-edit-customer-form" onSubmit={saveEdit} className="space-y-4">
+            <DraftNotice draft={editModal.draft} />
             {(editTarget.plates || []).length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {editTarget.plates.map((p) => (

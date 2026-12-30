@@ -30,6 +30,7 @@ import PaginationBar from "../../components/PaginationBar";
 import MilikTable from "../../components/common/MilikTable";
 import { fmtDate, todayISO } from "../../utils/dates";
 import { openPrintWindow, printTabularList } from "../../utils/printKit";
+import TextArea from "../../components/common/TextArea";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const icc = "h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
@@ -736,7 +737,7 @@ const CarWashStaffSavings = () => {
               </div>
               <div>
                 <label className={lc}>Notes (optional)</label>
-                <input type="text" className={icc} placeholder="e.g. Annual savings payout June 2026"
+                <TextArea placeholder="e.g. Annual savings payout June 2026"
                   value={dForm.notes} onChange={(e) => setDForm((p) => ({ ...p, notes: e.target.value }))} />
               </div>
             </div>

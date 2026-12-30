@@ -8,7 +8,7 @@ const ALLOWED_FIELDS = [
   "showReceiptNumber", "autoReceiptPrint", "receiptPaper", "currency", "currencySymbol",
   "vatPIN", "kraETIMSEnabled", "decimalPlaces", "defaultMarkupPercent",
   "pricesIncludeVat", "maxDiscountPercent", "maxDiscountType", "maxDiscountAmount", "blindClose", "cashierPins", "requirePinPerSale", "pinIdleLockMinutes", "pinLength",
-  "allowExpiredSale",
+  "allowExpiredSale", "minMarginPercent",
 ];
 
 export const getPOSSettings = async (req, res, next) => {

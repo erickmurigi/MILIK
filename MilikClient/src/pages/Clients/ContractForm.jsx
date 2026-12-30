@@ -13,7 +13,7 @@ import Spinner from '../../components/common/Spinner';
 import LineItemsEditor from '../../components/Clients/Billing/LineItemsEditor';
 import { blankLine, fromApiLine, toContractLine, validateLines } from '../../components/Clients/Billing/billingLines';
 import {
-  Section, Required, TotalsBlock, labelClass, inputClass, textareaClass, footerBtn, footerPrimary, footerDark,
+  Section, Required, TotalsBlock, labelClass, inputClass, footerBtn, footerPrimary, footerDark,
 } from '../../components/Clients/Billing/BillingUi';
 import {
   CONTRACT_TYPE_OPTIONS, CURRENCY_OPTIONS, INTEREST_BASIS_OPTIONS, PRORATION_OPTIONS, TAX_MODE_OPTIONS,
@@ -27,6 +27,7 @@ import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { useEntityCache } from '../../hooks/useEntityCache';
 import { getProperties } from '../../redux/propertyRedux';
+import TextArea from "../../components/common/TextArea";
 
 const FORM_ID = 'contract-form';
 const LIVE = ['active', 'suspended', 'pending_renewal'];
@@ -400,7 +401,7 @@ const ContractForm = () => {
               </div>
               <div className="col-span-2 md:col-span-6">
                 <label className={labelClass}>Description</label>
-                <input className={inputClass} value={form.description} onChange={set('description')} maxLength={200} placeholder="e.g. Managed IT support retainer" disabled={isLocked} />
+                <TextArea value={form.description} onChange={set('description')} maxLength={200} placeholder="e.g. Managed IT support retainer" disabled={isLocked} />
               </div>
             </div>
           </Section>
@@ -540,11 +541,11 @@ const ContractForm = () => {
             <div className={cell2}>
               <div>
                 <label className={labelClass}>Contract terms</label>
-                <textarea rows={3} className={textareaClass} value={form.terms} onChange={set('terms')} placeholder="Scope, payment terms, termination clauses…" disabled={isLocked} />
+                <TextArea value={form.terms} onChange={set('terms')} placeholder="Scope, payment terms, termination clauses…" disabled={isLocked} />
               </div>
               <div>
                 <label className={labelClass}>Service levels (SLA)</label>
-                <textarea rows={3} className={textareaClass} value={form.slaText} onChange={set('slaText')} placeholder="Response times, uptime, support hours…" disabled={isLocked} />
+                <TextArea value={form.slaText} onChange={set('slaText')} placeholder="Response times, uptime, support hours…" disabled={isLocked} />
               </div>
             </div>
           </Section>

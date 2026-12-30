@@ -556,13 +556,10 @@ function UploadModal({ businessId, paybills = [], onClose, onUploaded }) {
                 <p className="font-mono text-[10px]">DD/MM/YYYY TXN_CODE Payer Name MSISDN TenantCode KES Amount</p>
                 <p className="mt-1 text-slate-500">Example: <span className="font-mono">04/06/2026 RGF12K9P1D John Doe 254712345678 TT0004 KES 12,000</span></p>
               </div>
-              <textarea
-                className="w-full border border-slate-300 p-3 font-mono text-xs text-slate-700 focus:border-[#0B3B2E] focus:outline-none"
-                rows={10}
+              <TextArea minRows={10} maxRows={20} className="font-mono text-xs"
                 placeholder={"04/06/2026 RGF12K9P1D John Doe 254712345678 TT0004 KES 12,000\n05/06/2026 SDF89X3Q2A Jane Smith 254700111222 TT0007 KES 18,500"}
                 value={pasteText}
-                onChange={e => setPasteText(e.target.value)}
-              />
+                onChange={e => setPasteText(e.target.value)} />
               <p className="text-[11px] text-slate-500">{pasteText.trim().split("\n").filter(Boolean).length} line{pasteText.trim().split("\n").filter(Boolean).length !== 1 ? "s" : ""} ready to process</p>
             </>
           )}

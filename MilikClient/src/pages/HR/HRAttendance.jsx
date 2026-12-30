@@ -13,6 +13,7 @@ import { adminRequests } from '../../utils/requestMethods';
 import { toast } from 'react-toastify';
 import { fmtDate } from '../../utils/dates';
 import MilikTable from '../../components/common/MilikTable';
+import TextArea from "../../components/common/TextArea";
 
 const fmtTime = (d) => d ? new Date(d).toLocaleTimeString('en-KE', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
 const fmtDur  = (min) => {
@@ -122,7 +123,7 @@ function RecordModal({ record, employees, onClose, onSaved }) {
           </div>
           <div>
             <label className="mb-0.5 block text-xs font-semibold text-slate-700">Note</label>
-            <input type="text" value={form.note} onChange={set('note')} placeholder="e.g. WFH, Site visit" className={`${F} w-full`} />
+            <TextArea value={form.note} onChange={set('note')} placeholder="e.g. WFH, Site visit" />
           </div>
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Cancel</button>

@@ -55,6 +55,8 @@ import {
 import MilikTable from "../../components/common/MilikTable";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import TextArea from "../../components/common/TextArea";
+import useFormModal from "../../hooks/useFormModal";
+import DraftNotice from "../../components/common/DraftNotice";
 
 const MILIK_GREEN = "bg-[#0B3B2E]";
 const MILIK_GREEN_HOVER = "hover:bg-[#0A3127]";
@@ -196,8 +198,10 @@ const TenantAgreements = () => {
   const [expandedAgreements, setExpandedAgreements] = useState(new Set());
   const [selectedAgreements, setSelectedAgreements] = useState([]);
   const selectedAgreementsSet = useMemo(() => new Set(selectedAgreements), [selectedAgreements]);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState(buildInitialForm());
+  // the pop-up keeps what was typed across tab switches and refreshes (hooks/useFormModal)
+  const agreementModal = useFormModal("/agreements", "form", buildInitialForm);
+  const { isOpen: modalOpen, form, setForm } = agreementModal;
+  const openAgreementModal = agreementModal.open;
   const [submitting, setSubmitting] = useState(false);
   const [generatingDocId, setGeneratingDocId] = useState(null);
   const [includeTerminatedTenants, setIncludeTerminatedTenants] = useState(false);
@@ -471,8 +475,7 @@ const TenantAgreements = () => {
   };
 
   const closeModal = () => {
-    setModalOpen(false);
-    setForm(buildInitialForm());
+    agreementModal.close();
     setIncludeTerminatedTenants(false);
   };
 
@@ -481,7 +484,7 @@ const TenantAgreements = () => {
     const unitId = normalizeId(tenant?.unit);
     const selectedUnit = unitsById.get(unitId) || tenant?.unit || null;
 
-    setForm({
+    openAgreementModal("new", {
       ...buildInitialForm(),
       tenant: tenantId || "",
       unit: unitId || "",
@@ -491,11 +494,10 @@ const TenantAgreements = () => {
       depositAmount: tenant?.depositAmount !== undefined ? String(tenant.depositAmount) : "0",
       leaseType: tenant?.leaseType || "fixed",
     });
-    setModalOpen(true);
   };
 
   const openEditModal = useCallback((row) => {
-    setForm({
+    openAgreementModal({ _id: row.id }, {
       _id: row.id,
       agreementNumber: row.agreementNumber,
       tenant: row.tenantId,
@@ -512,8 +514,7 @@ const TenantAgreements = () => {
       terms: row.terms || "",
       documentUrl: row.raw?.documentUrl || "",
     });
-    setModalOpen(true);
-  }, []);
+  }, [openAgreementModal]);
 
   const handleTenantChange = (tenantId) => {
     const tenant = tenantsById.get(tenantId) || null;
@@ -910,6 +911,7 @@ const TenantAgreements = () => {
               </div>
 
               <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
+                <DraftNotice draft={agreementModal.draft} />
                 <div className="flex-1 overflow-y-auto bg-white px-5 py-4">
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {[

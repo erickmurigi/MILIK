@@ -19,6 +19,13 @@ import TableProgressBar from "../../components/common/TableProgressBar";
 import { fmtDate } from "../../utils/dates";
 import { printDocument } from "../../utils/printKit";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
+import useDraftState from "../../hooks/useDraftState";
+import DraftNotice from "../../components/common/DraftNotice";
+
+// Each pop-up keeps what was typed as a draft (tab switch / refresh) until it is saved or cancelled;
+// which pop-up is open is tab memory, so coming back to the tab reopens it.
+const NS = "/carwash/accounts";
 
 const fmt = formatMoney;
 const fmtMonth = (v) => v ? new Date(v).toLocaleString("en-KE", { month: "long", year: "numeric" }) : "—";
@@ -110,16 +117,17 @@ const printCreditStatement = (company, acc, s) => {
 };
 
 // ─── Modals ────────────────────────────────────────────────────────────────────
-const AccountModal = ({ customers, onSave, onClose }) => {
+const AccountModal = ({ customers, onSave, onClose: closeModal }) => {
   const [query, setQuery]               = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [selectedCustomer, setSelected] = useState(null);
   const [isNew, setIsNew]               = useState(false);
   const [newPhone, setNewPhone]         = useState("");
-  const [form, setForm] = useState({
+  const [form, setForm, draft] = useDraftState(`${NS}:create`, {
     accountType: "credit", contactPerson: "", billingEmail: "",
     creditLimit: "", billingCycle: "monthly", billingDay: "1", notes: "", plates: "",
   });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
   const comboRef = useRef(null);
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
@@ -161,6 +169,7 @@ const AccountModal = ({ customers, onSave, onClose }) => {
         billingDay: Number(form.billingDay || 1), notes: form.notes,
         plates: form.plates.split(",").map((p) => p.trim()).filter(Boolean),
       });
+      draft.clear();
     } finally { setSaving(false); }
   };
 
@@ -174,6 +183,7 @@ const AccountModal = ({ customers, onSave, onClose }) => {
           <h2 className="text-sm font-extrabold uppercase tracking-wide">New Credit Account</h2>
           <button onClick={onClose}><FaTimes /></button>
         </div>
+        <DraftNotice draft={draft} />
         <div className="max-h-[80vh] overflow-y-auto space-y-3 p-4">
           <div>
             <label className={lc}>Customer *</label>
@@ -285,7 +295,7 @@ const AccountModal = ({ customers, onSave, onClose }) => {
             </div>
           )}
           <div><label className={lc}>Notes</label>
-            <textarea className="w-full border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:outline-none" rows={2}
+            <TextArea
               value={form.notes} onChange={(e) => set("notes", e.target.value)} />
           </div>
         </div>
@@ -300,14 +310,15 @@ const AccountModal = ({ customers, onSave, onClose }) => {
   );
 };
 
-const PaymentModal = ({ account, cashbooks, onSave, onClose }) => {
-  const [form, setForm] = useState({ amount: "", method: "cash", cashbookAccount: cashbooks[0]?._id || "", reference: "", receivedFromPhone: "", paymentDate: todayISO() });
+const PaymentModal = ({ account, cashbooks, onSave, onClose: closeModal }) => {
+  const [form, setForm, draft] = useDraftState(`${NS}:pay:${account._id}`, { amount: "", method: "cash", cashbookAccount: cashbooks[0]?._id || "", reference: "", receivedFromPhone: "", paymentDate: todayISO() });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
   const handleSave = async () => {
     if (!form.amount || Number(form.amount) <= 0) return toast.warning("Enter a valid amount");
     setSaving(true);
-    try { await onSave(form); } finally { setSaving(false); }
+    try { await onSave(form); draft.clear(); } finally { setSaving(false); }
   };
   const lc = "mb-1 block text-[11px] font-extrabold uppercase tracking-widest text-slate-500";
   const ic = "h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
@@ -321,6 +332,7 @@ const PaymentModal = ({ account, cashbooks, onSave, onClose }) => {
           </div>
           <button onClick={onClose}><FaTimes /></button>
         </div>
+        <DraftNotice draft={draft} />
         <div className="space-y-3 p-4">
           <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
             <strong>FIFO:</strong> Payment will be applied to oldest unpaid jobs first.
@@ -368,14 +380,15 @@ const PaymentModal = ({ account, cashbooks, onSave, onClose }) => {
   );
 };
 
-const TopUpModal = ({ account, cashbooks, onSave, onClose }) => {
-  const [form, setForm] = useState({ amount: "", method: "cash", cashbookAccount: cashbooks[0]?._id || "", reference: "", paymentDate: todayISO(), notes: "" });
+const TopUpModal = ({ account, cashbooks, onSave, onClose: closeModal }) => {
+  const [form, setForm, draft] = useDraftState(`${NS}:topup:${account._id}`, { amount: "", method: "cash", cashbookAccount: cashbooks[0]?._id || "", reference: "", paymentDate: todayISO(), notes: "" });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
   const handleSave = async () => {
     if (!form.amount || Number(form.amount) <= 0) return toast.warning("Enter a valid top-up amount");
     setSaving(true);
-    try { await onSave(form); } finally { setSaving(false); }
+    try { await onSave(form); draft.clear(); } finally { setSaving(false); }
   };
   const lc = "mb-1 block text-[11px] font-extrabold uppercase tracking-widest text-slate-500";
   const ic = "h-9 w-full border border-slate-300 px-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none";
@@ -389,6 +402,7 @@ const TopUpModal = ({ account, cashbooks, onSave, onClose }) => {
           </div>
           <button onClick={onClose}><FaTimes /></button>
         </div>
+        <DraftNotice draft={draft} />
         <div className="space-y-3 p-4">
           <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
             Amount will be added to the wallet and deducted automatically on the next job.
@@ -421,7 +435,7 @@ const TopUpModal = ({ account, cashbooks, onSave, onClose }) => {
               size="md"
             /></div>
           <div><label className={lc}>Notes</label>
-            <input className={ic} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" /></div>
+            <TextArea value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" /></div>
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
           <button onClick={onClose} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
@@ -434,13 +448,14 @@ const TopUpModal = ({ account, cashbooks, onSave, onClose }) => {
   );
 };
 
-const EditAccountModal = ({ account, onSave, onClose }) => {
-  const [form, setForm] = useState({
+const EditAccountModal = ({ account, onSave, onClose: closeModal }) => {
+  const [form, setForm, draft] = useDraftState(`${NS}:edit:${account._id}`, {
     contactPerson: account.contactPerson || "", billingEmail: account.billingEmail || "",
     creditLimit: String(account.creditLimit || ""), billingCycle: account.billingCycle || "monthly",
     billingDay: String(account.billingDay || "1"), status: account.status || "active",
     notes: account.notes || "", plates: (account.plates || []).join(", "),
   });
+  const onClose = () => { draft.clear(); closeModal(); };
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
   const handleSave = async () => {
@@ -452,6 +467,7 @@ const EditAccountModal = ({ account, onSave, onClose }) => {
         billingDay: Number(form.billingDay || 1), status: form.status, notes: form.notes,
         plates: form.plates.split(",").map((p) => p.trim()).filter(Boolean),
       });
+      draft.clear();
     } finally { setSaving(false); }
   };
   const lc = "mb-1 block text-[11px] font-extrabold uppercase tracking-widest text-slate-500";
@@ -466,6 +482,7 @@ const EditAccountModal = ({ account, onSave, onClose }) => {
           </div>
           <button onClick={onClose}><FaTimes /></button>
         </div>
+        <DraftNotice draft={draft} />
         <div className="space-y-3 p-4">
           <div className="grid grid-cols-2 gap-3">
             <div><label className={lc}>Status</label>
@@ -510,7 +527,7 @@ const EditAccountModal = ({ account, onSave, onClose }) => {
             </div>
           )}
           <div><label className={lc}>Notes</label>
-            <textarea className="w-full border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:outline-none" rows={2}
+            <TextArea
               value={form.notes} onChange={(e) => set("notes", e.target.value)} /></div>
         </div>
         <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
@@ -608,10 +625,10 @@ const CarWashAccounts = () => {
   const [topupsHasMore, setTopupsHasMore]           = useState({});
   const stmtPageRef                                 = useRef({});
   const topupsPageRef                               = useRef({});
-  const [showCreate, setShowCreate]                 = useState(false);
-  const [payTarget, setPayTarget]                   = useState(null);
-  const [topupTarget, setTopupTarget]               = useState(null);
-  const [editTarget, setEditTarget]                 = useState(null);
+  const [showCreate, setShowCreate]                 = useTabState(`${NS}:showCreate`, false);
+  const [payTarget, setPayTarget]                   = useTabState(`${NS}:payTarget`, null);
+  const [topupTarget, setTopupTarget]               = useTabState(`${NS}:topupTarget`, null);
+  const [editTarget, setEditTarget]                 = useTabState(`${NS}:editTarget`, null);
   const [remindTarget, setRemindTarget]             = useState(null);
   const [remindSending, setRemindSending]           = useState(false);
   const [emailSending, setEmailSending]             = useState(null);

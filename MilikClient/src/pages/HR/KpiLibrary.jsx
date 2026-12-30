@@ -15,6 +15,7 @@ import PaginationBar from "../../components/PaginationBar";
 import MilikTable from '../../components/common/MilikTable';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const CATEGORIES = ['Performance', 'Attendance', 'Skills', 'Leadership', 'Financial', 'Customer', 'Other'];
 const UNITS      = ['Percentage', 'Score', 'Count', 'KES', 'Custom'];
@@ -234,7 +235,7 @@ export default function KpiLibrary() {
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Description</label>
-                <textarea rows={2} className="w-full resize-none rounded border border-slate-200 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E]"
+                <TextArea
                   value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} />
               </div>
               <div className="grid grid-cols-2 gap-3">

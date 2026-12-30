@@ -10,7 +10,7 @@ import Spinner from '../../components/common/Spinner';
 import LineItemsEditor from '../../components/Clients/Billing/LineItemsEditor';
 import { blankLine, fromApiLine, toInvoiceLine, validateLines } from '../../components/Clients/Billing/billingLines';
 import {
-  Section, Required, TotalsBlock, labelClass, inputClass, textareaClass, footerBtn, footerPrimary, footerDark,
+  Section, Required, TotalsBlock, labelClass, inputClass, footerBtn, footerPrimary, footerDark,
 } from '../../components/Clients/Billing/BillingUi';
 import {
   CURRENCY_OPTIONS, TAX_MODE_OPTIONS, addDaysIso, idOf, invalidateList, isoDate, money, summarizeLines, todayIso,
@@ -20,6 +20,7 @@ import { invoicesApi, apiError } from '../../services/clientsBillingApi';
 import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { computeDueDateIso, describePaymentTerms, resolvePaymentTerms } from '../../utils/paymentTerms';
+import TextArea from "../../components/common/TextArea";
 
 const FORM_ID = 'client-invoice-form';
 const TERMS_SOURCE = { contract: 'contract terms', client: 'client terms', company: 'company default', fallback: 'company default' };
@@ -255,11 +256,11 @@ const InvoiceForm = () => {
               <div className="grid min-w-[300px] flex-1 grid-cols-2 gap-2">
                 <div>
                   <label className={labelClass}>Notes (shown on the invoice)</label>
-                  <textarea rows={3} className={textareaClass} value={form.notes} onChange={set('notes')} disabled={locked} />
+                  <TextArea value={form.notes} onChange={set('notes')} disabled={locked} />
                 </div>
                 <div>
                   <label className={labelClass}>Terms</label>
-                  <textarea rows={3} className={textareaClass} value={form.terms} onChange={set('terms')} disabled={locked} />
+                  <TextArea value={form.terms} onChange={set('terms')} disabled={locked} />
                 </div>
               </div>
               <TotalsBlock

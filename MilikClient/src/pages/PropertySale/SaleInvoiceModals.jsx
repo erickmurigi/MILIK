@@ -7,6 +7,7 @@ import AppSelect from "../../components/common/AppSelect";
 import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import { INVOICE_STATUS } from "./saleInvoiceStatus";
+import TextArea from "../../components/common/TextArea";
 
 const labelClass = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass = "h-8 w-full border border-slate-300 px-2.5 text-sm outline-none focus:border-[#0B3B2E]";
@@ -133,7 +134,7 @@ export function VoidInvoiceModal({ invoice, onClose, onSaved }) {
         The invoice stays on file marked Void, and a new one can be issued in its place. Payments are not affected.
       </p>
       <label className={labelClass}>Reason</label>
-      <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} autoFocus className="w-full border border-slate-300 px-2.5 py-1.5 text-sm outline-none focus:border-[#0B3B2E]" />
+      <TextArea value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
     </Modal>
   );
 }

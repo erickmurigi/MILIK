@@ -17,6 +17,7 @@ import MilikTable from "../../components/common/MilikTable";
 import SalePrintButton from "./SalePrintButton";
 import SaleExportButton from "./SaleExportButton";
 import { exportAfterFetch, fetchAllPages, money, printAfterFetch } from "./salePrint";
+import TextArea from "../../components/common/TextArea";
 
 // Stable empty fallbacks, so memos keyed on them don't rerun every render
 const NO_ROWS = [];
@@ -355,13 +356,10 @@ const SaleSchedule = () => {
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-black uppercase tracking-wide text-slate-500">Custom Message (optional)</label>
-                <textarea
-                  rows={3}
+                <TextArea
                   value={reminderMessage}
                   onChange={(e) => setReminderMessage(e.target.value)}
-                  placeholder="Leave blank to use the default reminder template…"
-                  className="w-full resize-none border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#0B3B2E] focus:outline-none"
-                />
+                  placeholder="Leave blank to use the default reminder template…" />
               </div>
             </div>
             <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">

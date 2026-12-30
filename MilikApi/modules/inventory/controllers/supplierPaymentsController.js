@@ -12,6 +12,27 @@ import { postSupplierPaymentLedger, reverseSupplierPaymentLedger, refreshInvBala
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
+// Posting cash and bank accounts money moves through (supplier payments, credit customers' payments).
+export const listCashbookAccounts = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const accounts = await ChartOfAccount.find({
+      business,
+      type:      "asset",
+      subGroup:  { $regex: /^(cashbooks|bank accounts)$/i },
+      isPosting: true,
+      isHeader:  false,
+      $or: [{ isActive: true }, { isActive: { $exists: false } }],
+    })
+      .select("_id code name type isPosting isHeader")
+      .sort({ code: 1 })
+      .lean();
+    res.json(accounts);
+  } catch (err) {
+    next(err);
+  }
+};
+
 const populatePayment = (q) =>
   q
     .populate("supplier",          "name phone email")

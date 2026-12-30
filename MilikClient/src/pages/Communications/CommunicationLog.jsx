@@ -28,6 +28,7 @@ import { fmtDateTime } from "../../utils/dates";
 import { carWashApi } from "../../services/carWashApi";
 import { saleApi } from "../../services/propertySaleApi";
 import { inventoryApi } from "../../services/inventoryApi";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 
@@ -308,13 +309,10 @@ const ComposePanel = ({ channel, open, onClose, businessId, modules, onSent }) =
                 </span>
               )}
             </div>
-            <textarea
+            <TextArea minRows={isSms ? 5 : 9} maxRows={isSms ? 10 : 18}
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              rows={isSms ? 5 : 9}
-              placeholder={isSms ? "Type your SMS…" : "Type your email…"}
-              className="w-full resize-none border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 outline-none transition placeholder:text-slate-500 focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-            />
+              placeholder={isSms ? "Type your SMS…" : "Type your email…"} />
             {isSms && smsInfo.encoding === "Unicode" && (
               <p className="mt-1 text-[10px] text-slate-500">Emoji or special characters make each part hold 70 characters instead of 160.</p>
             )}

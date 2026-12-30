@@ -16,6 +16,7 @@ import { toast } from 'react-toastify';
 import { fmtDate } from '../../utils/dates';
 import MilikTable from '../../components/common/MilikTable';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_PILL = {
   Pending:    'border-slate-300 bg-slate-50 text-slate-500',
@@ -325,14 +326,12 @@ export default function Appraisals() {
 
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Reviewer Notes</label>
-                <textarea rows={2} disabled={disabled}
-                  className="w-full resize-none rounded border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E] disabled:bg-slate-50 disabled:text-slate-400"
+                <TextArea disabled={disabled}
                   value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Overall reviewer comments…" />
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Employee Comments</label>
-                <textarea rows={2} disabled={disabled}
-                  className="w-full resize-none rounded border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#0B3B2E] disabled:bg-slate-50 disabled:text-slate-400"
+                <TextArea disabled={disabled}
                   value={empComments} onChange={(e) => setEmpComments(e.target.value)} placeholder="Employee self-assessment…" />
               </div>
             </div>

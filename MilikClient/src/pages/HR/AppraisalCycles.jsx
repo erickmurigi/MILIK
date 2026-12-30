@@ -15,6 +15,7 @@ import MilikTable from '../../components/common/MilikTable';
 import { fmtDate } from '../../utils/dates';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useChangeEffect } from "../../hooks/useChangeEffect";
+import TextArea from "../../components/common/TextArea";
 
 const DEFAULT_PAGE_SIZE = 50;
 const PERIOD_TYPES = ['Annual', 'Semi-Annual', 'Quarterly', 'Custom'];
@@ -302,7 +303,7 @@ export default function AppraisalCycles() {
                 </div>
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Notes</label>
-                  <input className={FW} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Optional…" />
+                  <TextArea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Optional…" />
                 </div>
                 <div>
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">Start Date *</label>

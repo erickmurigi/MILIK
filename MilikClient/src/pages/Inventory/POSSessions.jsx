@@ -12,7 +12,8 @@ import AppSelect from "../../components/common/AppSelect";
 import CurrencyInput from "../../components/common/CurrencyInput";
 import Modal from "../../components/common/Modal";
 import MilikLoader from "../../components/common/MilikLoader";
-import { useTabState } from "../../hooks/useTabState";
+import { useArrivalFilters, useTabState } from "../../hooks/useTabState";
+import { useLocation } from "react-router-dom";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
 import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
@@ -27,7 +28,8 @@ import { cashCountRows, cashCountTotal } from "./cashCountMath";
 import TextArea from "../../components/common/TextArea";
 
 const NS = "/pos/sessions";
-const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "closed", label: "Closed" }];
+// "Left open" = still open from an earlier day: nobody counted the drawer and closed it
+const STATUS_OPTIONS = [{ value: "open", label: "Open" }, { value: "left_open", label: "Left open (earlier day)" }, { value: "closed", label: "Closed" }];
 const defaultFilters = () => ({ location: "", status: "", from: "", to: "" });
 
 const COLUMNS = [
@@ -193,6 +195,8 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
 const POSSessions = () => {
   const company = useSelector(selectCurrentCompany);
   const business = activeBusinessId(company);
+  // the dashboard's "Shifts left open" opens this list already filtered
+  useArrivalFilters(NS, useLocation().state?.listFilters, (f) => ({ filters: { ...defaultFilters(), ...f }, page: 1 }));
   const [filters, setFilters] = useTabState(`${NS}:filters`, defaultFilters);
   const [page, setPage] = useTabState(`${NS}:page`, 1);
   const [pageSize, setPageSize] = useTabState(`${NS}:pageSize`, NS_PAGE_SIZE);
@@ -204,7 +208,8 @@ const POSSessions = () => {
   const params = useMemo(() => (business ? {
     business,
     location: filters.location || undefined,
-    status: filters.status || undefined,
+    status: filters.status === "left_open" ? undefined : filters.status || undefined,
+    leftOpen: filters.status === "left_open" ? "1" : undefined,
     from: filters.from || undefined,
     to: filters.to || undefined,
     page,
@@ -219,6 +224,7 @@ const POSSessions = () => {
 
   const renderRow = useCallback((s) => {
     const open = s.status === "open";
+    const closedByOther = s.closedBy && s.openedBy && String(s.closedBy._id || s.closedBy) !== String(s.openedBy._id || s.openedBy);
     return (
       <>
         <td className={`${cell} truncate font-bold text-slate-900`}>{s.sessionNumber || "-"}</td>
@@ -228,13 +234,19 @@ const POSSessions = () => {
         </td>
         <td className={`${cell} truncate normal-case text-slate-700`}>{personName(s.openedBy)}</td>
         <td className={`${cell} truncate text-slate-600`}>{fmtDateShort(s.openedAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.openedAt)}</span></td>
-        <td className={`${cell} truncate text-slate-600`}>{s.closedAt ? <>{fmtDateShort(s.closedAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.closedAt)}</span></> : "-"}</td>
+        <td className={`${cell} truncate text-slate-600`} title={closedByOther ? `Closed by ${personName(s.closedBy)}, not the cashier who opened it` : undefined}>
+          {s.closedAt ? <>{fmtDateShort(s.closedAt)}<span className="ml-1.5 text-slate-500">{fmtTime(s.closedAt)}</span>{closedByOther && <span className="ml-1.5 normal-case text-slate-500">· by {personName(s.closedBy)}</span>}</> : "-"}
+        </td>
         <td className={`${cell} text-right tabular-nums text-slate-700`}>{s.salesCount ?? 0}</td>
         <td className={`${cell} text-right font-bold tabular-nums text-slate-900`} title={open ? "Live: still trading" : undefined}>
           {open && <span className="mr-1.5 text-[10px] font-semibold normal-case text-emerald-700">Live</span>}{fmtAmt(s.totalSales)}
         </td>
         <td className={`${cell} text-right font-semibold tabular-nums ${open ? "" : diffTone(s.cashVariance)}`}>{open ? "" : signed(s.cashVariance || 0)}</td>
-        <td className={cellLast}><Pill tone={open ? "green" : "slate"}>{open ? "Open" : "Closed"}</Pill></td>
+        <td className={cellLast}>
+          {s.leftOpen
+            ? <Pill tone="amber" title="Still open from an earlier day: count the drawer and close it">Left open</Pill>
+            : <Pill tone={open ? "green" : "slate"}>{open ? "Open" : "Closed"}</Pill>}
+        </td>
       </>
     );
   }, []);
@@ -253,6 +265,10 @@ const POSSessions = () => {
       <ListToolbar className="mb-1">
         <ListToolbar.Stat label="Sessions" value={total.toLocaleString()} />
         {summary && <ListToolbar.Stat label="Open" value={summary.open} />}
+        {summary?.leftOpen > 0 && (
+          <ListToolbar.Stat label="Left open" value={summary.leftOpen} tone="bad" active={filters.status === "left_open"}
+            onClick={() => setF("status", filters.status === "left_open" ? "" : "left_open")} title="Shifts still open from an earlier day. Click to show them, then count and close each." />
+        )}
         {summary && <ListToolbar.Stat label="Takings" value={`KES ${fmtAmt(summary.sales)}`} title="Closed sessions in this filter" />}
         {summary && <ListToolbar.Stat label="Till difference" value={signed(summary.variance)} tone={summary.variance < 0 ? "warn" : "neutral"} title="Net cash short (−) or over (+) across closed sessions" />}
         <ListToolbar.Divider />

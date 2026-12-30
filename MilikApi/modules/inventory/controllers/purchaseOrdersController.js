@@ -13,7 +13,9 @@ import { postStockEntries, runInvTransaction } from "../services/stockLedger.js"
 import { cleanExtraCosts, applyExtraCosts, removeExtraCosts } from "../services/landedCosts.js";
 import { andInto, purchaseOrderSearchFilter } from "../services/inventorySearch.js";
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
-import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import { postPurchaseReceiptLedger, reversePurchaseReceiptLedger, postCostResidualLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
+import InvSupplier from "../models/InvSupplier.js";
+import InvLocation from "../models/InvLocation.js";
 import User from "../../../models/User.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
@@ -123,7 +125,7 @@ const populatePO = (q) =>
   q
     .populate("supplier", "name contactName phone email address kraPin paymentTermsDays bankDetails")
     .populate("location", "name type")
-    .populate("lines.product", "name sku unitOfMeasure costPrice trackBatches serialized")
+    .populate("lines.product", "name sku unitOfMeasure costPrice sellingPrice vatRate trackBatches serialized")
     .populate("receipts.lines.product", "name sku")
     .populate("receipts.extraCosts.party", "name")
     .populate("receipts.extraCosts.cashbookAccountId", "name code")
@@ -288,6 +290,22 @@ const orderLines = (lines, mode = "none", rates = new Map()) => {
   });
   return { lines: processed, ...orderTotals(processed) };
 };
+// What an order names must be this company's: its supplier, its receiving location and its products —
+// and only stock-kept products (a service has no stock to receive; its bill is an expense).
+const checkOrderRefs = async (business, { supplier, location, lines }) => {
+  const productIds = Array.isArray(lines) ? [...new Set(lines.map((l) => String(l?.product || "")).filter((id) => mongoose.Types.ObjectId.isValid(id)))] : [];
+  const [sup, loc, products] = await Promise.all([
+    supplier ? InvSupplier.exists({ _id: String(supplier), business }) : true,
+    location ? InvLocation.exists({ _id: String(location), business }) : true,
+    productIds.length ? InvProduct.find({ _id: { $in: productIds }, business }).select("name trackStock").lean() : [],
+  ]);
+  if (!sup) throw createError(404, "Supplier not found");
+  if (!loc) throw createError(404, "Receiving location not found");
+  if (products.length !== productIds.length) throw createError(404, "A product on this order was not found");
+  const service = products.find((p) => p.trackStock === false);
+  if (service) throw createError(400, `${service.name} is a service — it isn't received into stock. Record its bill as an expense instead`);
+};
+
 const orderDateOf = (v) => {
   if (!v) return null;
   const d = new Date(v);
@@ -310,6 +328,7 @@ export const createPurchaseOrder = async (req, res, next) => {
       throw createError(400, "Valid receiving location is required");
     }
     const { lines: processedLines, subtotal, vatTotal, totalAmount } = orderLines(lines, vatMode, await productRates(business, lines, vatMode));
+    await checkOrderRefs(business, { supplier, location, lines });
 
     const poNumber = await nextSequenceNumber(business, "po", "PO");
 
@@ -347,6 +366,11 @@ export const updatePurchaseOrder = async (req, res, next) => {
       throw createError(400, "Only draft or sent purchase orders can be edited");
     }
 
+    await checkOrderRefs(business, {
+      supplier: req.body.supplier && mongoose.Types.ObjectId.isValid(String(req.body.supplier)) ? req.body.supplier : null,
+      location: req.body.location && mongoose.Types.ObjectId.isValid(String(req.body.location)) ? req.body.location : null,
+      lines: req.body.lines,
+    });
     if (req.body.supplier && mongoose.Types.ObjectId.isValid(String(req.body.supplier))) {
       order.supplier = String(req.body.supplier);
     }
@@ -541,7 +565,7 @@ const receivedStockRows = (order) => {
 // Takes received stock back out and reverses its payable, inside the caller's transaction. Refuses (409)
 // if the goods have already been sold or moved — you can't un-receive what's no longer on the shelf.
 const reverseReceivedStock = async ({ business, order, rows, stockEntryIds, userId, note, txn }) => {
-  await postStockEntries(
+  const taken = await postStockEntries(
     rows.map((r) => ({
       business,
       location: String(order.location),
@@ -559,10 +583,13 @@ const reverseReceivedStock = async ({ business, order, rows, stockEntryIds, user
     })),
     { session: txn }
   );
-  return reversePurchaseReceiptLedger({
-    businessId: business, stockEntryIds, poNumber: order.poNumber,
-    userId: userId || String(order.updatedBy || order.createdBy || ""), session: txn,
-  });
+  const by = userId || String(order.updatedBy || order.createdBy || "");
+  const touched = await reversePurchaseReceiptLedger({ businessId: business, stockEntryIds, poNumber: order.poNumber, userId: by, session: txn });
+  // value the books took back that the shelf no longer matches (stock sold since at a blended average)
+  touched.push(...await postCostResidualLedger({
+    businessId: business, amount: taken.costResidual, sourceId: order._id, label: `PO ${order.poNumber} goods taken back`, userId: by, session: txn,
+  }));
+  return touched;
 };
 
 const allPurchaseEntryIds = async (business, order, txn) =>

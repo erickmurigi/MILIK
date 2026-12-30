@@ -14,9 +14,10 @@ import { useBillingSettings } from '../../components/Clients/Billing/billingShar
 import { describePaymentTerms, resolvePaymentTerms } from '../../utils/paymentTerms';
 import {
   CLIENT_STATUS_OPTIONS, CLIENT_TYPE_OPTIONS, CURRENCY_OPTIONS, RECEIPT_METHOD_OPTIONS,
-  inputClass, labelClass, tableInputClass, textareaClass, footerBtn, footerPrimary, iconBtnDanger,
+  inputClass, labelClass, tableInputClass, footerBtn, footerPrimary, iconBtnDanger,
   pinHint, useClientsAccess, useCompanyUsers, isoDate, invalidateClientLookup,
 } from '../../components/Clients/clientHelpers';
+import TextArea from "../../components/common/TextArea";
 
 const EMPTY_CONTACT = { name: '', role: '', email: '', phone: '', isPrimary: false, receivesInvoices: 'none' };
 const RECIPIENT_OPTIONS = [
@@ -430,7 +431,7 @@ const ClientForm = () => {
                   )}
                   <div className="col-span-2">
                     <label className={labelClass}>Notes</label>
-                    <textarea rows={2} className={textareaClass} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
+                    <TextArea value={form.notes} onChange={(e) => set('notes', e.target.value)} />
                   </div>
                 </div>
               </Section>

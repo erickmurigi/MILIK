@@ -16,6 +16,7 @@ import CarWashShell from "./CarWashShell";
 import CarpetCameraModal from "../../components/common/CarpetCameraModal";
 import AppSelect from "../../components/common/AppSelect";
 import MilikLoader from "../../components/common/MilikLoader";
+import TextArea from "../../components/common/TextArea";
 
 const EMPTY_ARRAY = [];
 
@@ -1246,13 +1247,11 @@ const CarWashAddJob = () => {
               {jobType === "carpet" && (
                 <div className="mb-2">
                   <label className={labelClass}>Item Description<Required /></label>
-                  <textarea
-                    className="min-h-[60px] w-full border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+                  <TextArea
                     value={itemDescription}
                     onChange={(e) => setItemDescription(e.target.value)}
                     placeholder="e.g. 2 bedroom carpets, sofa set, car mat…"
-                    required
-                  />
+                    required />
                 </div>
               )}
 
@@ -1771,12 +1770,10 @@ const CarWashAddJob = () => {
 
             {/* Notes */}
             <Section title="Notes">
-              <textarea
-                className="min-h-[64px] w-full border border-slate-300 px-2 py-2 text-sm text-slate-800 focus:border-[#0B3B2E] focus:outline-none"
+              <TextArea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional notes for this job"
-              />
+                placeholder="Optional notes for this job" />
             </Section>
           </div>
 

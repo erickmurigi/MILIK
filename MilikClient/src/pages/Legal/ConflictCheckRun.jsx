@@ -18,6 +18,7 @@ import { selectCurrentCompany, selectCurrentUser } from '../../redux/selectors';
 import { hasCompanyPermission } from '../../utils/permissions';
 import { fmtDate } from '../../utils/dates';
 import { conflictsApi, unwrapData, apiError } from '../../services/legalApi';
+import TextArea from "../../components/common/TextArea";
 
 const NEW_ROUTE = '/legal/conflicts/new';
 const th = 'px-2 py-1 text-left text-[10px] font-black uppercase tracking-widest text-white';
@@ -200,7 +201,7 @@ const ConflictCheckRun = () => {
             <div className="space-y-2">
               <div>
                 <label className={labelClass}>Purpose</label>
-                <input className={inputClass} value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={200} placeholder="e.g. Enquiry: land dispute in Kiambu" />
+                <TextArea value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={200} placeholder="e.g. Enquiry: land dispute in Kiambu" />
               </div>
               <div>
                 <label className={labelClass}>Reference</label>

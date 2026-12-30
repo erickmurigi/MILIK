@@ -14,8 +14,9 @@ import useSalePhotoDraft from "../../hooks/useSalePhotoDraft";
 import useSaleFormOptions, { keepSavedOption, agentLabel as agentOptionLabel } from "../../hooks/useSaleFormOptions";
 import SaleDocumentsField from "./SaleDocumentsField";
 import { saveWithDuplicateCheck } from "./saveWithDuplicateCheck";
-import { Section, Field, SummaryRow, SideNote, PageMessage, labelClass, inputClass, textareaClass, footerBtn, footerPrimary } from "./saleFormUi";
+import { Section, Field, SummaryRow, SideNote, PageMessage, labelClass, inputClass, footerBtn, footerPrimary } from "./saleFormUi";
 import { kraPinBad, idOf } from "./saleFormHelpers";
+import TextArea from "../../components/common/TextArea";
 
 // New / edit buyer — a full page (a buyer is a full record: identity and tax, contact, next of kin, what they
 // want to buy, the responsible agent and KYC files). Routes: /sale/buyers/new and /sale/buyers/:id/edit.
@@ -219,7 +220,7 @@ function BuyerForm({ buyer, biz, returnTo }) {
             <AppSelect label="Preferred unit type" value={form.preferredUnitType} onChange={pick("preferredUnitType")} options={unitTypeOptions} placeholder="Any" size="sm" clearable />
           )}
           <Field label="Requirements" className="col-span-2 md:col-span-4">
-            <textarea rows={2} value={form.purchaseRequirements} onChange={set("purchaseRequirements")} className={textareaClass} placeholder="Budget, size, floor, payment plan they can manage…" />
+            <TextArea value={form.purchaseRequirements} onChange={set("purchaseRequirements")} placeholder="Budget, size, floor, payment plan they can manage…" />
           </Field>
         </div>
       </Section>
@@ -284,7 +285,7 @@ function BuyerForm({ buyer, biz, returnTo }) {
       </Section>
 
       <Section title="Notes">
-        <textarea rows={3} value={form.notes} onChange={set("notes")} className={textareaClass} placeholder="Anything the team should know" />
+        <TextArea value={form.notes} onChange={set("notes")} placeholder="Anything the team should know" />
       </Section>
     </FormPage>
   );

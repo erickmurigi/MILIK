@@ -7,12 +7,13 @@ import { FaSyncAlt } from 'react-icons/fa';
 import ClientsShell from './ClientsShell';
 import CurrencyInput from '../../components/common/CurrencyInput';
 import Spinner from '../../components/common/Spinner';
-import { Section, labelClass, inputClass, textareaClass, footerBtn, footerPrimary, barBtn } from '../../components/Clients/Billing/BillingUi';
+import { Section, labelClass, inputClass, footerBtn, footerPrimary, barBtn } from '../../components/Clients/Billing/BillingUi';
 import { invalidateBillingSettings, todayIso } from '../../components/Clients/Billing/billingShared';
 import { fmtDate } from '../../utils/dates';
 import PaymentTermsField from '../../components/Clients/Billing/PaymentTermsField';
 import { computeDueDateIso } from '../../utils/paymentTerms';
 import { billingApi, contractsApi, apiError } from '../../services/clientsBillingApi';
+import TextArea from "../../components/common/TextArea";
 
 const FORM_ID = 'client-billing-settings';
 const PREFIXES = [
@@ -198,7 +199,7 @@ const BillingSettings = () => {
             <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-6">
               <div className="col-span-2 md:col-span-3 md:row-span-2">
                 <label className={labelClass}>Default invoice terms</label>
-                <textarea rows={4} className={textareaClass} value={form.invoiceTerms} onChange={set('invoiceTerms')} placeholder="e.g. Payment due within 30 days. Interest of 1.5% per month on overdue balances." />
+                <TextArea minRows={4} maxRows={12} value={form.invoiceTerms} onChange={set('invoiceTerms')} placeholder="e.g. Payment due within 30 days. Interest of 1.5% per month on overdue balances." />
               </div>
               <div className="md:col-span-1">
                 <label className={labelClass}>M-Pesa paybill</label>

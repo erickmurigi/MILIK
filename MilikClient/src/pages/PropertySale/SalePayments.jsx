@@ -30,6 +30,7 @@ import { buildChargeObligations, computeAllocationState, distributeAmount } from
 import { useBulkAction, usePruneSelection } from "./useBulkAction";
 import SalePaymentCollectionFields from "./SalePaymentCollectionFields";
 import { collectionProblem, useCollectionRuleDefault } from "./saleCollectionRule";
+import TextArea from "../../components/common/TextArea";
 
 const STATUS_BADGE = {
   paid:      "border-emerald-200 bg-emerald-50 text-emerald-700",
@@ -114,7 +115,6 @@ const renderPaymentRow = (p) => (
 
 const labelClass    = "mb-1 block text-xs font-bold text-slate-900";
 const inputClass     = "h-7 w-full border border-slate-200 bg-white px-2.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
-const textareaClass = "w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20";
 const Required = () => <span className="ml-0.5 font-black text-red-600">*</span>;
 
 // Bank slip / M-Pesa screenshot evidence — attaching a file never confirms the payment itself, it's
@@ -301,7 +301,7 @@ function EditPaymentModal({ target, cashbookOptions, hasCashbooks, saving, onClo
         </div>
         <div>
           <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))} className={textareaClass} />
+          <TextArea value={editForm.notes} onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))} />
         </div>
         <PaymentEvidenceUpload paymentId={target._id} attachments={target.attachments} />
       </div>
@@ -491,7 +491,7 @@ function RecordPaymentModal({ cashbookOptions, hasCashbooks, saving, onClose, on
         {/* Notes */}
         <div>
           <label className={labelClass}>Notes</label>
-          <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} className={textareaClass} />
+          <TextArea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
         </div>
       </div>
     </Modal>

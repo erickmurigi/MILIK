@@ -8,8 +8,9 @@ import InventoryShell from "./InventoryShell";
 import FormPage from "../../components/common/FormPage";
 import BankDetailsFields from "../../components/common/BankDetailsFields";
 import { inventoryApi } from "../../services/inventoryApi";
-import { Section, Field, inputClass, textareaClass, footerBtn, footerPrimary } from "./invUi";
+import { Section, Field, inputClass, footerBtn, footerPrimary } from "./invUi";
 import { apiError, fmtAmt, fmtDateShort } from "./invHelpers";
+import TextArea from "../../components/common/TextArea";
 
 const LIST = "/inventory/suppliers";
 const emptyBank = () => ({ bankName: "", branchName: "", accountName: "", accountNumber: "", mobileNumber: "" });
@@ -175,7 +176,7 @@ const InvSupplierForm = ({ embedded = null }) => {
         <BankDetailsFields values={form.bankDetails} onChange={setBank} title="Where to pay them" />
 
         <Section title="Notes">
-          <textarea rows={3} className={textareaClass} value={form.notes} onChange={set("notes")} placeholder="Anything the team should know: delivery days, minimum order, account rep…" />
+          <TextArea value={form.notes} onChange={set("notes")} placeholder="Anything the team should know: delivery days, minimum order, account rep…" />
         </Section>
       </FormPage>
     </Shell>

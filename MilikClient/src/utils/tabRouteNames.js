@@ -182,6 +182,8 @@ const routeNames = {
   '/pos/terminal': 'POS Terminal',
   '/pos/sales': 'Sales History',
   '/pos/returns': 'Returns',
+  '/inventory/credit-customers': 'Credit Customers',
+  '/inventory/credit-payments': 'Credit Payments',
   '/inventory/suppliers/new': 'New Supplier',
   '/inventory/products/new': 'New Product',
   '/inventory/purchase-orders/new': 'New Purchase Order',

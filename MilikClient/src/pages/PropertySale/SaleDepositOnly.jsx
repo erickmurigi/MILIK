@@ -7,6 +7,7 @@ import { fmtKES, saleApi, todayISO } from "../../services/propertySaleApi";
 import { fmtDate } from "../../utils/dates";
 import { COLLECTION_STATUS_BADGE, COLLECTION_STATUS_LABEL, commissionOutstanding } from "./SaleProjectShared";
 import { PanelSectionHeader } from "./SaleDealPanelShared";
+import TextArea from "../../components/common/TextArea";
 
 // Deposit-only deals: the buyer pays a deposit to a programme (e.g. Boma Yangu), never to the company. The
 // company confirms the deposit here; once the confirmed total reaches the deposit, the agency commission is
@@ -59,14 +60,11 @@ export function ReasonModal({ title, message, confirmText = "Confirm", placehold
         </div>
       )}
       <label className={labelClass}>Reason<Required /></label>
-      <textarea
-        rows={3}
+      <TextArea
         autoFocus
         value={reason}
         onChange={(e) => setReason(e.target.value)}
-        placeholder={placeholder}
-        className="w-full border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 outline-none transition focus:border-[#0B3B2E] focus:ring-1 focus:ring-[#0B3B2E]/20"
-      />
+        placeholder={placeholder} />
     </Modal>
   );
 }
@@ -134,7 +132,7 @@ export function ConfirmDepositModal({ deal, remaining, onClose, onSaved }) {
         </div>
         <div className="col-span-2">
           <label className={labelClass}>Notes</label>
-          <input value={form.notes} onChange={set("notes")} className={inputClass} />
+          <TextArea value={form.notes} onChange={set("notes")} />
         </div>
       </div>
     </Modal>

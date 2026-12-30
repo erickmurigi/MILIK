@@ -560,6 +560,9 @@ export const ACCESS_SECTIONS = [
       { resource: 'pos-sales',     action: 'view',    label: 'View sales history',                   moduleKey: 'inventory' },
       { resource: 'pos-sales',     action: 'export',  label: 'Export sales reports',                 moduleKey: 'inventory' },
       { resource: 'pos-reports',   action: 'view',    label: 'View POS reports & daily summaries',   moduleKey: 'inventory' },
+      { resource: 'pos-credit',    action: 'view',    label: 'View credit customers & what they owe', moduleKey: 'inventory' },
+      { resource: 'pos-credit',    action: 'receive', label: 'Receive payments from credit customers', moduleKey: 'inventory' },
+      { resource: 'pos-credit',    action: 'void',    label: 'Void credit customer payments',          moduleKey: 'inventory' },
     ],
   },
 
@@ -679,6 +682,7 @@ export const LEGACY_PERMISSION_ALIASES = {
   'pos-pins':            { manage: ['pos.pins.manage'] },
   'pos-sales':           { view: ['pos.sales.view'], export: ['pos.sales.export'] },
   'pos-reports':         { view: ['pos.reports.view'] },
+  'pos-credit':          { view: ['pos.credit.view'], receive: ['pos.credit.receive'], void: ['pos.credit.void'] },
   sms:                   { view: ['sms.view'], send: ['sms.send'], manage: ['sms.manage'] },
   email:                 { view: ['email.view'], send: ['email.send'], manage: ['email.manage'] },
 };

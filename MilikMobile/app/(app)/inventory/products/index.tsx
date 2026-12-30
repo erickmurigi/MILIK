@@ -27,7 +27,7 @@ const ACTIVE_CHIPS: { key: ActiveFilter; label: string }[] = [
   { key: 'all',      label: 'All'      },
 ];
 
-type Summary = { stockValue: number; lowStock: number } | null;
+type Summary = { stockValue: number; lowStock: number; marginAlerts?: { belowCost: number; low: number; target: number } } | null;
 const parse = (data: any) => ({ ...pageOf<Product>(data), extra: (data?.summary ?? null) as Summary });
 
 const ProductRow = memo(function ProductRow({ item, branch, onOpen }: { item: Product; branch: string; onOpen: (id: string) => void }) {
@@ -43,6 +43,7 @@ const ProductRow = memo(function ProductRow({ item, branch, onOpen }: { item: Pr
   const codes = [item.brand, item.sku].filter(Boolean).join(' · ');
   const tag = tracked ? itemTypeTag(item) : ''; // Serial / Batches (a service already says so)
   const notAtTill = item.sellOnPos === false;
+  const margin = item.marginFlag === 'below_cost' ? 'Below cost' : item.marginFlag === 'low' ? 'Low margin' : '';
   return (
     <ListRow
       overline={codes || undefined}
@@ -52,8 +53,9 @@ const ProductRow = memo(function ProductRow({ item, branch, onOpen }: { item: Pr
       status={state}
       statusLabel={state === 'inactive' ? 'Inactive' : state === 'out' ? 'Out of stock' : state === 'low' ? 'Low stock' : state === 'none' ? 'None here' : undefined}
       statusTone={state === 'inactive' ? 'neutral' : state === 'low' ? 'warning' : 'danger'}
-      right={tag || notAtTill ? (
+      right={tag || notAtTill || margin ? (
         <View style={styles.tags}>
+          {margin ? <StatusPill label={margin} tone={item.marginFlag === 'below_cost' ? 'danger' : 'warning'} size="sm" /> : null}
           {tag ? <StatusPill label={tag} tone="info" size="sm" /> : null}
           {notAtTill ? <StatusPill label="Not at till" tone="neutral" size="sm" /> : null}
         </View>
@@ -103,6 +105,8 @@ function AllProducts({ search, active, category, location, branchName, onOpen }:
           <Text style={styles.count}>
             {list.total} product{list.total !== 1 ? 's' : ''}
             {sum && !location ? ` · stock value KES ${fmtMoney(sum.stockValue)}${sum.lowStock ? ` · ${sum.lowStock} low` : ''}` : ''}
+            {sum?.marginAlerts?.belowCost ? ` · ${sum.marginAlerts.belowCost} below cost` : ''}
+            {sum?.marginAlerts?.low ? ` · ${sum.marginAlerts.low} low margin` : ''}
           </Text>
         ) : null}
         ListEmptyComponent={

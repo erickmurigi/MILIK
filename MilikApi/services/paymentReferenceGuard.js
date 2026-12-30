@@ -25,6 +25,7 @@ const SOURCE_LABELS = {
   TaxRemittance:           "VAT Remittance",
   ClientPayment:           "Client Payment",
   InvSupplierPayment:      "Supplier Payment",
+  POSCreditPayment:        "Credit Customer Payment",
   POSSale:                 "POS Sale",
 };
 
