@@ -32,6 +32,7 @@ const saleLineSchema = new mongoose.Schema(
     }],
     // serial-tracked products: the units handed over, and those since taken back (POSReturn)
     serials:         { type: [String], default: undefined },
+    serials2:        { type: [String], default: undefined }, // dual-SIM phones: IMEI 2 of each unit above, same order (receipt)
     serialsReturned: { type: [String], default: undefined },
   },
   { _id: true }
@@ -67,6 +68,8 @@ const posSaleSchema = new mongoose.Schema(
     customerPhone: { type: String, trim: true, default: "" },
     customerPin:   { type: String, trim: true, uppercase: true, default: "" }, // customer's KRA PIN, sent to eTIMS
     cashier:       { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    cashierName:   { type: String, trim: true, default: undefined }, // "Milik Admin": the built-in admin has no user record (services/posActor.js)
+    voidedByName:  { type: String, trim: true, default: undefined },
     voidedBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     voidedAt:      { type: Date, default: null },
     voidReason:    { type: String, trim: true, default: "" },
@@ -75,6 +78,7 @@ const posSaleSchema = new mongoose.Schema(
     deviceUser:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     approvedBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     voidApprovedBy:{ type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    creditApprovedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: undefined }, // manager whose PIN allowed the credit (or going over the limit)
     notes:         { type: String, trim: true, default: "" },
     smsSentAt:     { type: Date, default: null },             // last receipt texted to the customer
     smsSentTo:     { type: String, trim: true, default: "" },

@@ -203,7 +203,7 @@ describe("POS sale rules", () => {
     await expect(t.sell(session, line, [{ method: "card", amount: 150 }])).rejects.toThrow(/Only cash can be more/);
     await expect(t.sell(session, [{ ...line[0], discount: 150 }], [{ method: "cash", amount: 100 }])).rejects.toThrow(/more than its price/);
     await expect(t.sell(session, line, [{ method: "credit", amount: 100 }])).rejects.toThrow(/customer's name/);
-    const credit = (await t.sell(session, line, [{ method: "credit", amount: 100 }], { customerName: "Wanjiru" })).payload.data;
+    const credit = (await t.sell(session, line, [{ method: "credit", amount: 100 }], { customerName: "Wanjiru", customerPhone: "0712345678" })).payload.data;
     expect(credit.grandTotal).toBe(100);
     expect(await t.balanceOf("1280")).toBe(100); // POS Trade Debtors — not money in the till
   });

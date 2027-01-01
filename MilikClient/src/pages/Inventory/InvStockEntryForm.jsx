@@ -304,7 +304,7 @@ const InvStockEntryForm = () => {
                         <td />
                         <td colSpan={(isCount ? 7 : 6) + (anyBatched ? 2 : 0)} className="px-2 pb-1.5 pt-0.5">
                           {dir === "in"
-                            ? <SerialsBox mode="enter" value={l.serials} onChange={(v) => setSerials(i, v)} need={isCount ? Math.abs(c) : undefined} label="Serial numbers coming in" />
+                            ? <SerialsBox mode="enter" incoming product={l.product} value={l.serials} onChange={(v) => setSerials(i, v)} need={isCount ? Math.abs(c) : undefined} label="Serial numbers coming in" />
                             : <SerialsBox mode="pick" value={l.serials} onChange={(v) => setSerials(i, v)} need={isCount ? Math.abs(c) : undefined} max={isCount ? Math.abs(c) : undefined} product={l.product} location={form.location} label="Units going out" />}
                         </td>
                       </tr>

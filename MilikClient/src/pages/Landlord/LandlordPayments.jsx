@@ -369,10 +369,6 @@ const LandlordPayments = () => {
             />
             {filtersSet && <ListToolbar.Button icon={FaTimes} variant="outline" onClick={() => setFilters({ search: "", status: "", paymentStatus: "" })}>Reset</ListToolbar.Button>}
             <ListToolbar.Divider />
-            <span className="shrink-0 border border-slate-200 bg-white px-1 py-0.5 text-[8px] font-bold text-slate-600">{stats.totalLandlords} landlords</span>
-            <span className="shrink-0 border border-green-200 bg-green-50 px-1 py-0.5 text-[8px] font-bold text-green-700">Paid: Ksh {stats.totalPaid.toLocaleString()}</span>
-            <span className="shrink-0 border border-orange-200 bg-orange-50 px-1 py-0.5 text-[8px] font-bold text-orange-700">Balance: Ksh {stats.totalOwed.toLocaleString()}</span>
-            <ListToolbar.Divider />
             <ListToolbar.Button
               icon={FaSms}
               className="!bg-teal-600 hover:!bg-teal-700"
@@ -414,6 +410,10 @@ const LandlordPayments = () => {
             />
 
             <PaginationBar
+              stats={[
+                { label: "Paid", value: `Ksh ${stats.totalPaid.toLocaleString()}` },
+                { label: "Balance", value: `Ksh ${stats.totalOwed.toLocaleString()}`, tone: stats.totalOwed > 0 ? "warn" : undefined },
+              ]}
               page={currentPage}
               pages={totalPages}
               total={filteredLandlords.length}

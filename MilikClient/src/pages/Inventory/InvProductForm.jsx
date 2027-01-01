@@ -18,6 +18,14 @@ import { useSuppliers, useInvCategories, usePosSettings } from "./invStockPicker
 import { Section, Field, Toggle, Pill, inputClass, footerBtn, footerPrimary } from "./invUi";
 import { apiError, activeBusinessId, fmtAmt, fmtQty, fmtDateShort, batchText, lotText, ITEM_TYPES, itemTypeOf } from "./invHelpers";
 import TextArea from "../../components/common/TextArea";
+import { SERIAL_KIND_OPTIONS } from "./serialUtils";
+
+// what each unit number means when receiving (shown under the choice)
+const SERIAL_KIND_HINTS = {
+  serial: "Any serial number. Laptops, TVs, appliances.",
+  imei: "One IMEI per phone: 15 digits, checked as it's scanned.",
+  dual_imei: "Dual-SIM phones: IMEI 1 then IMEI 2 for every phone, kept on one unit. Either IMEI finds it at the till, on returns and warranty.",
+};
 
 const LIST = "/inventory/products";
 const UOM_OPTIONS = ["pcs", "units", "kg", "g", "ltr", "ml", "m", "cm", "box", "pack", "dozen", "bag", "roll", "sheet", "pair", "set"];
@@ -32,7 +40,7 @@ const emptyForm = () => ({
   name: "", brand: "", sku: "", barcode: "", category: "", unitOfMeasure: "pcs", description: "",
   costPrice: "", sellingPrice: "", markup: "", vatRate: "16", minPrice: "", allowDiscount: true, sellOnPos: true,
   preferredSupplier: "", supplierCode: "", reorderLevel: "0", reorderQty: "0",
-  itemType: "stock",
+  itemType: "stock", serialKind: "serial",
 });
 const markupOf = (cost, price) => (Number(cost) > 0 && price !== "" ? (((Number(price) - Number(cost)) / Number(cost)) * 100).toFixed(1) : "");
 const toForm = (p) => ({
@@ -43,7 +51,7 @@ const toForm = (p) => ({
   minPrice: Number(p.minPrice) > 0 ? String(p.minPrice) : "", allowDiscount: p.allowDiscount !== false, sellOnPos: p.sellOnPos !== false,
   preferredSupplier: p.preferredSupplier?._id || p.preferredSupplier || "", supplierCode: p.supplierCode || "",
   reorderLevel: String(p.reorderLevel ?? "0"), reorderQty: String(p.reorderQty ?? "0"),
-  itemType: itemTypeOf(p),
+  itemType: itemTypeOf(p), serialKind: p.serialKind || "serial",
 });
 
 const Row = ({ label, children, strong, tone = "" }) => (
@@ -333,6 +341,18 @@ const InvProductForm = ({ embedded = null }) => {
               );
             })}
           </div>
+          {form.itemType === "serial" && (
+            <div className="mt-2 grid grid-cols-1 items-center gap-x-3 gap-y-1 md:grid-cols-[220px_1fr]">
+              <Field label="Unit number">
+                <AppSelect value={form.serialKind} onChange={(v) => setVal("serialKind", v || "serial")} options={SERIAL_KIND_OPTIONS} size="sm" />
+              </Field>
+              <p className="text-[11px] text-slate-600 md:pt-4">
+                {SERIAL_KIND_HINTS[form.serialKind] || SERIAL_KIND_HINTS.serial}
+                {isEdit && form.serialKind === "dual_imei" && product?.serialKind !== "dual_imei" && Number(product?.stockBalance) > 0
+                  ? " Phones already in stock keep selling; add their IMEI 2 from Serial Numbers when convenient." : ""}
+              </p>
+            </div>
+          )}
           {isEdit && savedType !== form.itemType && Number(product?.stockBalance) !== 0 && (
             <p className="mt-1 text-[11px] text-amber-700">This product has stock on hand. {form.itemType === "serial" ? "Serial numbers can only be turned on with no stock: write it off or sell it first, then enter it again with its serials." : "Check the change before saving."}</p>
           )}

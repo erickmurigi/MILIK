@@ -18,7 +18,7 @@ import { getInvLocations, getSerialsInStock } from '../../../../services/invento
 import { cleanDecimal, fmtKES } from '../../../../utils/pmsFormat';
 import {
   ENTRY_TYPES, ENTRY_TYPE_KEYS, emptyEntryLine, entryChange, entryRight, entrySerialDir, entrySerialQty, entryTotals, fmtQty, invError,
-  isSerialProduct, manualEntryBody, round3, serialsText, signedQty, stockEntryFormError, type EntryLine, type EntryType, type Product, type StockEntryForm,
+  isSerialProduct, manualEntryBody, round3, serialKindOf, serialsText, signedQty, stockEntryFormError, type EntryLine, type EntryType, type Product, type StockEntryForm,
 } from '../../../../utils/inventory';
 
 type Params = { type?: string; location?: string; product?: string; qty?: string; batch?: string; notes?: string };
@@ -270,6 +270,8 @@ export default function StockEntryScreen() {
             subtitle={dir === 'out' ? `Units on the shelf at ${locName || 'this location'}` : 'Scan or type each unit coming in'}
             load={() => getSerialsInStock(l.product, loc)}
             value={l.serials ?? []}
+            incoming={dir !== 'out'} product={l.product || undefined} kind={serialKindOf(products.get(l.product))}
+            codes={{ barcode: products.get(l.product)?.barcode, sku: products.get(l.product)?.sku }}
             onClose={() => setSheet(null)}
             onDone={list => { setSerials(i, list, dir); setSheet(null); }}
           />

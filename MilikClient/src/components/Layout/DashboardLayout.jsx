@@ -7,7 +7,7 @@ import { useSelector } from "react-redux";
 import { selectCurrentUser, selectCurrentCompany } from "../../redux/selectors";
 import {
   FaFileInvoice, FaReceipt, FaCoins, FaBook, FaChartBar, FaUndoAlt,
-  FaCreditCard, FaExchangeAlt, FaMoneyBillWave, FaHandHolding,
+  FaCreditCard, FaExchangeAlt, FaMoneyBillWave, FaHandHolding, FaBalanceScaleLeft, FaUserTag,
   FaCalendarAlt, FaWallet, FaUniversity, FaCog, FaBarcode,
   FaExclamationTriangle, FaCalculator, FaPhone,
   FaFile, FaSave, FaFileExport, FaPrint, FaSignOutAlt,
@@ -144,6 +144,8 @@ const MENU_PERMISSION_MAP = {
   "pos-returns":         { resource: "pos-sales",           action: "view",   moduleKey: "inventory" },
   "pos-credit":          { resource: "pos-credit",          action: "view",   moduleKey: "inventory" },
   "pos-credit-payments": { resource: "pos-credit",          action: "view",   moduleKey: "inventory" },
+  "pos-cash-diffs":      { resource: "pos-shortages",       action: "view",   moduleKey: "inventory" },
+  "pos-staff-shortages": { resource: "pos-shortages",       action: "view",   moduleKey: "inventory" },
   "pos-sessions":        { resource: "pos-sessions",        action: "view",   moduleKey: "inventory" },
   "inv-adjustments":       { resource: "inv-stock",      action: "adjust", moduleKey: "inventory" },
   "inv-stock-takes":       { resource: "inv-stock-takes", action: "view",  moduleKey: "inventory" },
@@ -885,6 +887,8 @@ const TopToolbar = React.memo(({
         "pos-returns":         "/pos/returns",
         "pos-credit":          "/inventory/credit-customers",
         "pos-credit-payments": "/inventory/credit-payments",
+        "pos-cash-diffs":      "/inventory/cash-differences",
+        "pos-staff-shortages": "/inventory/staff-shortages",
         "pos-sessions":        "/pos/sessions",
         documentation: "/help/documentation",
         support: "/help/support",
@@ -1828,6 +1832,9 @@ const TopToolbar = React.memo(({
             { type: "separator" },
             { id: "pos-credit",   label: "Credit Customers", icon: FaHandHolding },
             { id: "pos-credit-payments", label: "Credit Payments", icon: FaMoneyBillWave },
+            { type: "separator" },
+            { id: "pos-cash-diffs",      label: "Cash Differences", icon: FaBalanceScaleLeft },
+            { id: "pos-staff-shortages", label: "Staff Shortages",  icon: FaUserTag },
           ],
         },
         {

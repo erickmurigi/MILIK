@@ -925,11 +925,6 @@ const LandlordStandingOrders = () => {
                 compact
               />
               <ListToolbar.Divider />
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{stats.total} orders</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Active orders on this page">Active (page): {stats.active}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Amount processed by the orders on this page">Processed (page): {money(stats.processed)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Unprocessed periods of the orders on this page">Pending (page): {stats.pendingPeriods}</span>
-              <ListToolbar.Divider />
               <ListToolbar.Button
                 icon={FaCheck}
                 variant="outlineOk"
@@ -982,6 +977,11 @@ const LandlordStandingOrders = () => {
           </div>
 
           <PaginationBar
+            stats={[
+              { label: "Active (page)", value: stats.active, title: "Active orders on this page" },
+              { label: "Processed (page)", value: money(stats.processed), title: "Amount processed by the orders on this page" },
+              { label: "Pending (page)", value: stats.pendingPeriods, title: "Unprocessed periods of the orders on this page" },
+            ]}
             page={safeCurrentPage}
             pages={serverPages}
             total={serverTotal}

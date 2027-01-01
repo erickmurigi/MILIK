@@ -15,7 +15,10 @@ import { resolveActiveBusinessId, currentUserId, dayRangeFilter, nextSequenceNum
 import {
   postCreditPaymentLedger, reverseCreditPaymentLedger, refreshInvBalances, accountBookBalance,
 } from "../services/inventoryAccountingService.js";
-import { loadCreditSales, summarizeCustomers, creditOnSale, creditReturnedBySale } from "../services/posCredit.js";
+import InvCreditCustomer from "../models/InvCreditCustomer.js";
+import {
+  loadCreditSales, summarizeCustomers, creditOnSale, creditReturnedBySale, creditLimitsByKey, normalizePhone,
+} from "../services/posCredit.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 
@@ -26,12 +29,17 @@ const cleanKey = (raw) => {
   return key;
 };
 
+const withLimit = (c, limits) => {
+  const creditLimit = limits.has(c.key) ? limits.get(c.key) : null;
+  return { ...c, creditLimit, overLimit: creditLimit !== null && c.balance > creditLimit + EPS };
+};
+
 // ─── Customers with what they owe ────────────────────────────────────────────
 export const listCreditCustomers = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
-    const [sales, books] = await Promise.all([loadCreditSales(business), accountBookBalance(business, "1280")]);
-    const all = summarizeCustomers(sales);
+    const [sales, books, limits] = await Promise.all([loadCreditSales(business), accountBookBalance(business, "1280"), creditLimitsByKey(business)]);
+    const all = summarizeCustomers(sales).map((c) => withLimit(c, limits));
     const owed = round2(all.reduce((s, c) => s + c.balance, 0));
     const aging = all.reduce((a, c) => {
       for (const k of Object.keys(a)) a[k] = round2(a[k] + c.aging[k]);
@@ -71,7 +79,9 @@ export const getCreditCustomer = async (req, res, next) => {
         .populate("createdBy", "surname otherNames username").lean(),
     ]);
     if (!sales.length && !payments.length) throw createError(404, "No credit sales for this customer");
-    const [customer] = summarizeCustomers(sales);
+    const limits = await creditLimitsByKey(business, [key]);
+    const [summary] = summarizeCustomers(sales);
+    const customer = summary ? withLimit(summary, limits) : null;
     res.json({
       success: true,
       data: {
@@ -321,3 +331,72 @@ export const voidCreditPayment = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+
+// ─── Till checkout: find a credit customer as the cashier types ──────────────
+// Name or phone; every customer who ever bought on credit (paid up or not), with what they owe now,
+// how old the debt is and their limit, so the cashier sees it before giving more credit.
+export const lookupCreditCustomers = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) return res.json({ success: true, data: [] });
+    const [sales, limits] = await Promise.all([loadCreditSales(business), creditLimitsByKey(business)]);
+    const term = q.toLowerCase();
+    const digits = q.replace(/\D/g, "");
+    // +254 7… typed part-way is the same as 07…
+    const localDigits = digits.startsWith("254") ? `0${digits.slice(3)}` : digits;
+    const now = Date.now();
+    const data = summarizeCustomers(sales)
+      .filter((c) => {
+        if (c.customerName.toLowerCase().includes(term)) return true;
+        if (digits.length < 3) return false;
+        const phone = normalizePhone(c.customerPhone) || String(c.customerPhone || "").replace(/\D/g, "");
+        return phone.includes(digits) || phone.includes(localDigits);
+      })
+      .sort((a, b) => b.balance - a.balance || String(a.customerName).localeCompare(String(b.customerName)))
+      .slice(0, 8)
+      .map((c) => {
+        const { creditLimit, overLimit } = withLimit(c, limits);
+        return {
+          key: c.key, customerName: c.customerName, customerPhone: c.customerPhone,
+          owes: c.balance, openSales: c.openSales, creditLimit, overLimit,
+          oldestDays: c.oldestOpen ? Math.floor((now - new Date(c.oldestOpen)) / 86_400_000) : 0,
+        };
+      });
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
+// ─── Credit limit ────────────────────────────────────────────────────────────
+// A number caps what the customer may owe (0 = no more credit); null / "" removes the cap.
+export const setCreditLimit = async (req, res, next) => {
+  try {
+    const business = resolveActiveBusinessId(req);
+    const userId = currentUserId(req);
+    const key = cleanKey(req.body?.key);
+    const raw = req.body?.creditLimit;
+    const creditLimit = raw === null || raw === undefined || raw === "" ? null : round2(Number(raw));
+    if (creditLimit !== null && (!Number.isFinite(creditLimit) || creditLimit < 0)) throw createError(400, "Enter a limit of zero or more, or leave it blank for no limit");
+    const sales = await loadCreditSales(business, { key });
+    if (!sales.length) throw createError(404, "No credit sales for this customer");
+    const latest = sales[sales.length - 1];
+    const before = await InvCreditCustomer.findOne({ business, key }).select("creditLimit").lean();
+    const doc = await InvCreditCustomer.findOneAndUpdate(
+      { business, key },
+      { $set: { creditLimit, customerName: latest.customerName || "", customerPhone: latest.customerPhone || "", updatedBy: userId || null } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).lean();
+    const fmt = (v) => (v === null || v === undefined ? "no limit" : `KES ${Number(v).toFixed(2)}`);
+    logAuditEvent({
+      req, company: business, actor: { id: userId },
+      action: "inventory.credit_customers.limit",
+      category: "inventory",
+      severity: "important",
+      targetType: "InvCreditCustomer",
+      targetId: doc._id,
+      targetName: latest.customerName || latest.customerPhone,
+      message: `Credit limit for ${latest.customerName || latest.customerPhone}: ${fmt(before?.creditLimit)} → ${fmt(creditLimit)}`,
+    });
+    res.json({ success: true, data: { key, creditLimit } });
+  } catch (err) { next(err); }
+};

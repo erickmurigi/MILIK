@@ -1956,9 +1956,6 @@ const confirmTransferUnit = useCallback(async () => {
           {canUpdateTenant && (
             <ListToolbar.Button icon={FaEdit} variant="outline" onClick={handleEditTenant} disabled={selectedTenants.length !== 1}>Edit</ListToolbar.Button>
           )}
-          {selectedTenants.length > 0 && (
-            <span className="shrink-0 text-[10px] font-semibold text-slate-500 tabular-nums">{selectedTenants.length} selected</span>
-          )}
 
           <ListToolbar.Divider />
 
@@ -2112,6 +2109,7 @@ const confirmTransferUnit = useCallback(async () => {
         />
 
         <PaginationBar
+          selected={selectedTenants.length}
           page={safeCurrentPage}
           pages={totalPages}
           total={tenantPagination.total || sortedFilteredTenants.length}

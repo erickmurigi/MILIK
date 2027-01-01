@@ -248,10 +248,6 @@ export default function CompanyUsers() {
 
           {/* Toolbar */}
           <ListToolbar>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{active} active</span>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{locked} locked</span>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{inactive} inactive</span>
-            <ListToolbar.Divider />
             <ListToolbar.Input
               width="w-56"
               value={search}
@@ -268,7 +264,6 @@ export default function CompanyUsers() {
               </ListToolbar.Button>
             ))}
             <ListToolbar.Divider />
-            <span className="shrink-0 text-[10px] font-semibold text-slate-400">{total} user{total !== 1 ? "s" : ""}</span>
             <ListToolbar.Button icon={FaPlus} onClick={() => navigate("/users/new", { state: { returnTo: "/users" } })} className="ml-auto">
               Add User
             </ListToolbar.Button>
@@ -297,6 +292,11 @@ export default function CompanyUsers() {
             renderRow={renderUserRow}
           />
           <PaginationBar
+            stats={[
+              { label: "Active", value: active },
+              { label: "Locked", value: locked, tone: locked > 0 ? "warn" : undefined },
+              { label: "Inactive", value: inactive },
+            ]}
             page={page}
             pages={totalPages}
             total={total}

@@ -88,6 +88,8 @@ export type Product = {
   reorderLevel?: number;
   trackStock?: boolean;
   serialized?: boolean;
+  /** serial-tracked: what identifies a unit — any serial, one IMEI, or two IMEIs (dual-SIM phones) */
+  serialKind?: SerialKind;
   description?: string;
   active?: boolean;
   vatType?: 'standard' | 'zero_rated' | 'exempt';
@@ -503,6 +505,30 @@ export const isSerialProduct = (p: Pick<Product, 'trackStock' | 'serialized'> | 
 export const cleanSerial = (v: unknown): string => String(v ?? '').trim().toUpperCase();
 export const cleanSerials = (list: unknown): string[] =>
   (Array.isArray(list) ? list : String(list ?? '').split(/[\n,;]+/)).map(cleanSerial).filter(Boolean);
+/** What identifies a unit of a serial-tracked product (same as the server's serialKind). */
+export type SerialKind = 'serial' | 'imei' | 'dual_imei';
+export const SERIAL_KINDS: { key: SerialKind; label: string; help: string }[] = [
+  { key: 'serial',    label: 'Serial number',       help: 'Any serial number. Laptops, TVs, appliances.' },
+  { key: 'imei',      label: 'IMEI (single SIM)',   help: 'One IMEI per phone: 15 digits, checked as it is scanned.' },
+  { key: 'dual_imei', label: 'Two IMEIs (dual SIM)', help: 'IMEI 1 then IMEI 2 for every phone, kept on one unit. Either IMEI finds it.' },
+];
+export const serialKindOf = (p: Pick<Product, 'serialKind'> | null | undefined): SerialKind =>
+  p?.serialKind === 'imei' || p?.serialKind === 'dual_imei' ? p.serialKind : 'serial';
+
+/** 15 digits whose last one is the Luhn check digit (every real IMEI). */
+export const isImei = (code: string): boolean => {
+  if (!/^\d{15}$/.test(code)) return false;
+  let sum = 0;
+  for (let i = 0; i < 15; i += 1) {
+    let d = code.charCodeAt(i) - 48;
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+};
+/** "A/B" (a new dual-SIM phone: IMEI 1 / IMEI 2) → "A · B" for display; a plain serial as it is. */
+export const unitLabel = (entry: string): string => entry.split('/').join(' · ');
+
 /** Adds a serial once (cleaned); the list is returned unchanged when it is blank or already there. */
 export const addSerial = (list: string[], serial: string): string[] => {
   const s = cleanSerial(serial);
@@ -512,7 +538,7 @@ export const addSerial = (list: string[], serial: string): string[] => {
 export const serialsText = (list: string[] | null | undefined, max = 6): string => {
   const l = list ?? [];
   if (!l.length) return '';
-  return `S/N ${l.slice(0, max).join(', ')}${l.length > max ? ` +${l.length - max} more` : ''}`;
+  return `S/N ${l.slice(0, max).map(unitLabel).join(', ')}${l.length > max ? ` +${l.length - max} more` : ''}`;
 };
 /** Why a serial line can't post ('' when it can): exactly one serial per unit. */
 export const serialCountProblem = (name: string, qty: number, serials: string[] | null | undefined): string => {
@@ -541,7 +567,9 @@ type SaleRef = { _id?: string; receiptNumber?: string; customerName?: string; cu
 /** GET /inventory/stock-movements/serials (list) — one unit. */
 export type SerialUnit = {
   _id: string; serial: string; status: SerialStatus | string;
-  product?: { _id?: string; name?: string; sku?: string } | null;
+  /** dual-SIM phones: IMEI 2 (serial is IMEI 1) */
+  serial2?: string;
+  product?: { _id?: string; name?: string; sku?: string; serialKind?: SerialKind } | null;
   location?: { _id?: string; name?: string } | null;
   receivedAt?: string | null; soldAt?: string | null; lastType?: string; lastRef?: string;
   posSale?: SaleRef; updatedAt?: string;
@@ -586,13 +614,15 @@ export type ProductForm = {
   allowDiscount: boolean; sellOnPos: boolean;
   preferredSupplier: string; supplierCode: string; reorderLevel: string; reorderQty: string;
   itemType: ItemType;
+  /** serial items: serial / one IMEI / two IMEIs */
+  serialKind: SerialKind;
 };
 
 export const emptyProductForm = (): ProductForm => ({
   name: '', brand: '', sku: '', barcode: '', category: '', unitOfMeasure: 'pcs', description: '',
   costPrice: '', sellingPrice: '', markup: '', vatRate: '16', minPrice: '', allowDiscount: true, sellOnPos: true,
   preferredSupplier: '', supplierCode: '', reorderLevel: '0', reorderQty: '0',
-  itemType: 'stock',
+  itemType: 'stock', serialKind: 'serial',
 });
 
 /** Markup % on cost, 1 dp; '' when there is no cost (or no price). */
@@ -616,7 +646,7 @@ export const productToForm = (p: Product): ProductForm => ({
   allowDiscount: p.allowDiscount !== false, sellOnPos: p.sellOnPos !== false,
   preferredSupplier: idOf(p.preferredSupplier), supplierCode: p.supplierCode || '',
   reorderLevel: String(p.reorderLevel ?? '0'), reorderQty: String(p.reorderQty ?? '0'),
-  itemType: itemTypeOf(p),
+  itemType: itemTypeOf(p), serialKind: serialKindOf(p),
 });
 
 /** Same checks, same order and wording as the web form; null when the form can be saved. */
@@ -657,6 +687,7 @@ export const productBody = (f: ProductForm) => {
     reorderQty: f.itemType === 'service' ? 0 : Number(f.reorderQty || 0),
     // one choice; the server sets trackStock / trackBatches / serialized from it
     itemType: f.itemType,
+    ...(f.itemType === 'serial' ? { serialKind: f.serialKind } : {}),
   };
 };
 

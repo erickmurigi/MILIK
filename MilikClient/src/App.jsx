@@ -237,6 +237,7 @@ const POSTerminal           = lazy(() => import("./pages/Inventory/POSTerminal")
 const POSSalesHistory       = lazy(() => import("./pages/Inventory/POSSalesHistory"));
 const POSReturns            = lazy(() => import("./pages/Inventory/POSReturns"));
 const InvCreditCustomers    = lazy(() => import("./pages/Inventory/InvCreditCustomers"));
+const InvTillShortages      = lazy(() => import("./pages/Inventory/InvTillShortages"));
 const InvCreditStatement    = lazy(() => import("./pages/Inventory/InvCreditStatement"));
 const InvSupplierForm       = lazy(() => import("./pages/Inventory/InvSupplierForm"));
 const InvProductForm        = lazy(() => import("./pages/Inventory/InvProductForm"));
@@ -1030,6 +1031,8 @@ function App() {
               <Route path="/pos/returns"               element={<Guard moduleKey="inventory" resource="pos-sales"><POSReturns /></Guard>} />
               <Route path="/inventory/credit-customers" element={<Guard moduleKey="inventory" resource="pos-credit"><InvCreditCustomers /></Guard>} />
               <Route path="/inventory/credit-payments"  element={<Guard moduleKey="inventory" resource="pos-credit"><InvCreditCustomers mode="payments" /></Guard>} />
+              <Route path="/inventory/cash-differences" element={<Guard moduleKey="inventory" resource="pos-shortages"><InvTillShortages /></Guard>} />
+              <Route path="/inventory/staff-shortages"  element={<Guard moduleKey="inventory" resource="pos-shortages"><InvTillShortages mode="charges" /></Guard>} />
               <Route path="/inventory/credit-customers/statement" element={<Guard moduleKey="inventory" resource="pos-credit"><InvCreditStatement /></Guard>} />
               <Route path="/pos/sessions"              element={<Guard moduleKey="inventory" resource="pos-sessions"><POSSessions /></Guard>} />
               <Route path="/inventory/setup/tax-groups"      element={<Guard moduleKey="inventory" resource="inv-locations"><InvTaxGroups /></Guard>} />

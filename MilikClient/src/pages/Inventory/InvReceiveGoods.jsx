@@ -2,7 +2,7 @@
 // What arrived (part deliveries allowed), at what cost, batch / expiry and serial numbers where the product
 // needs them, and the extra costs of getting it here. The side panel shows what it adds to stock and who
 // is owed what before anything is posted.
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FaCheck } from "react-icons/fa";
@@ -10,6 +10,8 @@ import { toast } from "react-toastify";
 import InventoryShell from "./InventoryShell";
 import FormPage from "../../components/common/FormPage";
 import CurrencyInput from "../../components/common/CurrencyInput";
+import DraftNotice from "../../components/common/DraftNotice";
+import useDraftState from "../../hooks/useDraftState";
 import { inventoryApi } from "../../services/inventoryApi";
 import { Section, Field, inputClass, tableInputClass, footerBtn, footerPrimary } from "./invUi";
 import { apiError, fmtAmt, fmtQty, poLineMoney, spreadAmount } from "./invHelpers";
@@ -43,16 +45,31 @@ const linesOf = (po) => (po.lines || []).map((l) => {
   };
 });
 
+/** A saved draft ({ grnRef, lines: { lineId: { now, serials } } }) laid over the order's open lines. */
+const withDraft = (lines, d) => (d?.lines ? lines.map((l) => {
+  const s = d.lines[l.lineId];
+  return s ? { ...l, now: String(Math.min(Math.max(0, Number(s.now) || 0), l.pending)), serials: Array.isArray(s.serials) ? s.serials : [] } : l;
+}) : lines);
+
 const ReceiveForm = ({ po }) => {
   const navigate = useNavigate();
   const serialIds = useSerialProductIds();
-  const [lines, setLines] = useState(() => linesOf(po));
-  const [grnRef, setGrnRef] = useState("");
+  // the quantities and the serials scanned so far survive a refresh or a closed tab, until the delivery is
+  // received or cancelled (a 200-phone delivery is never scanned twice)
+  const [saved, setSaved, draft] = useDraftState(`inv-po-receive:${po._id}`, null);
+  const [lines, setLinesState] = useState(() => withDraft(linesOf(po), saved));
+  const [grnRef, setGrnRefState] = useState(() => saved?.grnRef || "");
   const [saving, setSaving] = useState(false);
+  const [issues, setIssues] = useState({}); // lineId → units marked red by the serial check
   const extra = useExtraCostsState();
   const isSerial = (l) => serialIds.has(l.pid);
-  const setLine = (i, k, v) => setLines((p) => p.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
-  const setAllNow = (full) => setLines((p) => p.map((x) => ({ ...x, now: full ? String(x.pending) : "0", serials: full ? x.serials : [] })));
+  const remember = (nextLines, nextGrn) => setSaved({ grnRef: nextGrn, lines: Object.fromEntries(nextLines.map((l) => [l.lineId, { now: l.now, serials: l.serials }])) });
+  const setLines = (next) => { setLinesState(next); remember(next, grnRef); };
+  const setGrnRef = (v) => { setGrnRefState(v); remember(lines, v); };
+  const setLine = (i, k, v) => setLines(lines.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const setAllNow = (full) => setLines(lines.map((x) => ({ ...x, now: full ? String(x.pending) : "0", serials: full ? x.serials : [] })));
+  const onIssues = useCallback((lineId, n) => setIssues((p) => (p[lineId] === n ? p : { ...p, [lineId]: n })), []);
+  const resetAll = () => { draft.discard(); setLinesState(linesOf(po)); setGrnRefState(""); setIssues({}); extra.reset(); };
 
   // prices are typed the way the order is (excl. / incl. VAT); the stock cost is the part without VAT
   const vatMode = po.vatMode || "none";
@@ -99,6 +116,8 @@ const ReceiveForm = ({ po }) => {
     if (noBatch) { toast.error(`${noBatch.name}: enter the batch number`); return; }
     const offCount = lines.find((l) => isSerial(l) && Number(l.now || 0) > 0 && l.serials.length !== Number(l.now || 0));
     if (offCount) { toast.error(`${offCount.name}: ${fmtQty(offCount.now || 0)} received, ${offCount.serials.length} serial number(s) entered`); return; }
+    const red = lines.find((l) => isSerial(l) && Number(l.now || 0) > 0 && issues[l.lineId] > 0);
+    if (red) { toast.error(`${red.name}: fix the serial numbers marked in red first`); return; }
     const { costs: extraCosts, error: costError } = extra.body();
     if (costError) { toast.error(costError); return; }
     setSaving(true);
@@ -112,6 +131,7 @@ const ReceiveForm = ({ po }) => {
           ...(isSerial(l) ? { serials: Number(l.now || 0) > 0 ? l.serials : [] } : {}),
         })),
       });
+      draft.clear();
       toast.success(`${po.poNumber}: goods received and stock updated`);
       navigate(LIST, { replace: true });
     } catch (err) {
@@ -165,12 +185,13 @@ const ReceiveForm = ({ po }) => {
       footerLeft={`Receiving against ${po.poNumber} · ${po.supplier?.name || ""}`}
       footer={
         <>
-          <button type="button" onClick={() => navigate(LIST, { replace: true })} className={footerBtn} disabled={saving}>Cancel</button>
-          <button type="button" onClick={() => { setLines(linesOf(po)); setGrnRef(""); extra.reset(); }} className={footerBtn} disabled={saving}>Reset</button>
+          <button type="button" onClick={() => { draft.clear(); navigate(LIST, { replace: true }); }} className={footerBtn} disabled={saving}>Cancel</button>
+          <button type="button" onClick={resetAll} className={footerBtn} disabled={saving}>Reset</button>
           <button type="button" onClick={save} disabled={saving} className={footerPrimary}><FaCheck size={10} /> {saving ? "Posting…" : `Receive · KES ${fmtAmt(goods.gross + extraNet)}`}</button>
         </>
       }
     >
+      <DraftNotice draft={{ ...draft, discard: resetAll }} />
       <Section title="Delivery">
         <div className="grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
           <Field label="Supplier"><ReadOnly>{po.supplier?.name || "-"}</ReadOnly></Field>
@@ -237,7 +258,8 @@ const ReceiveForm = ({ po }) => {
                 {isSerial(l) && l.pending > 0 && Number(l.now || 0) > 0 && (
                   <tr className="bg-slate-50/60">
                     <td colSpan={cols} className="px-2 pb-1.5 pt-0.5">
-                      <SerialsBox mode="enter" value={l.serials} onChange={(v) => setLine(i, "serials", v)} need={Number(l.now || 0)} label={`Serial numbers · ${l.name}`} />
+                      <SerialsBox mode="enter" incoming product={l.pid} value={l.serials} onChange={(v) => setLine(i, "serials", v)} need={Number(l.now || 0)} label={`Serial numbers · ${l.name}`}
+                        onIssues={(n) => onIssues(l.lineId, n)} />
                     </td>
                   </tr>
                 )}

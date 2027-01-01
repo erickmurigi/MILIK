@@ -42,7 +42,6 @@ import { createTenantInvoice, createTenantInvoicesBatch, deleteTenantInvoice, ge
 import { fetchCompanySettings, selectCompanySettings } from "../../redux/companySettingsRedux";
 import { isSelfManagingLandlordCompany } from "../../utils/companyModules";
 import { hasCompanyPermission } from "../../utils/permissions";
-import { normalizeUppercaseInput } from "../../utils/listingPageUtils";
 import { useTabState } from "../../hooks/useTabState";
 import { safeId } from "../../utils/idUtils";
 import MilikTable from "../../components/common/MilikTable";
@@ -66,8 +65,7 @@ const MILIK_ORANGE = "bg-[#F85A00]";
 const MILIK_ORANGE_HOVER = "hover:bg-[#D94E00]";
 const emptyFilters = {
   status: "ACTIVE",
-  invoiceNo: "",
-  tenantName: "",
+  search: "",
   propertyId: "any",
   unitId: "any",
   depositTypeId: "any",
@@ -649,14 +647,14 @@ const TenantDeposits = () => {
   }, [depositInvoices, propertyLookup, tenantLookup, unitLookup]);
 
   const filteredRows = useMemo(() => {
+    const term = String(appliedFilters.search || "").trim().toLowerCase();
     return depositRows.filter((row) => {
       if (appliedFilters.status === "ACTIVE" && ["cancelled", "reversed"].includes(row.rawStatus)) return false;
       if (appliedFilters.status === "Issued" && row.status !== "Issued") return false;
       if (appliedFilters.status === "Unpaid" && !["Issued", "Partially Paid"].includes(row.status)) return false;
       if (appliedFilters.status === "Partially Paid" && row.status !== "Partially Paid") return false;
       if (appliedFilters.status === "Paid" && row.status !== "Paid") return false;
-      if (appliedFilters.invoiceNo && !row.id.toLowerCase().includes(appliedFilters.invoiceNo.toLowerCase())) return false;
-      if (appliedFilters.tenantName && !row.tenantName.toLowerCase().includes(appliedFilters.tenantName.toLowerCase())) return false;
+      if (term && ![row.id, row.tenantName, row.propertyName, row.unitName].some((v) => String(v || "").toLowerCase().includes(term))) return false;
       if (appliedFilters.propertyId !== "any" && String(row.propertyId) !== String(appliedFilters.propertyId)) return false;
       if (appliedFilters.unitId !== "any" && String(row.unitId) !== String(appliedFilters.unitId)) return false;
       if (appliedFilters.depositTypeId !== "any") {
@@ -999,27 +997,18 @@ const TenantDeposits = () => {
 
   return (
     <DashboardLayout lockContentScroll>
-      <div className="flex h-full min-h-0 flex-col bg-gradient-to-br from-slate-50 via-white to-slate-100 p-1 sm:p-2">
+      <div className="flex h-full min-h-0 flex-col bg-white">
         <div className="mx-auto flex h-full min-h-0 w-full max-w-none flex-col overflow-hidden">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
             <ListToolbar>
-              <span className="shrink-0 border border-blue-200 bg-blue-50 px-1 py-0.5 text-[8px] font-bold text-blue-700">Deposits: {totals.count}</span>
-              <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[8px] font-bold text-emerald-700">{formatCurrency(totals.amount)}</span>
-              <span className="shrink-0 border border-amber-200 bg-amber-50 px-1 py-0.5 text-[8px] font-bold text-amber-700">O/S: {formatCurrency(totals.outstanding)}</span>
-              <ListToolbar.Divider />
-              {DEPOSIT_STATUS_FILTERS.map(({val,label}) => (
-                <ListToolbar.Button
-                  key={val}
-                  variant={draftFilters.status === val ? "primary" : "outline"}
-                  onClick={() => {
-                    setDraftFilters((prev) => ({ ...prev, status: val }));
-                    setAppliedFilters((prev) => ({ ...prev, status: val }));
-                  }}
-                >{label}</ListToolbar.Button>
-              ))}
-              <ListToolbar.Divider />
-              <ListToolbar.Input width="w-20" type="text" value={draftFilters.invoiceNo} onChange={(e) => setDraftFilters((prev) => ({ ...prev, invoiceNo: normalizeUppercaseInput(e.target.value) }))} placeholder="Invoice #" />
-              <ListToolbar.Input width="w-20" type="text" value={draftFilters.tenantName} onChange={setFilter("tenantName")} placeholder={termTenant} />
+              <ListToolbar.Input
+                width="w-36"
+                type="text"
+                value={draftFilters.search || ""}
+                onChange={setFilter("search")}
+                onKeyDown={(e) => e.key === "Enter" && applySearch()}
+                placeholder={`${termTenant}/Invoice#/${termUnit}`}
+              />
               <AppSelect
                 compact
                 clearable
@@ -1056,28 +1045,50 @@ const TenantDeposits = () => {
                   { value: "landlord", label: isLandlordWorkspace ? "Owner / Landlord" : "Landlord" },
                 ]}
               />
+              <AppSelect
+                compact
+                value={draftFilters.status}
+                onChange={(v) => {
+                  const status = v || "ACTIVE";
+                  setDraftFilters((prev) => ({ ...prev, status }));
+                  setAppliedFilters((prev) => ({ ...prev, status }));
+                }}
+                options={DEPOSIT_STATUS_FILTERS.map(({ val, label }) => ({ value: val, label }))}
+              />
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500">From</span>
               <ListToolbar.Input width="w-[5.5rem]" type="date" value={draftFilters.fromDate} onChange={setFilter("fromDate")} />
+              <span className="shrink-0 text-[10px] font-semibold text-slate-500">To</span>
               <ListToolbar.Input width="w-[5.5rem]" type="date" value={draftFilters.toDate} onChange={setFilter("toDate")} />
+              <ListToolbar.Divider />
               <ListToolbar.Button icon={FaSearch} onClick={applySearch}>Search</ListToolbar.Button>
-              <ListToolbar.Button icon={FaRedoAlt} onClick={resetFilters}>Reset</ListToolbar.Button>
-              <ListToolbar.Button variant="outline" onClick={() => loadDepositInvoices({ force: true })} disabled={loading}>{loading ? <Spinner size="sm" /> : <FaRedoAlt size={7} />} Refresh</ListToolbar.Button>
-              <ListToolbar.Button variant="danger" onClick={handleDeleteSelected} disabled={!canDeleteInvoice || selectedCount === 0 || deleting}>
-                <FaTrash size={7} /> Delete
-              </ListToolbar.Button>
+              <ListToolbar.Button icon={FaRedoAlt} variant="dark" onClick={resetFilters}>Reset</ListToolbar.Button>
+              <ListToolbar.Divider />
+              <AppSelect
+                compact
+                value=""
+                disabled={selectedCount === 0 || deleting}
+                onChange={(v) => { if (v === "delete") handleDeleteSelected(); }}
+                options={canDeleteInvoice ? [{ value: "delete", label: "Delete selected" }] : []}
+                placeholder="Actions"
+              />
+              <ListToolbar.Button icon={FaPrint} variant="outline" onClick={handlePrintList} disabled={!canExportInvoice || totalFilteredCount === 0}>Print</ListToolbar.Button>
               <ListToolbar.Button
-                className="!bg-teal-600 hover:!bg-teal-700"
+                icon={FaSms}
+                variant="outline"
                 onClick={() => setCommunicationModal({ contextType: "invoice", recordIds: selectedInvoices, title: `Notify ${selectedCount} ${selectedCount !== 1 ? termTenants : termTenant}`, subtitle: "Send deposit invoice notification via SMS.", allowedChannels: ["sms", "email"], defaultChannel: "sms" })}
                 disabled={selectedCount === 0}
                 title={selectedCount === 0 ? `Select deposits to SMS ${termTenants.toLowerCase()}` : `SMS ${selectedCount} ${selectedCount !== 1 ? termTenants.toLowerCase() : termTenant.toLowerCase()}`}
-              ><FaSms size={7} /> SMS</ListToolbar.Button>
+              >SMS</ListToolbar.Button>
               <ListToolbar.Button
+                icon={FaEnvelope}
+                variant="outline"
                 onClick={() => setCommunicationModal({ contextType: "invoice", recordIds: selectedInvoices, title: `Email ${selectedCount} ${selectedCount !== 1 ? termTenants : termTenant}`, subtitle: "Send deposit invoice notification via email.", allowedChannels: ["email"], defaultChannel: "email" })}
                 disabled={selectedCount === 0}
                 title={selectedCount === 0 ? `Select deposits to email ${termTenants.toLowerCase()}` : `Email ${selectedCount} ${selectedCount !== 1 ? termTenants.toLowerCase() : termTenant.toLowerCase()}`}
-              ><FaEnvelope size={7} /> Email</ListToolbar.Button>
-              <ListToolbar.Button icon={FaPrint} onClick={handlePrintList} disabled={!canExportInvoice || totalFilteredCount === 0}>Print</ListToolbar.Button>
-              <ListToolbar.Button icon={FaPlus} type="button" onClick={openDepositModal} disabled={!canCreateInvoice}>Deposit</ListToolbar.Button>
-              <ListToolbar.Button icon={FaBolt} type="button" onClick={openBatchDepositModal} disabled={!canCreateInvoice}>Batch Add</ListToolbar.Button>
+              >Email</ListToolbar.Button>
+              <ListToolbar.Divider />
+              <ListToolbar.Button icon={FaBolt} variant="outline" type="button" onClick={openBatchDepositModal} disabled={!canCreateInvoice}>Batch Add</ListToolbar.Button>
+              <ListToolbar.Button icon={FaPlus} type="button" onClick={openDepositModal} disabled={!canCreateInvoice}>New Deposit</ListToolbar.Button>
             </ListToolbar>
 
             <MilikTable
@@ -1122,6 +1133,12 @@ const TenantDeposits = () => {
               onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
               loading={loading}
               label="deposits"
+              stats={[
+                { label: "Total", value: formatCurrency(totals.amount), title: "Deposits billed in this list" },
+                { label: "Paid", value: formatCurrency(totals.paid), title: "Deposits received" },
+                { label: "Outstanding", value: formatCurrency(totals.outstanding), title: "Deposits not yet paid", tone: totals.outstanding > 0 ? "warn" : undefined },
+              ]}
+              selected={selectedCount}
             />
           </div>
         </div>
@@ -1153,6 +1170,7 @@ const TenantDeposits = () => {
                   <AppSelect
                     size="md"
                     clearable
+                    searchable
                     placeholder="All properties"
                     value={tenantPropertyFilter}
                     onChange={(v) => {

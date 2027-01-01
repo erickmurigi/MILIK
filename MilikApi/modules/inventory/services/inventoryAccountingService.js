@@ -12,6 +12,7 @@
  * Accounts used:
  *   1100 / 1110 / 1130  Cash on Hand / Bank / M-Pesa — default destinations for POS takings
  *   1280  POS Trade Debtors                (asset)    credit sales
+ *   1285  Staff Till Shortages Recoverable (asset)    till shortages charged to a cashier
  *   1300  Inventory / Stock on Hand        (asset)
  *   1310  POS Receipts Control             (asset)    takings by a payment method with no account set
  *   2000  Accounts Payable – Suppliers     (header; one sub-account per supplier)
@@ -35,6 +36,7 @@ import { createError } from "../../../utils/error.js";
 
 const INV_ACCOUNT_TEMPLATES = {
   "1280": { name: "POS Trade Debtors",               type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
+  "1285": { name: "Staff Till Shortages Recoverable", type: "asset",   group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "1290": { name: "VAT Input Tax — Claimable",       type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "1300": { name: "Inventory / Stock on Hand",       type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
   "1310": { name: "POS Receipts Control",            type: "asset",     group: "assets",      subGroup: "Current Assets",        isHeader: false, isPosting: true  },
@@ -657,6 +659,72 @@ export const postCreditPaymentLedger = async ({ businessId, payment, userId, ses
 
 export const reverseCreditPaymentLedger = async ({ businessId, paymentId, userId, session = null, reversalDate = null }) =>
   reverseAll({ businessId, type: "pos_credit_payment", sourceIds: [paymentId], reason: "Credit customer payment voided", userId, session, reversalDate });
+
+// ─── Till shortages charged to staff ─────────────────────────────────────────
+/**
+ * The close already booked a shortage as Dr 5020 Cash Short/Over. Charging it to the cashier moves it to
+ * a receivable; getting the money back clears that receivable:
+ *   Charge:              Dr 1285 Staff Till Shortages / Cr 5020 Cash Short/Over
+ *   Paid back in cash:   Dr cash / bank / M-Pesa      / Cr 1285
+ *   Taken from salary:   Dr 2174 Other Payroll Deductions Payable / Cr 1285 (the payroll journal put the
+ *                        deduction in 2174; this hands it over to the receivable it pays)
+ * Cancelling a charge reverses it, back to a company loss in 5020.
+ */
+const shortageBase = (businessId, type, sourceId, date, userId, category) => {
+  const { start, end } = dayRange(date);
+  return {
+    business: businessId,
+    sourceTransactionType: type,
+    sourceTransactionId: String(sourceId),
+    transactionDate: date,
+    statementPeriodStart: start,
+    statementPeriodEnd: end,
+    journalGroupId: new mongoose.Types.ObjectId(),
+    category,
+    createdBy: userId,
+    allowUnscoped: true,
+  };
+};
+
+export const postShortageChargeLedger = async ({ businessId, charge, userId, session = null }) => {
+  const amount = round2(Number(charge.amount || 0));
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_shortage_charge", charge._id, session)) > 0) return [];
+  const [staffAcc, shortOverAcc] = await Promise.all([resolveInvAccount(businessId, "1285"), resolveInvAccount(businessId, "5020")]);
+  const base = shortageBase(businessId, "pos_shortage_charge", charge._id, charge.chargedAt || new Date(), userId, "POS_SHORTAGE_CHARGE");
+  const label = `Till ${charge.sessionNumber} shortage ${charge.chargeNumber} charged to ${charge.staffName}`;
+  await postInvJournal([
+    { ...base, accountId: staffAcc._id,     direction: "debit",  amount, notes: label },
+    { ...base, accountId: shortOverAcc._id, direction: "credit", amount, notes: `${label} — no longer a company loss` },
+  ], { session });
+  return ids(staffAcc, shortOverAcc);
+};
+
+export const reverseShortageChargeLedger = ({ businessId, chargeId, userId, session = null, reversalDate = null }) =>
+  reverseAll({ businessId, type: "pos_shortage_charge", sourceIds: [chargeId], reason: "Till shortage charge cancelled", userId, session, reversalDate });
+
+/** One recovery (cash paid back, or a payroll deduction): Dr `fromAccountId` / Cr 1285. */
+export const postShortageRecoveryLedger = async ({ businessId, charge, recovery, fromAccountId, userId, session = null }) => {
+  const amount = round2(Number(recovery.amount || 0));
+  if (amount <= 0) return [];
+  if ((await alreadyPosted(businessId, "pos_shortage_recovery", recovery._id, session)) > 0) return [];
+  const [staffAcc, fromAcc] = await Promise.all([
+    resolveInvAccount(businessId, "1285"),
+    ChartOfAccount.findOne({ _id: fromAccountId, business: businessId }).select("_id name").lean(),
+  ]);
+  if (!fromAcc) throw createError(404, "The account for this recovery was not found");
+  const base = shortageBase(businessId, "pos_shortage_recovery", recovery._id, recovery.date || new Date(), userId, "POS_SHORTAGE_RECOVERY");
+  const how = recovery.kind === "payroll" ? `taken from ${charge.staffName}'s salary${recovery.periodLabel ? ` (${recovery.periodLabel})` : ""}` : `paid back by ${charge.staffName}`;
+  const label = `Till shortage ${charge.chargeNumber} ${how}${recovery.reference ? ` ref ${recovery.reference}` : ""}`;
+  await postInvJournal([
+    { ...base, accountId: fromAcc._id,  direction: "debit",  amount, notes: label },
+    { ...base, accountId: staffAcc._id, direction: "credit", amount, notes: `${label} — recovered` },
+  ], { session });
+  return ids(fromAcc, staffAcc);
+};
+
+export const reverseShortageRecoveryLedger = ({ businessId, recoveryIds, reason, userId, session = null, reversalDate = null }) =>
+  reverseAll({ businessId, type: "pos_shortage_recovery", sourceIds: recoveryIds, reason, userId, session, reversalDate });
 
 // ─── Manual stock movements ──────────────────────────────────────────────────
 /**

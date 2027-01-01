@@ -17,7 +17,8 @@ import { announceEdit } from "../../utils/unsavedChanges";
  *   onChange       — (value) => void
  *   options        — [{ value, label, description?, disabled? }]
  *   placeholder    — string shown when nothing is selected
- *   searchable     — shows search input when true (use for lists > ~10 items)
+ *   searchable     — shows search input. Left out, it turns on by itself once there are more than
+ *                    AUTO_SEARCH_MIN_OPTIONS options (or onSearchChange is set); pass false to force it off
  *   disabled       — disables the control
  *   clearable      — shows × to clear selection
  *   size           — "sm" (h-7, text-xs, toolbar) | "md" (h-9, text-sm, forms)
@@ -35,12 +36,14 @@ import { announceEdit } from "../../utils/unsavedChanges";
  *                    (pair with useQuickCreate: opens the record's normal blank form, then selects the new one)
  *   createLabel    — text of that row, e.g. "Add new supplier"
  */
+const AUTO_SEARCH_MIN_OPTIONS = 7;
+
 const AppSelect = ({
   value,
   onChange,
   options = [],
   placeholder = "Select...",
-  searchable = false,
+  searchable: searchableProp,
   disabled = false,
   clearable = false,
   size = "md",
@@ -57,6 +60,9 @@ const AppSelect = ({
   onCreate = null,
   createLabel = "Add new",
 }) => {
+  // Long lists (properties, tenants, units, accounts…) get type-to-search automatically, so no page
+  // has to remember the flag; a page can still force it either way with searchable={true|false}.
+  const searchable = searchableProp ?? (Boolean(onSearchChange) || options.length > AUTO_SEARCH_MIN_OPTIONS);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(-1);

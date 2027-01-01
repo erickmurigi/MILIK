@@ -1913,11 +1913,6 @@ const MeterReadings = () => {
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Readings: {filteredReadings.length}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Unpaid: KES {unpaidAmount.toLocaleString()}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Paid: KES {paidAmount.toLocaleString()}</span>
-              {vacantCount > 0 && <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Vacant: KES {vacantAmount.toLocaleString()} ({vacantCount})</span>}
-              <ListToolbar.Divider />
                 <AppSelect
                   compact
                   value={draftFilters.status}
@@ -2004,6 +1999,11 @@ const MeterReadings = () => {
             />
 
             <PaginationBar
+              stats={[
+                { label: "Unpaid", value: `KES ${unpaidAmount.toLocaleString()}`, tone: unpaidAmount > 0 ? "warn" : undefined },
+                { label: "Paid", value: `KES ${paidAmount.toLocaleString()}` },
+                vacantCount > 0 && { label: `Vacant (${vacantCount})`, value: `KES ${vacantAmount.toLocaleString()}`, title: "Readings on vacant units" },
+              ]}
               page={currentSafePage}
               pages={totalPages}
               total={filteredReadings.length}

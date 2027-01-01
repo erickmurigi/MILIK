@@ -51,9 +51,24 @@ export const getPosPricing = () => remember(key('pos-settings'), async (): Promi
 
 // ─── Serial numbers (not cached: units move with every sale and delivery) ──────
 
-/** The serials of a product on the shelf at a location, oldest first (pickers for transfers, write-offs, counts). */
-export const getSerialsInStock = async (product: string, location: string): Promise<string[]> =>
-  rowsOf<string>((await api.get('/inventory/stock-movements/serials/in-stock', { params: { product, location } })).data);
+/** The serials of a product on the shelf at a location, oldest first (pickers for transfers, write-offs, counts),
+ *  with IMEI 2 of each dual-SIM phone (seconds: { IMEI1: IMEI2 }) so a phone is found by either number. */
+export const getSerialsInStock = async (product: string, location: string): Promise<SerialsOnShelf> => {
+  const { data } = await api.get('/inventory/stock-movements/serials/in-stock', { params: { product, location } });
+  return { list: rowsOf<string>(data), seconds: data?.seconds ?? null };
+};
+export type SerialsOnShelf = { list: string[]; seconds: Record<string, string> | null };
+
+/** Units about to come in, checked before posting: problem blocks, warning is worth a look. */
+export type SerialCheck = { input: string; serial: string; serial2: string; problem: string; warning: string };
+export const checkSerials = async (product: string, serials: string[], signal?: AbortSignal): Promise<SerialCheck[]> => {
+  const { data } = await api.post('/inventory/stock-movements/serials/check', { product, serials }, { signal });
+  return (data?.data?.results ?? []) as SerialCheck[];
+};
+
+/** Adds (or corrects) IMEI 2 of a dual-SIM phone already on record. */
+export const setSecondImei = async (product: string, serial: string, serial2: string) =>
+  (await api.patch('/inventory/stock-movements/serials/second', { product, serial, serial2 })).data;
 
 /** Serial Numbers list: search any unit (part of the serial), filter by status. */
 export const listSerials = async (params: { search?: string; status?: string; product?: string; location?: string; page?: number; limit?: number }) => {

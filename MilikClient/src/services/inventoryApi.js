@@ -44,7 +44,9 @@ export const inventoryApi = {
   listBatches:      (p = {}, o = {}) => adminRequests.get("/inventory/stock-movements/batches", { params: p, signal: o.signal }).then(unwrap),
   // Serial numbers / IMEIs (serial-tracked products)
   serialHistory:    (serial, p = {}) => adminRequests.get("/inventory/stock-movements/serials/history", { params: { serial, ...p } }).then(unwrap),
-  serialsInStock:   (p, o = {}) => adminRequests.get("/inventory/stock-movements/serials/in-stock", { params: p, signal: o.signal }).then(unwrap), // { product, location } → ["SN", …]
+  serialsInStock:   (p, o = {}) => adminRequests.get("/inventory/stock-movements/serials/in-stock", { params: p, signal: o.signal }).then((r) => (o.full ? r.data : unwrap(r))), // { product, location } → ["SN", …] (full: { data, seconds })
+  checkSerials:     (b, o = {}) => adminRequests.post("/inventory/stock-movements/serials/check", b, { signal: o.signal }).then(unwrap), // units about to come in → { results }
+  setSecondImei:    (b)      => adminRequests.patch("/inventory/stock-movements/serials/second", b).then(unwrap),  // { product, serial, serial2 }
 
   // Stock transfers
   listTransfers:    (p = {}, o = {}) => adminRequests.get("/inventory/transfers", { params: p, signal: o.signal }).then(unwrap),
@@ -85,6 +87,19 @@ export const inventoryApi = {
   createCreditPayment:  (b)      => adminRequests.post("/inventory/credit-customers/payments", b).then(unwrap),
   voidCreditPayment:    (id, reason) => adminRequests.post(`/inventory/credit-customers/payments/${id}/void`, { reason }).then(unwrap),
   listCreditCashbooks:  () => adminRequests.get("/inventory/credit-customers/cashbook-accounts").then((r) => r?.data ?? []),
+  lookupCreditCustomers: (q, o = {}) => adminRequests.get("/inventory/credit-customers/lookup", { params: { q }, signal: o.signal }).then(unwrap),
+  setCreditLimit:       (key, creditLimit) => adminRequests.put("/inventory/credit-customers/limit", { key, creditLimit }).then(unwrap),
+
+  // Till cash differences, and shortages charged to staff
+  writeOffShortage:     (sessionId, note) => adminRequests.post(`/inventory/till-shortages/${sessionId}/write-off`, { note }).then(unwrap),
+  chargeShortage:       (sessionId, b) => adminRequests.post(`/inventory/till-shortages/${sessionId}/charge`, b).then(unwrap),
+  shortageStaff:        () => adminRequests.get("/inventory/till-shortages/staff").then(unwrap),
+  shortageCashbooks:    () => adminRequests.get("/inventory/till-shortages/cashbook-accounts").then((r) => r?.data ?? []),
+  getShortageCharge:    (id) => adminRequests.get(`/inventory/till-shortages/charges/${id}`).then(unwrap),
+  updateShortageCharge: (id, b) => adminRequests.patch(`/inventory/till-shortages/charges/${id}`, b).then(unwrap),
+  repayShortage:        (id, b) => adminRequests.post(`/inventory/till-shortages/charges/${id}/repay`, b).then(unwrap),
+  cancelShortageCharge: (id, reason) => adminRequests.post(`/inventory/till-shortages/charges/${id}/cancel`, { reason }).then(unwrap),
+  voidShortageRepayment: (id, reason) => adminRequests.post(`/inventory/till-shortages/repayments/${id}/void`, { reason }).then(unwrap),
 
   // Tills
   listTills:        (p = {}, o = {}) => adminRequests.get("/inventory/tills", { params: p, signal: o.signal }).then(unwrap),
@@ -114,7 +129,7 @@ export const inventoryApi = {
   // or a scanned serial / IMEI ({ serial, location } → { serial, product }); cashier-permitted
   posSerials:       (p, o = {}) => adminRequests.get("/pos/sales/serials", {
     params: p, signal: o.signal, headers: o.cashierToken ? { "x-pos-cashier": o.cashierToken } : undefined,
-  }).then(unwrap),
+  }).then((r) => (o.full ? r.data : unwrap(r))),
   voidSale:         (id, b)  => adminRequests.post(`/pos/sales/${id}/void`, b).then(unwrap),
   getSaleEtims:     (id)     => adminRequests.get(`/pos/sales/${id}/etims`).then(unwrap),          // KRA eTIMS details + QR (SVG) for the receipt
   resendSaleEtims:  (id)     => adminRequests.post(`/pos/sales/${id}/etims/resend`).then((r) => r.data),
@@ -182,6 +197,9 @@ export const inventoryPages = {
   supplierPayments: pageOf("/inventory/supplier-payments"),
   creditCustomers: pageOf("/inventory/credit-customers"),
   creditPayments:  pageOf("/inventory/credit-customers/payments"),
+  cashDifferences: pageOf("/inventory/till-shortages"),
+  cashDiffByCashier: pageOf("/inventory/till-shortages/by-cashier"),
+  shortageCharges: pageOf("/inventory/till-shortages/charges"),
   sales:           pageOf("/pos/sales"),
   returns:         pageOf("/pos/returns"),
   sessions:        pageOf("/pos/sessions"),
@@ -224,3 +242,8 @@ export const approvalNeeded = (err) =>
   (err?.response?.status === 403 && err?.response?.data?.code === "APPROVAL_REQUIRED" && err.response.data.approvalAction) || null;
 /** Server said the cashier PIN session is over: lock the till. */
 export const cashierPinExpired = (err) => err?.response?.data?.code === "CASHIER_PIN_EXPIRED";
+/** Closing a shift: "CASH_COUNT_OFF" (count again) | "CASH_DIFF_REASON" (say why) | null. */
+export const closeCountProblem = (err) => {
+  const code = err?.response?.data?.code;
+  return code === "CASH_COUNT_OFF" || code === "CASH_DIFF_REASON" ? code : null;
+};

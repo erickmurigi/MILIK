@@ -1130,16 +1130,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
   return (
     <DashboardLayout lockContentScroll>
       {!newNotePage && (
-      <div className="h-[calc(100dvh-152px)] max-h-[calc(100dvh-152px)] overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-1 sm:p-2">
+      <div className="h-[calc(100dvh-152px)] max-h-[calc(100dvh-152px)] overflow-hidden bg-white">
         <div className="mx-auto flex h-full w-full max-w-none flex-col overflow-hidden">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
 
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Notes: {filteredNotes.length}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Active: {formatCurrency(summaryCards.activeValue)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: {formatCurrency(summaryCards.totalValue)}</span>
-              {selectedNotes.length > 0 && <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{selectedNotes.length} selected</span>}
-              {!isLocked && <ListToolbar.Divider />}
               {!isLocked && (
                 <ListToolbar.Button
                   variant={filters.noteType === "CREDIT_NOTE" ? "primary" : "outline"}
@@ -1243,6 +1238,11 @@ const InvoiceNotes = ({ lockedBillItemKey = "", newNotePage = false } = {}) => {
 
             {/* ── FOOTER PAGINATION ── */}
             <PaginationBar
+              stats={[
+                { label: "Active", value: formatCurrency(summaryCards.activeValue), title: "Value of notes still in force" },
+                { label: "Total", value: formatCurrency(summaryCards.totalValue) },
+              ]}
+              selected={selectedNotes.length}
               page={safeCurrentPage}
               pages={totalPages}
               total={filteredNotes.length}

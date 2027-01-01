@@ -559,8 +559,6 @@ const Maintenances = () => {
 
         {/* Filter bar */}
         <ListToolbar>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{serverTotal} request{serverTotal !== 1 ? "s" : ""}</span>
-          <ListToolbar.Divider />
           <ListToolbar.Input value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Search requests…" width="w-40" />
           <AppSelect value={statusFilter} onChange={(v) => setStatusFilter(v ?? "")} options={STATUS_OPTIONS} placeholder="All statuses" clearable compact />
           <AppSelect value={priorityFilter} onChange={(v) => setPriorityFilter(v ?? "")} options={PRIORITY_OPTIONS} placeholder="All priorities" clearable compact />

@@ -21,10 +21,10 @@ import type { RootState } from '../../../redux/store';
 import { Button, EmptyState, Notice, TextField, theme, tones, milikAlert } from '../../../components/milik';
 import { posApi } from '../../../services/posApi';
 import {
-  DEFAULT_METHODS, addSerialToCart, addToCart, approvalNeeded, cartSerials, isSerialPos, setCartSerials, cashMovementBody, cashierPinExpired, closeBody, deviceKey, draftKey,
+  DEFAULT_METHODS, addSerialToCart, addToCart, approvalNeeded, cartSerials, closeStepFromError, withTokens, isSerialPos, setCartSerials, cashMovementBody, cashierPinExpired, closeBody, deviceKey, draftKey,
   emptyDiscount, emptyPayments, holdLabel, idOf, kes, nameOfRef, personName, saleBody, saleTotals, setLineDiscount, setLineQty,
   showKraPin, checkoutProblem, tillStatus, tillVoidBody, tillsByBranch,
-  type CartDiscount, type CartLine, type HeldSale, type PayMethod, type PinTokens, type PosProduct, type PosSession,
+  type CartDiscount, type CartLine, type CloseStep, type HeldSale, type PayMethod, type PinTokens, type PosProduct, type PosSession,
   type PosSettings, type SaleDoc, type Till, type XRead,
 } from '../../../utils/pos';
 import { invError } from '../../../utils/inventory';
@@ -64,6 +64,9 @@ export default function TillScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const company = useSelector((s: RootState) => s.auth.company) as (ReceiptCompany & { _id?: string; id?: string }) | null;
+  // the built-in Milik admin has no user record, so no till PIN: the PIN pad is skipped and the server
+  // stamps its sales "Milik Admin" (MilikApi services/posActor.js)
+  const builtInAdmin = useSelector((s: RootState) => Boolean((s.auth.user as { isSystemAdmin?: boolean } | null)?.isSystemAdmin));
   const companyId = String(company?._id || company?.id || '');
 
   /* ── This phone's till ─────────────────────────────────────────────── */
@@ -154,24 +157,31 @@ export default function TillScreen() {
     return () => { alive = false; };
   }, [sessionId]);
   const pricesIncludeVat = Boolean(settings?.pricesIncludeVat);
+  const pinsOn = Boolean(settings?.cashierPins) && !builtInAdmin;
 
   /* ── Till PINs + manager approval ─────────────────────────────────── */
   const pin = useCashierPin(companyId, idOf(session?.till) || tillId, {
     idleMinutes: settings?.pinIdleLockMinutes ?? 5,
-    enabled: Boolean(settings?.cashierPins && session),
+    enabled: Boolean(pinsOn && session),
   });
   const pinLength = Number(settings?.pinLength) === 6 ? 6 : 4;
   const { requestApproval, approvalSheet } = useManagerApproval(pinLength);
-  // Send a gated write; if the server says a manager must approve, ask for the PIN and send once more.
-  const withApproval = useCallback(async <T,>(send: (t: PinTokens) => Promise<T>, reason?: string): Promise<T> => {
-    try { return await send({ cashierToken: pin.cashierToken }); }
-    catch (err) {
-      if (cashierPinExpired(err)) { pin.lock(); throw err; }
-      const action = approvalNeeded(err);
-      if (!action) throw err;
-      const approvalToken = await requestApproval(action, reason);
-      if (!approvalToken) throw Object.assign(new Error('cancelled'), { cancelled: true });
-      return send({ cashierToken: pin.cashierToken, approvalToken });
+  /* Send a gated write; each time the server says a manager must approve something, ask for that PIN and
+     send again with every approval gathered so far (a sale can need a price change AND a credit approval;
+     the server spends none until all are there). `reason` is one text, or one per action (web withApproval). */
+  const withApproval = useCallback(async <T,>(send: (t: PinTokens) => Promise<T>, reason?: string | Record<string, string>): Promise<T> => {
+    const tokens: Record<string, string> = {};
+    for (let round = 0; ; round += 1) {
+      try {
+        return await send({ cashierToken: pin.cashierToken, ...(round ? { approvalTokens: { ...tokens } } : {}) });
+      } catch (err) {
+        if (cashierPinExpired(err)) { pin.lock(); throw err; }
+        const action = approvalNeeded(err);
+        if (!action || tokens[action] || round >= 3) throw err;
+        const token = await requestApproval(action, typeof reason === 'object' ? reason[action] : reason);
+        if (!token) throw Object.assign(new Error('cancelled'), { cancelled: true });
+        tokens[action] = token;
+      }
     }
   }, [pin, requestApproval]);
   const free = !pin.locked; // nothing pops over the lock screen
@@ -369,7 +379,7 @@ export default function TillScreen() {
 
   const checkout = async () => {
     if (submitting) return;
-    const problem = checkoutProblem({ cartCount: cart.length, payments: form.payments, grandTotal, customerName: form.customerName, methods });
+    const problem = checkoutProblem({ cartCount: cart.length, payments: form.payments, grandTotal, customerName: form.customerName, customerPhone: form.customerPhone, methods });
     if (problem) { milikAlert('Check the payment', problem); return; }
     setSubmitting(true);
     try {
@@ -378,11 +388,16 @@ export default function TillScreen() {
         customerName: form.customerName, customerPhone: form.customerPhone, customerPin: showKraPin(settings) ? form.customerPin : '',
         notes: form.notes, orderRef: form.orderRef,
       };
-      const sale = await withApproval((t) => posApi.createSale(saleBody(fields, t)), 'Price or discount change on this sale');
+      const creditAmt = form.payments.reduce((t, p) => t + (p.method === 'credit' ? Number(p.amount || 0) : 0), 0);
+      const sale = await withApproval((t) => posApi.createSale(saleBody(fields, t)), {
+        override: 'Price or discount change on this sale',
+        credit: `Sell ${kes(creditAmt)} on credit to ${form.customerName.trim()}`,
+        creditLimit: `${form.customerName.trim()} goes over their credit limit`,
+      });
       setLastSale(sale);
       clearCart();
       setSheet('receipt');
-      if (settings?.cashierPins && settings?.requirePinPerSale) pin.lock();
+      if (pinsOn && settings?.requirePinPerSale) pin.lock();
       if (settings?.autoReceiptPrint !== false) printReceipt(sale, company, receiptCtx).catch(() => {});
       if (smsOn && sale?.customerPhone) sendSms(sale);
       refreshSettings(['inventoryPos', 'paymentMethods']); // the next sale follows any change made on the web
@@ -425,16 +440,22 @@ export default function TillScreen() {
     }
   };
 
+  // a count off by more than the allowed gap: count again, then a reason and (maybe) a manager PIN
+  const [closeStep, setCloseStep] = useState<CloseStep>({ stage: 'count' });
   const closeShift = async (f: Parameters<typeof closeBody>[0]) => {
     try {
       const closedId = sessionId;
-      await posApi.closeSession(closedId, { ...closeBody(f), cashierToken: pin.cashierToken || undefined });
+      await withApproval((t) => posApi.closeSession(closedId, { ...closeBody(f), ...withTokens(t) }), 'Close this shift with a cash difference');
+      setCloseStep({ stage: 'count' });
       setSheet('');
       // now the count is in, show the shift's Z-read: counted vs expected
       posApi.xRead(closedId).then(setCloseResult).catch(() => {});
       setSession(null); setCart([]); setLastSale(null);
       say('Shift closed');
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.cancelled) return;
+      const next = closeStepFromError(e);
+      if (next) { setCloseStep(next); return; }
       milikAlert('Shift not closed', invError(e, 'Failed to close session'));
     }
   };
@@ -718,7 +739,8 @@ export default function TillScreen() {
       {free && sheet === 'cash_in' ? <CashMoveSheet visible type="cash_in" sessionNumber={session.sessionNumber} tillName={tillName} onClose={shut} onSave={moveCash('cash_in')} overlay={approvalSheet} /> : null}
       {free && sheet === 'cash_out' ? <CashMoveSheet visible type="cash_out" sessionNumber={session.sessionNumber} tillName={tillName} onClose={shut} onSave={moveCash('cash_out')} overlay={approvalSheet} /> : null}
       {free && sheet === 'xread' ? <XReadSheet visible sessionId={sessionId} onClose={shut} /> : null}
-      {free && sheet === 'close' ? <CloseShiftSheet visible sessionNumber={session.sessionNumber} tillName={tillName} branchName={branchName} onClose={shut} onConfirm={closeShift} /> : null}
+      {free && sheet === 'close' ? <CloseShiftSheet visible sessionNumber={session.sessionNumber} tillName={tillName} branchName={branchName} step={closeStep}
+        onRecount={() => setCloseStep({ stage: 'recount', message: 'Count the drawer again.' })} onClose={() => { setCloseStep({ stage: 'count' }); shut(); }} onConfirm={closeShift} overlay={approvalSheet} /> : null}
       {sheet !== 'cart' ? serialSheet : null}
       <CashierLock open={pin.locked} ready={pin.ready && !!settings} tillName={tillName} pinLength={pinLength} onUnlocked={pin.unlock} onExit={() => router.back()} />
     </View>

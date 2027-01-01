@@ -117,8 +117,10 @@ function receiptHtml(sale, company = {}, ctx = {}, kra = null) {
            </tr>`
         : "";
       // serial-tracked: the units sold (warranty), small under the item
+      // dual-SIM phones carry IMEI 2 alongside (serials2, same order): "IMEI: 3569… / 3569…"
+      const dual = Array.isArray(l.serials2) && l.serials2.some(Boolean);
       const sn = Array.isArray(l.serials) && l.serials.length
-        ? `<tr class="sn-row"><td colspan="3" class="indent text-muted">S/N: ${l.serials.map(esc).join(", ")}</td></tr>`
+        ? `<tr class="sn-row"><td colspan="3" class="indent text-muted">${dual ? "IMEI" : "S/N"}: ${l.serials.map((s, i) => esc(dual && l.serials2[i] ? `${s} / ${l.serials2[i]}` : s)).join(", ")}</td></tr>`
         : "";
       return `
         <tr class="item-row">

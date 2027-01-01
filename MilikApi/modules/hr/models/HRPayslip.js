@@ -44,6 +44,11 @@ const payslipSchema = new mongoose.Schema({
 
   // Non-statutory deductions from salary components
   otherDeductions: { type: [deductionLineSchema], default: [] },
+  // which of those are till shortages being paid back (inventory POSShortageCharge); cleared on approval
+  tillShortages: {
+    type: [{ _id: false, charge: { type: mongoose.Schema.Types.ObjectId, ref: 'POSShortageCharge' }, chargeNumber: String, amount: Number }],
+    default: undefined,
+  },
 
   totalDeductions: { type: Number, default: 0 },
   netSalary:       { type: Number, default: 0 },
@@ -65,6 +70,7 @@ const payslipSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 payslipSchema.index({ company: 1, payrollPeriod: 1 });
+payslipSchema.index({ 'tillShortages.charge': 1, status: 1 }, { sparse: true });
 payslipSchema.index({ company: 1, employee: 1, payrollPeriod: 1 }, { unique: true });
 
 export default mongoose.model('HRPayslip', payslipSchema);

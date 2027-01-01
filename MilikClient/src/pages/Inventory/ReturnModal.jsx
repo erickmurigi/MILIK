@@ -58,8 +58,10 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
     // serial-tracked: tick which units come back; the quantity is the number ticked
     const back = new Set(l.serialsReturned || []);
     const unitsLeft = l.serials?.length ? l.serials.filter((s) => !back.has(s)) : null;
+    // dual-SIM phones: IMEI 1 → IMEI 2, so the customer's phone is found by either number
+    const seconds = l.serials2?.length ? Object.fromEntries(l.serials.map((s, i) => [s, l.serials2[i] || ""]).filter(([, b]) => b)) : null;
     const q = unitsLeft ? Math.min((picked[l._id] || []).length, left) : Math.min(Math.max(Number(qty[l._id] || 0), 0), left);
-    return { ...l, left, unitsLeft, q, refund: q > 0 ? refundForLine(l, q) : null };
+    return { ...l, left, unitsLeft, seconds, q, refund: q > 0 ? refundForLine(l, q) : null };
   }), [sale, qty, picked]);
   const total = r2(lines.reduce((s, l) => s + (l.refund?.lineTotal || 0), 0));
   const payLines = refunds ?? (sale ? defaultRefunds(sale, total) : []);
@@ -183,7 +185,7 @@ const ReturnModal = ({ saleId, sessionId: preferredSession, cashierToken, onClos
                   {l.unitsLeft && l.left > 0 && (
                     <tr>
                       <td colSpan={6} className="bg-slate-50/60 px-2 pb-1.5 pt-0.5">
-                        <SerialsBox mode="pick" value={picked[l._id] || []} options={l.unitsLeft} label="Units coming back"
+                        <SerialsBox mode="pick" value={picked[l._id] || []} options={l.unitsLeft} seconds={l.seconds} label="Units coming back"
                           onChange={(v) => setPicked((p) => ({ ...p, [l._id]: v }))} />
                       </td>
                     </tr>

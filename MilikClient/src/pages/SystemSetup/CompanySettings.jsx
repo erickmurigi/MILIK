@@ -788,7 +788,7 @@ const INV_POS_DEFAULTS = {
   autoReceiptPrint: true, receiptPaper: "80", currency: "KES", currencySymbol: "Ksh",
   vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, minMarginPercent: 10, pricesIncludeVat: true, maxDiscountPercent: 100, maxDiscountType: "percent", maxDiscountAmount: 0,
   blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5, pinLength: "4",
-  allowExpiredSale: false,
+  allowExpiredSale: false, cashDiffAllowed: 100,
 };
 
 const COLLECTION_COLUMNS = {
@@ -1841,6 +1841,7 @@ const CompanySettings = () => {
           pinIdleLockMinutes: d.pinIdleLockMinutes ?? 5,
           pinLength: String(d.pinLength ?? 4),
           allowExpiredSale:  d.allowExpiredSale  ?? false,
+          cashDiffAllowed:   d.cashDiffAllowed   ?? 100,
         });
         setInvEtimsCompany(d.etimsCompany || null);
         setDirtyInvPOS(false);
@@ -1923,6 +1924,7 @@ const CompanySettings = () => {
         maxDiscountAmount: Math.max(0, Number(invPOSForm.maxDiscountAmount) || 0),
         pinIdleLockMinutes: Math.min(240, Math.max(0, Math.round(Number(invPOSForm.pinIdleLockMinutes) || 0))),
         pinLength: Number(invPOSForm.pinLength) === 6 ? 6 : 4,
+        cashDiffAllowed: Math.max(0, Number(invPOSForm.cashDiffAllowed) || 0),
       });
       toast.success("POS settings saved.");
       setDirtyInvPOS(false);
@@ -4632,6 +4634,12 @@ const CompanySettings = () => {
                 title="Allow selling expired batches"
                 description="Off: the till refuses a batch past its expiry date. Only for products with Batches & expiry on." />
               <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Allowed cash difference (KES)</label>
+                  <Input type="number" min="0" step="1"
+                    value={invPOSForm.cashDiffAllowed} onChange={setInvPOSVal("cashDiffAllowed")} placeholder="e.g. 100" />
+                  <p className="mt-0.5 text-[10px] text-slate-400">A count off by up to this closes as normal. More: the cashier counts again, then gives a reason and a manager approves.</p>
+                </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-slate-700">Lock the till after (minutes idle)</label>
                   <Input type="number" min="0" max="240" step="1" disabled={!invPOSForm.cashierPins}

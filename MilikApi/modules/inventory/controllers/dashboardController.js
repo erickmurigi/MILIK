@@ -11,6 +11,7 @@ import { ensureBusinessSeeded } from "../services/stockLedger.js";
 import { expiringSummary } from "./batchesController.js";
 import { marginSettings, marginCounts } from "../services/margins.js";
 import { todayStartEAT } from "./posSessionController.js";
+import { fillActor, SALE_ACTORS } from "../services/posActor.js";
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const ymd = (d) => new Date(d.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10); // EAT calendar day
@@ -99,7 +100,7 @@ export const getDashboard = async (req, res, next) => {
       InvStockTransfer.countDocuments({ business: biz, status: { $in: ["in_transit", "partially_received"] } }),
       stockFigures(biz),
       POSSale.find({ business: biz, createdAt: { $gte: start, $lt: end } })
-        .select("receiptNumber createdAt customerName customerPhone grandTotal status payments.method location cashier")
+        .select("receiptNumber createdAt customerName customerPhone grandTotal status payments.method location cashier cashierName")
         .populate("location", "name").populate("cashier", "name username surname otherNames")
         .sort({ createdAt: -1 }).limit(8).lean(),
       POSReturn.aggregate([
@@ -158,7 +159,7 @@ export const getDashboard = async (req, res, next) => {
         inTransitValue: round2(transit?.value),
         expiring,
         margins,
-        recentSales: recent,
+        recentSales: recent.map((s) => fillActor(s, SALE_ACTORS)),
       },
     });
   } catch (err) {

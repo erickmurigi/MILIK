@@ -270,8 +270,8 @@ const CashFlowReport = () => {
   // ─────────────────────────────────────────────────────────────────────────────
   return (
     <DashboardLayout lockContentScroll>
-      <div className="h-[calc(100dvh-152px)] max-h-[calc(100dvh-152px)] overflow-hidden bg-gradient-to-br from-slate-50 via-white to-slate-100 p-1 sm:p-2">
-        <div className="mx-auto flex h-full w-full flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+      <div className="h-[calc(100dvh-152px)] max-h-[calc(100dvh-152px)] overflow-hidden bg-white">
+        <div className="mx-auto flex h-full w-full flex-col overflow-hidden bg-white">
 
           {/* ── Sticky toolbar ──────────────────────────────────────────────── */}
           <div className="sticky top-0 z-30 shrink-0 border-b border-gray-200 bg-gray-50/95 p-2 shadow-sm backdrop-blur">

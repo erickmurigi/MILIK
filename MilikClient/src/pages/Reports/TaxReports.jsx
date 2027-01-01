@@ -375,15 +375,6 @@ const TaxReports = () => {
         <div className="mx-auto flex w-full max-w-full min-h-0 flex-1 flex-col gap-2">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Net: {formatMoney(totals.netAmount)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Company's VAT: {formatMoney(totals.taxAmount - totals.landlordTax)}</span>
-              {totals.landlordTax > 0 && (
-                <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Landlords' VAT: {formatMoney(totals.landlordTax)}</span>
-              )}
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Gross: {formatMoney(totals.grossAmount)}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Default VAT Rate: {Number(companyTaxConfig?.taxSettings?.defaultVatRate || DEFAULT_RATE)}%</span>
-
-              <ListToolbar.Divider />
 
               <span className="shrink-0 text-[10px] font-semibold text-slate-500">From</span>
               <ListToolbar.Input width="w-[5.5rem]" type="date" value={filters.startDate} onChange={setFilter("startDate")} />
@@ -430,6 +421,13 @@ const TaxReports = () => {
               />
             </div>
             <PaginationBar
+              stats={[
+                { label: "Net", value: formatMoney(totals.netAmount) },
+                { label: "Company's VAT", value: formatMoney(totals.taxAmount - totals.landlordTax) },
+                totals.landlordTax > 0 && { label: "Landlords' VAT", value: formatMoney(totals.landlordTax) },
+                { label: "Gross", value: formatMoney(totals.grossAmount) },
+                { label: "Default VAT rate", value: `${Number(companyTaxConfig?.taxSettings?.defaultVatRate || DEFAULT_RATE)}%` },
+              ]}
               page={safeCurrentPage}
               pages={totalPages}
               total={rows.length}

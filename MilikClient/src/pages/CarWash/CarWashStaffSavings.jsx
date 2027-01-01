@@ -581,7 +581,6 @@ const CarWashStaffSavings = () => {
                   Clear filter
                 </ListToolbar.Button>
               )}
-              <span className="ml-auto shrink-0 pl-2 text-[9px] text-slate-400">{recordsTotal} record{recordsTotal !== 1 ? "s" : ""}</span>
             </ListToolbar>
 
             {/* Records table */}

@@ -228,7 +228,7 @@ const CountRow = memo(function CountRow({ line, value, blind, flash, onChange, o
     {serial && (
       <tr className={flash ? "bg-orange-50" : "bg-slate-50/60"}>
         <td colSpan={5} className="px-2 pb-1.5 pt-0.5">
-          <SerialsBox mode="enter" value={serials || []} onChange={(v) => onSerials(pid, v)} label="Serials on the shelf" placeholder="Scan each unit's serial / IMEI. Remove with ×." />
+          <SerialsBox mode="enter" value={serials || []} onChange={(v) => onSerials(pid, v)} label="Serials on the shelf" placeholder="Scan each unit's serial / IMEI (either IMEI of a dual-SIM phone). Remove with ×." />
         </td>
       </tr>
     )}

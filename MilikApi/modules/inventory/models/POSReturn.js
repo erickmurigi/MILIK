@@ -56,6 +56,7 @@ const posReturnSchema = new mongoose.Schema(
     customerPhone:{ type: String, trim: true, default: "" },
     etims:        { type: posEtimsStatusSchema, default: undefined }, // KRA eTIMS credit note (services/posEtims.js)
     createdBy:    { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, // the PIN cashier when one is signed in
+    createdByName:{ type: String, trim: true, default: undefined }, // "Milik Admin" (services/posActor.js)
     deviceUser:   { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, // signed-in account, when a PIN cashier did it
     approvedBy:   { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }, // manager whose PIN allowed the refund
   },

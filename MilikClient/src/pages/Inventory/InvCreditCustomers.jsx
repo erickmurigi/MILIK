@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FaBan, FaFileInvoice, FaMoneyBillWave, FaPrint, FaRedoAlt } from "react-icons/fa";
+import { FaBan, FaFileInvoice, FaMoneyBillWave, FaPrint, FaRedoAlt, FaTachometerAlt } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { selectCurrentCompany, selectCurrentUser } from "../../redux/selectors";
 import InventoryShell from "./InventoryShell";
@@ -49,6 +49,7 @@ const CUSTOMER_COLUMNS = [
   { label: "31–60", align: "right", width: "9%" },
   { label: "61–90", align: "right", width: "9%" },
   { label: "Over 90", align: "right", width: "9%" },
+  { label: "Limit", align: "right", width: "10%" },
   { label: "Owed", align: "right", width: "11%" },
 ];
 const PAYMENT_COLUMNS = [
@@ -263,6 +264,49 @@ const VoidModal = ({ payment, onClose, onDone }) => {
   );
 };
 
+// ── Credit limit (blank = no limit) ────────────────────────────────────────────
+// Going over it at the till needs a manager's PIN (someone with "Set credit limits").
+const LimitModal = ({ customer, onClose, onDone }) => {
+  const [value, setValue] = useState(customer.creditLimit ?? "");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e?.preventDefault();
+    const n = String(value).trim() === "" ? null : Number(value);
+    if (n !== null && (!Number.isFinite(n) || n < 0)) { toast.error("Enter a limit of zero or more, or leave it blank"); return; }
+    setBusy(true);
+    try {
+      await inventoryApi.setCreditLimit(customer.key, n);
+      toast.success(n === null ? "Credit limit removed" : `Credit limit set to KES ${fmtAmt(n)}`);
+      onDone();
+      onClose();
+    } catch (err) {
+      toast.error(apiError(err, "Could not save the limit"));
+    } finally { setBusy(false); }
+  };
+  return (
+    <Modal
+      title={`Credit limit · ${who(customer)}`}
+      onClose={onClose}
+      size="sm"
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={footerBtn}>Cancel</button>
+          <button type="submit" form="inv-credit-limit-form" disabled={busy} className={footerPrimary}>{busy ? "Saving…" : "Save"}</button>
+        </>
+      }
+    >
+      <form id="inv-credit-limit-form" onSubmit={submit}>
+        <p className="mb-2 text-xs text-slate-700">
+          Owes KES {fmtAmt(customer.balance)} now. A sale that takes them past the limit needs a manager's PIN at the till.
+        </p>
+        <Field label="Most they may owe (KES)">
+          <CurrencyInput autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="Blank = no limit" />
+        </Field>
+      </form>
+    </Modal>
+  );
+};
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 // Two pages on one body: Credit Customers (who owes) and, with mode="payments", Credit Payments (money in).
 const InvCreditCustomers = ({ mode = "customers" }) => {
@@ -272,6 +316,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
   const navigate = useNavigate();
   const canReceive = hasCompanyPermission(currentUser, company, "pos-credit", "receive", "inventory");
   const canVoid = hasCompanyPermission(currentUser, company, "pos-credit", "void", "inventory");
+  const canLimit = hasCompanyPermission(currentUser, company, "pos-credit", "limit", "inventory");
   const isPayments = mode === "payments";
   const NS = isPayments ? PAYMENTS_NS : CUSTOMERS_NS;
 
@@ -303,6 +348,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
       <td className={`${cell} truncate normal-case`} title={[c.customerName, c.customerPhone].filter(Boolean).join(" · ")}>
         <span className="font-semibold text-slate-900">{c.customerName || c.customerPhone}</span>
         {c.customerName && c.customerPhone && <span className="ml-1.5 text-slate-500">· {c.customerPhone}</span>}
+        {c.overLimit && <span className="ml-1.5"><Pill tone="red">Over limit</Pill></span>}
       </td>
       <td className={`${cell} text-right tabular-nums text-slate-700`}>{c.openSales || "-"}</td>
       <td className={`${cell} text-slate-700`}>{c.oldestOpen ? fmtDateShort(c.oldestOpen) : "-"}</td>
@@ -310,6 +356,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
       <td className={`${cell} text-right tabular-nums text-slate-700`}>{money(c.aging?.d31_60)}</td>
       <td className={`${cell} text-right tabular-nums ${c.aging?.d61_90 > 0 ? "text-orange-700" : "text-slate-700"}`}>{money(c.aging?.d61_90)}</td>
       <td className={`${cell} text-right tabular-nums ${c.aging?.over90 > 0 ? "font-semibold text-red-700" : "text-slate-700"}`}>{money(c.aging?.over90)}</td>
+      <td className={`${cell} text-right tabular-nums ${c.overLimit ? "font-semibold text-red-700" : "text-slate-700"}`}>{c.creditLimit === null || c.creditLimit === undefined ? "-" : fmtAmt(c.creditLimit)}</td>
       <td className={`${cellLast} text-right font-bold tabular-nums text-slate-900`}>{fmtAmt(c.balance)}</td>
     </>
   ), []);
@@ -344,9 +391,12 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
       {canReceive && row.balance > 0.004 && (
         <button type="button" title="Receive payment" onClick={() => setModal({ kind: "receive", key: row.key })} className={actionBtn}><FaMoneyBillWave size={12} /></button>
       )}
+      {canLimit && (
+        <button type="button" title="Set credit limit" onClick={() => setModal({ kind: "limit", customer: row })} className={actionBtn}><FaTachometerAlt size={11} /></button>
+      )}
       <button type="button" title="Statement" onClick={() => openStatement(row)} className={actionBtn}><FaFileInvoice size={12} /></button>
     </div>
-  )), [isPayments, canReceive, canVoid, openStatement]);
+  )), [isPayments, canReceive, canVoid, canLimit, openStatement]);
 
   const print = async () => {
     setPrinting(true);
@@ -393,6 +443,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
         { label: "31–60", align: "right", value: (c) => money(c.aging?.d31_60) },
         { label: "61–90", align: "right", value: (c) => money(c.aging?.d61_90) },
         { label: "Over 90", align: "right", value: (c) => money(c.aging?.over90) },
+        { label: "Limit", align: "right", value: (c) => (c.creditLimit === null || c.creditLimit === undefined ? "-" : fmtAmt(c.creditLimit)) },
         { label: "Owed (KES)", align: "right", bold: true, value: (c) => fmtAmt(c.balance), sum: (c) => Number(c.balance || 0), format: fmtAmt },
       ],
       rows: pg.data,
@@ -449,7 +500,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
           refreshing={loading && rows.length > 0}
           tableFixed
           minWidth="980px"
-          actionsWidth="72px"
+          actionsWidth={isPayments ? "72px" : "96px"}
           empty={isPayments
             ? (hasFilters ? "No payments match these filters." : "No payments received from credit customers yet.")
             : (hasFilters ? "No credit customers match these filters." : "Nobody owes anything. Sales put on credit at the till show here.")}
@@ -471,6 +522,7 @@ const InvCreditCustomers = ({ mode = "customers" }) => {
 
       {modal?.kind === "receive" && <ReceiveModal customerKey={modal.key} onClose={() => setModal(null)} onChanged={reload} />}
       {modal?.kind === "void" && <VoidModal payment={modal.payment} onClose={() => setModal(null)} onDone={reload} />}
+      {modal?.kind === "limit" && <LimitModal customer={modal.customer} onClose={() => setModal(null)} onDone={reload} />}
     </InventoryShell>
   );
 };

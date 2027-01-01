@@ -26,8 +26,10 @@ import { phoneSearchRegex } from "../../../utils/listSearch.js";
 import { claimPaymentReference, releasePaymentReference } from "../../../services/paymentReferenceGuard.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { assertBranch } from "../services/posBranches.js";
-import { readCashier, consumeApproval } from "../services/posPins.js";
+import { readCashier, consumeApproval, hasApprovalToken, subjectCan } from "../services/posPins.js";
+import { normalizePhone, customerKeyOf, creditPosition } from "../services/posCredit.js";
 import { attachPosEtims, cleanCustomerPin, posEtimsListFilter } from "../services/posEtims.js";
+import { builtInAdminLabel, fillActor, SALE_ACTORS } from "../services/posActor.js";
 
 const BUILT_IN_PAYMENT_CODES = new Set(["cash", "mpesa", "card", "credit"]);
 
@@ -39,7 +41,8 @@ const populateSale = (q) =>
     .populate("cashier", "name username surname otherNames")
     .populate("voidedBy", "name username surname otherNames")
     .populate("approvedBy", "surname otherNames")
-    .populate("voidApprovedBy", "surname otherNames");
+    .populate("voidApprovedBy", "surname otherNames")
+    .populate("creditApprovedBy", "surname otherNames");
 
 export const listSales = async (req, res, next) => {
   try {
@@ -87,6 +90,7 @@ export const listSales = async (req, res, next) => {
       POSSale.countDocuments(filter),
     ]);
 
+    sales.forEach((s) => fillActor(s, SALE_ACTORS));
     res.json({ success: true, data: sales, total, page, pages: Math.ceil(total / limit) });
   } catch (err) {
     next(err);
@@ -98,7 +102,7 @@ export const getSale = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     const sale = await populateSale(POSSale.findOne({ _id: req.params.id, business })).lean();
     if (!sale) throw createError(404, "Sale not found");
-    res.json({ success: true, data: sale });
+    res.json({ success: true, data: fillActor(sale, SALE_ACTORS) });
   } catch (err) {
     next(err);
   }
@@ -205,10 +209,9 @@ export const createSale = async (req, res, next) => {
       };
     });
     const overrideAllowed = !needsOverride || (await canOverridePrices(req, pinCashier?.subject || req.user));
-    if (!overrideAllowed && !req.body?.approvalToken && !req.headers?.["x-pos-approval"]) {
-      throw Object.assign(createError(403, `Changing a price, a discount above ${limitText}, or selling below a product's lowest price needs a manager`), {
-        data: { code: "APPROVAL_REQUIRED", approvalAction: "override" },
-      });
+    const needApproval = (action, message) => Object.assign(createError(403, message), { data: { code: "APPROVAL_REQUIRED", approvalAction: action } });
+    if (!overrideAllowed && !hasApprovalToken(req, "override")) {
+      throw needApproval("override", `Changing a price, a discount above ${limitText}, or selling below a product's lowest price needs a manager`);
     }
     const priced = priceSale(rawLines, { pricesIncludeVat });
     const { grandTotal } = priced;
@@ -229,9 +232,27 @@ export const createSale = async (req, res, next) => {
       if (def?.requireRef && !ref) throw createError(400, `${def.refLabel || "A reference"} is required for ${def.name}`);
       return { method, amount, ref };
     });
-    if (payLines.some((p) => p.method === "credit") && !String(customerName || "").trim()) {
-      throw createError(400, "A credit sale needs the customer's name");
+    // ── Credit: lending the shop's money. The customer must be someone we can find again (name + phone),
+    // the person at the till needs the "Sell on credit" right (else a manager's PIN), and going over the
+    // customer's limit needs someone with "Set credit limits". The limit is checked against what they owe
+    // right now: a guard for the till, not a lock (two credit sales at the same second could both pass).
+    const creditAmount = round2(payLines.filter((p) => p.method === "credit").reduce((s, p) => s + p.amount, 0));
+    let creditNeed = null;
+    if (creditAmount > 0) {
+      if (!String(customerName || "").trim()) throw createError(400, "A credit sale needs the customer's name");
+      if (!normalizePhone(customerPhone)) throw createError(400, "A credit sale needs the customer's phone number");
+      const acting = pinCashier?.subject || req.user;
+      const key = customerKeyOf({ customerName, customerPhone });
+      const [canCredit, position] = await Promise.all([subjectCan(req, acting, "pos-terminal", "credit"), creditPosition(business, key)]);
+      const overLimit = position.creditLimit !== null && round2(position.owes + creditAmount) > position.creditLimit + 0.009;
+      if (overLimit && !(await subjectCan(req, acting, "pos-credit", "limit"))) {
+        creditNeed = { action: "creditLimit", message: `${String(customerName).trim()} would owe KES ${round2(position.owes + creditAmount).toFixed(2)}, over their KES ${position.creditLimit.toFixed(2)} limit — a manager must approve` };
+      } else if (!canCredit) {
+        creditNeed = { action: "credit", message: "A credit sale needs a manager" };
+      }
     }
+    // ask for every missing approval before spending any, so none is wasted on a sale that stops later
+    if (creditNeed && !hasApprovalToken(req, creditNeed.action)) throw needApproval(creditNeed.action, creditNeed.message);
     const customerPin = cleanCustomerPin(req.body.customerPin); // optional KRA PIN for eTIMS
     const paymentTotal = round2(payLines.reduce((s, p) => s + p.amount, 0));
     const nonCashTotal = round2(payLines.filter((p) => p.method !== "cash").reduce((s, p) => s + p.amount, 0));
@@ -256,6 +277,8 @@ export const createSale = async (req, res, next) => {
     // Spent only once the sale has passed every other check, so a typo in the payments doesn't waste it.
     const approval = overrideAllowed ? null : await consumeApproval(req, "override");
     if (!overrideAllowed && !approval) throw createError(403, "Changing a price needs a manager");
+    const creditApproval = creditNeed ? await consumeApproval(req, creditNeed.action, { target: `${String(customerName).trim()} KES ${creditAmount.toFixed(2)}` }) : null;
+    if (creditNeed && !creditApproval) throw needApproval(creditNeed.action, creditNeed.message);
 
     // A reference (M-Pesa code, card auth) can only ever pay for one thing in the whole system.
     for (const p of keptPayments) {
@@ -294,6 +317,7 @@ export const createSale = async (req, res, next) => {
       );
       const costByProduct = new Map(stockRows.map((e) => [String(e.product), e.unitCost]));
       const serialsByLine = new Map(tracked.map((l, i) => [l, stockRows[i]?.serials || []]));
+      const serials2ByLine = new Map(tracked.map((l, i) => [l, stockRows[i]?.serials2 || []])); // dual-SIM: IMEI 2, for the receipt
       // batch-tracked lines: the batches each line was taken from (FEFO), for returns
       const batchesByLine = new Map(tracked.map((l, i) => [l, (stockRows[i]?.batchAllocations || [])
         .map((a) => ({ batchNumber: a.batchNumber, expiryDate: a.expiryDate, qty: a.qty, qtyReturned: 0 }))]));
@@ -320,6 +344,7 @@ export const createSale = async (req, res, next) => {
           priceOverridden: l.priceOverridden,
           batches: batchesByLine.get(l) || [],
           ...(serialsByLine.get(l)?.length ? { serials: serialsByLine.get(l) } : {}),
+          ...(serials2ByLine.get(l)?.some(Boolean) ? { serials2: serials2ByLine.get(l) } : {}),
           ...(approval && l.priceOverridden ? { approvedBy: approval.userId } : {}),
         })),
         payments: keptPayments,
@@ -334,8 +359,10 @@ export const createSale = async (req, res, next) => {
         customerPhone: customerPhone ? String(customerPhone).trim() : "",
         customerPin,
         ...(userId ? { cashier: userId } : {}),
+        ...(builtInAdminLabel(req, pinCashier) ? { cashierName: builtInAdminLabel(req, pinCashier) } : {}),
         ...(pinCashier ? { deviceUser: deviceUserId } : {}),
         ...(approval ? { approvedBy: approval.userId } : {}),
+        ...(creditApproval ? { creditApprovedBy: creditApproval.userId } : {}),
         notes: notes ? String(notes).trim() : "",
         status: "completed",
       }], { session: txn });
@@ -359,7 +386,7 @@ export const createSale = async (req, res, next) => {
       });
     }
     await attachPosEtims(sale, { business, kind: "sale" }); // KRA eTIMS after commit; never fails the sale
-    res.status(201).json({ success: true, data: sale });
+    res.status(201).json({ success: true, data: fillActor(sale.toObject ? sale.toObject() : sale, SALE_ACTORS) });
   } catch (err) {
     await Promise.all(claimedRefs.map((ref) =>
       releasePaymentReference({ business, reference: ref, sourceModel: "POSSale", sourceId: saleId }).catch(() => {})
@@ -392,7 +419,7 @@ export const voidSale = async (req, res, next) => {
       // Claim the sale first — a second click finds it already voided and stops here.
       const doc = await POSSale.findOneAndUpdate(
         { _id: req.params.id, business, status: "completed", returnedTotal: { $in: [0, null] }, creditPaid: { $in: [0, null] } },
-        { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason, voidApprovedBy: approval?.userId || null } },
+        { $set: { status: "voided", voidedBy: userId || null, voidedAt: new Date(), voidReason, voidApprovedBy: approval?.userId || null, ...(builtInAdminLabel(req, pinCashier) ? { voidedByName: builtInAdminLabel(req, pinCashier) } : {}) } },
         { new: true, session: txn }
       );
       if (!doc) throw createError(400, "This sale has already been voided");

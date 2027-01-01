@@ -286,7 +286,6 @@ export default function LeaveApplications() {
           <ListToolbar.DateRange from={range.from} to={range.to} onChange={setRange} />
           {filtersSet && <ListToolbar.Button icon={FaTimes} variant="outline" onClick={resetFilters}>Reset</ListToolbar.Button>}
 
-          <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-[9px] font-semibold text-slate-400">{total} result{total !== 1 ? 's' : ''}</span>
         </ListToolbar>
 
         {/* Table */}

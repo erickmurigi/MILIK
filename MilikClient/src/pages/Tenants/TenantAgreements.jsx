@@ -791,18 +791,8 @@ const TenantAgreements = () => {
     <DashboardLayout lockContentScroll>
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-gray-50 p-0">
         <ListToolbar>
-          <span className="shrink-0 text-[10px] font-bold text-slate-500">Total <span className="text-slate-900">{summary.total}</span></span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Active: {summary.active}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Expiring: {summary.expiring}</span>
-          <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Pending: {summary.pending}</span>
-          {missingCount > 0 && (
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-red-700">
-              {missingCount} missing agreement{missingCount !== 1 ? "s" : ""}
-            </span>
-          )}
           {selectedAgreements.length > 0 && (
             <>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{selectedAgreements.length} selected</span>
               <ListToolbar.Button icon={FaTrash} variant="danger" onClick={handleBulkDelete}>
                 Delete ({selectedAgreements.length})
               </ListToolbar.Button>
@@ -886,6 +876,13 @@ const TenantAgreements = () => {
             />
 
             <PaginationBar
+              stats={[
+                { label: "Active", value: summary.active },
+                { label: "Expiring", value: summary.expiring, tone: summary.expiring > 0 ? "warn" : undefined },
+                { label: "Pending", value: summary.pending },
+                missingCount > 0 && { label: "Missing agreements", value: missingCount, tone: "bad" },
+              ]}
+              selected={selectedAgreements.length}
               page={safeCurrentPage}
               pages={totalPages}
               total={sortedFilteredRows.length}

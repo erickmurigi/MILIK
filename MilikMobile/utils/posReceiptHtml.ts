@@ -115,8 +115,10 @@ export function buildReceiptHtml(sale: SaleDoc, company: ReceiptCompany = {}, ct
            </tr>`
       : '';
     // serial-tracked: the units sold, under the item (warranty)
+    // dual-SIM phones carry IMEI 2 alongside (serials2, same order): "IMEI: 3569… / 3569…"
+    const dual = !!l.serials2?.some(Boolean);
     const snLine = l.serials?.length
-      ? `<tr class="sn-row"><td colspan="3" class="indent sn">S/N: ${l.serials.map(esc).join(', ')}</td></tr>`
+      ? `<tr class="sn-row"><td colspan="3" class="indent sn">${dual ? 'IMEI' : 'S/N'}: ${l.serials.map((s, i) => esc(dual && l.serials2?.[i] ? `${s} / ${l.serials2[i]}` : s)).join(', ')}</td></tr>`
       : '';
     return `
         <tr class="item-row">

@@ -107,7 +107,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
 
   // Products, with the current average cost, read inside the transaction.
   const productIds = [...new Set(rows.map((r) => r.product))];
-  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice trackStock trackBatches serialized").session(session);
+  const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name sku barcode costPrice trackStock trackBatches serialized serialKind").session(session);
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   for (const id of productIds) if (!productMap.has(id)) throw createError(404, `Product ${id} not found`);
   // A service keeps no stock: it must never gain a stock figure or a cost in Inventory. Returns are the
@@ -206,6 +206,7 @@ export const postStockEntries = async (entries = [], { session = null, allowNega
       expiryDate: r.expiryDate || null,
       batchAllocations: r.batchAllocations || [],
       serials: r.serials || [],
+      ...(r.serials2?.some(Boolean) ? { serials2: r.serials2 } : {}), // dual-SIM phones: IMEI 2 of each unit
       notes: String(r.notes || "").trim(),
       createdBy: r.createdBy || null,
     })),

@@ -870,10 +870,6 @@ const ProcessedStatements = () => {
                 compact
               />
               <ListToolbar.Divider />
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Outstanding: {activeTab === "outstanding" ? pagination.total : "—"} • {activeTab === "outstanding" ? money(stats.totalAmountUnpaid) : "—"}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Recoveries: {activeTab === "recoveries" ? pagination.total : "—"} • {activeTab === "recoveries" ? money(stats.totalRecoveryAmount) : "—"}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Paid: {activeTab === "paid" ? pagination.total : "—"} • {activeTab === "paid" ? money(stats.totalAmountPaid) : "—"}</span>
-              <ListToolbar.Divider />
               <ListToolbar.Button icon={FaArrowLeft} variant="dark" onClick={() => navigate(-1)}>Back</ListToolbar.Button>
             </ListToolbar>
 
@@ -900,6 +896,11 @@ const ProcessedStatements = () => {
                 renderExpanded={renderStatementExpanded}
               />
               <PaginationBar
+                stats={[
+                  activeTab === "outstanding" && { label: "Outstanding", value: money(stats.totalAmountUnpaid), tone: stats.totalAmountUnpaid > 0 ? "warn" : undefined },
+                  activeTab === "recoveries" && { label: "Recoveries", value: money(stats.totalRecoveryAmount) },
+                  activeTab === "paid" && { label: "Paid", value: money(stats.totalAmountPaid) },
+                ]}
                 page={safeCurrentPage}
                 pages={totalPages}
                 total={pagination.total}

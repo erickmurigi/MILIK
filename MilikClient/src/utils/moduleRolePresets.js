@@ -724,6 +724,12 @@ export const MODULE_ROLE_PRESETS = {
           { resource: 'pos-credit',          action: 'view'     },
           { resource: 'pos-credit',          action: 'receive'  },
           { resource: 'pos-credit',          action: 'void'     },
+          { resource: 'pos-credit',          action: 'limit'    },
+          { resource: 'pos-terminal',        action: 'credit'   },
+          { resource: 'pos-sessions',        action: 'variance' },
+          { resource: 'pos-shortages',       action: 'view'     },
+          { resource: 'pos-shortages',       action: 'decide'   },
+          { resource: 'pos-shortages',       action: 'collect'  },
         ],
       },
       admin: {

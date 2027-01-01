@@ -156,16 +156,6 @@ export default function Appraisals() {
 
         {/* ── Filter + stat bar ── */}
         <ListToolbar>
-          {cycleId && (
-            <>
-              <span className="shrink-0 text-[9px] font-bold text-slate-600 tabular-nums whitespace-nowrap">{total} <span className="font-normal text-slate-400">total</span></span>
-              <span className="shrink-0 text-[9px] font-bold text-slate-400 tabular-nums whitespace-nowrap">{nPending} <span className="font-normal">pending</span></span>
-              <span className="shrink-0 text-[9px] font-bold text-amber-600 tabular-nums whitespace-nowrap">{nInProg} <span className="font-normal text-slate-400">in progress</span></span>
-              <span className="shrink-0 text-[9px] font-bold text-emerald-600 tabular-nums whitespace-nowrap">{nSubmitted} <span className="font-normal text-slate-400">submitted</span></span>
-              {total > 0 && <span className="shrink-0 text-[9px] font-bold text-[#0B3B2E] tabular-nums whitespace-nowrap">{Math.round((nSubmitted / total) * 100)}% <span className="font-normal text-slate-400">done</span></span>}
-              <ListToolbar.Divider />
-            </>
-          )}
           <AppSelect
             value={cycleId}
             onChange={(v) => setCycleId(v ?? '')}
@@ -191,10 +181,6 @@ export default function Appraisals() {
               Clear
             </ListToolbar.Button>
           )}
-          <span className="ml-auto shrink-0 pl-2 text-[9px] text-slate-400 whitespace-nowrap tabular-nums">
-            {total} record{total !== 1 ? 's' : ''}
-            {totalPages > 1 && ` · p${page}/${totalPages}`}
-          </span>
         </ListToolbar>
 
         {/* ── Table ── */}
@@ -240,6 +226,12 @@ export default function Appraisals() {
 
         {/* ── Pagination ── */}
         <PaginationBar
+          stats={cycleId ? [
+            { label: "Pending", value: nPending },
+            { label: "In progress", value: nInProg, tone: nInProg > 0 ? "warn" : undefined },
+            { label: "Submitted", value: nSubmitted },
+            total > 0 && { label: "Done", value: `${Math.round((nSubmitted / total) * 100)}%` },
+          ] : null}
           page={page}
           pages={totalPages}
           total={total}

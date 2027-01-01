@@ -24,6 +24,7 @@ import { canSeeExpectedCash } from "../services/posBlindClose.js";
 import { assertBranch } from "../services/posBranches.js";
 import { attachPosEtims } from "../services/posEtims.js";
 import { creditOnSale, creditReturnedBySale } from "../services/posCredit.js";
+import { builtInAdminLabel, fillActor, RETURN_ACTORS } from "../services/posActor.js";
 
 const BUILT_IN = new Set(["cash", "mpesa", "card", "credit"]);
 const EPS = 1e-9;
@@ -237,6 +238,7 @@ export const createReturn = async (req, res, next) => {
         customerName: sale.customerName || "",
         customerPhone: sale.customerPhone || "",
         createdBy: userId || null,
+        ...(builtInAdminLabel(req, pinCashier) ? { createdByName: builtInAdminLabel(req, pinCashier) } : {}),
         deviceUser: pinCashier ? deviceUserId : null,
         approvedBy: approval?.userId || null,
       }], { session: txn });
@@ -259,7 +261,7 @@ export const createReturn = async (req, res, next) => {
     });
     const full = await populateReturn(POSReturn.findById(ret._id)).lean();
     await attachPosEtims(full, { business, kind: "return" }); // KRA credit note after commit; never fails the refund
-    res.status(201).json({ success: true, data: full });
+    res.status(201).json({ success: true, data: fillActor(full, RETURN_ACTORS) });
   } catch (err) { next(err); }
 };
 
@@ -286,6 +288,7 @@ export const listReturns = async (req, res, next) => {
       POSReturn.countDocuments(filter),
       POSReturn.aggregate([{ $match: match }, { $group: { _id: null, refunded: { $sum: "$totalRefund" }, vat: { $sum: "$totalVat" } } }]),
     ]);
+    data.forEach((r) => fillActor(r, RETURN_ACTORS));
     res.json({
       success: true, data, total, page, pages: Math.max(1, Math.ceil(total / limit)),
       summary: { refunded: round2(agg?.refunded || 0), vat: round2(agg?.vat || 0) },
@@ -299,6 +302,6 @@ export const getReturn = async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) throw createError(404, "Return not found");
     const doc = await populateReturn(POSReturn.findOne({ _id: req.params.id, business })).lean();
     if (!doc) throw createError(404, "Return not found");
-    res.json({ success: true, data: doc });
+    res.json({ success: true, data: fillActor(doc, RETURN_ACTORS) });
   } catch (err) { next(err); }
 };

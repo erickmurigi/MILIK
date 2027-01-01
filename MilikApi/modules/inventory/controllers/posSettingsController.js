@@ -1,5 +1,6 @@
 import InvPOSSettings from "../models/InvPOSSettings.js";
 import { createError } from "../../../utils/error.js";
+import { DEFAULT_CASH_DIFF_ALLOWED } from "../services/tillShortages.js";
 import { resolveActiveBusinessId } from "../services/inventoryScope.js";
 import { posEtimsCompanyStatus, forgetPosEtimsSettings } from "../services/posEtims.js";
 
@@ -8,7 +9,7 @@ const ALLOWED_FIELDS = [
   "showReceiptNumber", "autoReceiptPrint", "receiptPaper", "currency", "currencySymbol",
   "vatPIN", "kraETIMSEnabled", "decimalPlaces", "defaultMarkupPercent",
   "pricesIncludeVat", "maxDiscountPercent", "maxDiscountType", "maxDiscountAmount", "blindClose", "cashierPins", "requirePinPerSale", "pinIdleLockMinutes", "pinLength",
-  "allowExpiredSale", "minMarginPercent",
+  "allowExpiredSale", "minMarginPercent", "cashDiffAllowed",
 ];
 
 export const getPOSSettings = async (req, res, next) => {
@@ -16,6 +17,7 @@ export const getPOSSettings = async (req, res, next) => {
     const business = resolveActiveBusinessId(req);
     let doc = await InvPOSSettings.findOne({ business }).lean();
     if (!doc) doc = (await InvPOSSettings.create({ business })).toObject();
+    doc.cashDiffAllowed ??= DEFAULT_CASH_DIFF_ALLOWED; // saved before the setting existed
     // Company KRA eTIMS (set in Contract Management → KRA eTIMS), shown read-only beside the till switch.
     res.json({ success: true, data: { ...doc, etimsCompany: await posEtimsCompanyStatus(business) } });
   } catch (err) { next(err); }

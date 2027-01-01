@@ -31,6 +31,8 @@ const DOCUMENTS = {
   inv_cost_revaluation: ["InvProduct", "sku"],
   inv_supplier_payment: ["InvSupplierPayment", "paymentNumber"],
   pos_credit_payment: ["POSCreditPayment", "paymentNumber"],
+  pos_shortage_charge: ["POSShortageCharge", "chargeNumber"],
+  pos_shortage_recovery: ["POSShortageRecovery", "recoveryNumber"],
   pos_return: ["POSReturn", "returnNumber"],
   pos_till_movement: ["POSTillMovement", "reference"],
   payroll_period: ["HRPayrollPeriod", "label"],

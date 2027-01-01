@@ -4,6 +4,7 @@ import InvSerial from "../models/InvSerial.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvLocation from "../models/InvLocation.js";
 import InvSupplier from "../models/InvSupplier.js";
+import { SERIAL_KINDS } from "../services/stockSerials.js";
 import { createError } from "../../../utils/error.js";
 import {
   resolveActiveBusinessId,
@@ -17,6 +18,15 @@ import { marginSettings, marginFilter, marginFlag, marginCounts } from "../servi
 
 
 // The selling/buying extras shared by create and update. Only keys present in the body are returned.
+/** "imei", "dual_imei", "dual imei", "two imeis", "serial"… → the kind (null when it isn't one). */
+const importSerialKind = (v) => {
+  const t = String(v ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!t || t === "serial" || t === "serial_number") return "serial";
+  if (t === "imei") return "imei";
+  if (["dual_imei", "two_imeis", "two_imei", "dual_sim", "imei_x2"].includes(t)) return "dual_imei";
+  return SERIAL_KINDS.includes(t) ? t : null;
+};
+
 const productExtras = async (business, b) => {
   const out = {};
   if (b.brand !== undefined) out.brand = String(b.brand || "").trim();
@@ -26,6 +36,13 @@ const productExtras = async (business, b) => {
     const n = Number(b[k] || 0);
     if (!Number.isFinite(n) || n < 0) throw createError(400, k === "minPrice" ? "Lowest price cannot be negative" : "Reorder quantity cannot be negative");
     out[k] = n;
+  }
+  // serial-tracked: what identifies a unit (serial / one IMEI / two IMEIs). Units already on the shelf keep
+  // their numbers when it changes; the checks apply to units coming in from then on.
+  if (b.serialKind !== undefined) {
+    const kind = importSerialKind(b.serialKind);
+    if (!kind) throw createError(400, "Unit number must be serial, imei or dual_imei");
+    out.serialKind = kind;
   }
   if (b.allowDiscount !== undefined) out.allowDiscount = parseBoolean(b.allowDiscount, true);
   if (b.sellOnPos !== undefined) out.sellOnPos = parseBoolean(b.sellOnPos, true);
@@ -396,6 +413,7 @@ export const bulkImportProducts = async (req, res, next) => {
           sellingPrice,
           vatRate: resolvedVat,
           ...importFlags(r),
+          serialKind: importSerialKind(r.serialKind ?? r.serial_kind ?? r.unitNumber) || "serial",
           reorderLevel: Number(r.reorderLevel ?? r.reorder_level ?? 0),
           description: String(r.description || "").trim(),
         },

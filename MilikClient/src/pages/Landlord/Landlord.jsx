@@ -611,8 +611,8 @@ const Landlords = () => {
         </ListToolbar>
 
         {/* Table */}
-        <div className="flex w-full max-w-none min-h-0 flex-1 flex-col px-2 pb-2">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+        <div className="flex w-full max-w-none min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
             <MilikTable
               columns={[
                 { label: columns[0].label, width: "120px" },

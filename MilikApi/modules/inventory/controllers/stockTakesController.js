@@ -12,7 +12,7 @@ import {
   nextSequenceNumber,
 } from "../services/inventoryScope.js";
 import { postStockEntries, runInvTransaction, getMultiProductBalances, ensureBusinessSeeded } from "../services/stockLedger.js";
-import { cleanSerials, serialsInStock } from "../services/stockSerials.js";
+import { cleanSerials, serialsInStock, normalizeScanned } from "../services/stockSerials.js";
 import { postStockAdjustmentLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { assertOwnedRefs } from "../services/ownership.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
@@ -267,7 +267,7 @@ export const postStockTake = async (req, res, next) => {
       const productIds = take.lines.map((l) => l.product);
       // one after the other: a transaction session can't run operations in parallel
       const levels = await InvStockLevel.find({ business, location, product: { $in: productIds } }).select("product qty").session(txn).lean();
-      const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name costPrice serialized trackStock").session(txn).lean();
+      const products = await InvProduct.find({ _id: { $in: productIds }, business }).select("name sku barcode costPrice serialized serialKind trackStock").session(txn).lean();
       const onHand = new Map(levels.map((l) => [String(l.product), roundQty(l.qty)]));
       const avgCost = new Map(products.map((p) => [String(p._id), Number(p.costPrice) || 0]));
       const serialProducts = new Map(products.filter((p) => p.serialized && p.trackStock !== false).map((p) => [String(p._id), p]));
@@ -294,10 +294,13 @@ export const postStockTake = async (req, res, next) => {
           }
           if (!scanned && counted === now) continue;
           const books = await serialsInStock(business, location, pid, { session: txn });
-          const seen = new Set(scanned || []);
+          // a dual-SIM phone may have been scanned by IMEI 2: compare by the unit's number (IMEI 1)
+          const shelf = scanned ? await normalizeScanned({ business, p: sp, list: scanned, session: txn }) : [];
+          const seen = new Set(shelf);
+          if (seen.size !== shelf.length) throw createError(400, `${sp.name}: one phone was scanned twice (both of its IMEIs?)`);
           const onBooks = new Set(books);
           const missing = books.filter((x) => !seen.has(x));
-          const found = (scanned || []).filter((x) => !onBooks.has(x));
+          const found = shelf.filter((x) => !onBooks.has(x));
           if (missing.length) work.push({ line, diff: -missing.length, serials: missing });
           if (found.length) work.push({ line, diff: found.length, serials: found });
           continue;

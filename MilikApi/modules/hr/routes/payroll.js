@@ -10,6 +10,21 @@ import { postPayrollGLJournals, resolvePayrollAccounts, reversePayrollGLJournals
 import { isSystemAdminUser } from '../../../utils/permissionControl.js';
 import { logAuditEvent } from '../../../utils/auditLogger.js';
 import { enforceDifferentApprover } from '../../../utils/approvalControls.js';
+import {
+  payrollChargesByEmployee, addShortageDeductions, postPayrollShortageRecoveries, reversePayrollShortageRecoveries,
+} from '../../inventory/services/tillShortages.js';
+
+// Till shortages charged to staff and set to come off salary: cleared against the deduction once the run
+// is approved (inventory services/tillShortages.js). Never fails the approval: problems are reported.
+const recoverTillShortages = async (period, companyId, userId) => {
+  try {
+    const { otherDeductionsPayable } = await resolvePayrollAccounts(companyId);
+    const { problems } = await postPayrollShortageRecoveries({ period, companyId, userId, deductionsAccount: otherDeductionsPayable });
+    return problems.length ? ` Till shortages not cleared: ${problems.join('; ')}` : '';
+  } catch (err) {
+    return ` Till shortages not cleared: ${err.message}`;
+  }
+};
 
 const router = express.Router();
 router.use(verifyUser, requireCompanyModule('hr'));
@@ -199,8 +214,9 @@ router.post('/periods/:id/run', verifyUser, can('run'), async (req, res) => {
     // Delete existing Draft payslips for this period
     await HRPayslip.deleteMany({ payrollPeriod: period._id, status: 'Draft' });
 
-    // Build and insert payslips
-    const payslipDocs = employees.map((emp) => buildPayslip(emp, period._id, companyId, userId, cfg));
+    // Build and insert payslips (with any till shortage the employee is paying back from salary)
+    const shortages = await payrollChargesByEmployee(companyId, { periodId: period._id });
+    const payslipDocs = employees.map((emp) => addShortageDeductions(buildPayslip(emp, period._id, companyId, userId, cfg), shortages.get(String(emp._id))));
     if (payslipDocs.length > 0) {
       await HRPayslip.insertMany(payslipDocs, { ordered: false });
     }
@@ -263,9 +279,10 @@ router.patch('/periods/:id/approve', verifyUser, can('approve'), async (req, res
       period.glPostedAt  = new Date();
       period.glError     = '';
       await period.save();
-      const msg = alreadyPosted
+      const shortageNote = await recoverTillShortages(period, companyId, userId);
+      const msg = (alreadyPosted
         ? `Payroll period approved (GL was already posted — ${entryCount} entries)`
-        : `Payroll period approved and ${entryCount} GL entries posted`;
+        : `Payroll period approved and ${entryCount} GL entries posted`) + shortageNote;
 
       logAuditEvent({
         req, company: companyId, actor: { id: userId },
@@ -312,10 +329,11 @@ router.patch('/periods/:id/resync-gl', verifyUser, can('approve'), async (req, r
     period.glPostedAt = new Date();
     period.glError    = '';
     await period.save();
+    const shortageNote = await recoverTillShortages(period, companyId, userId);
 
-    const msg = alreadyPosted
+    const msg = (alreadyPosted
       ? `GL already posted — ${entryCount} entries found (no duplicates created)`
-      : `GL resync complete — ${entryCount} entries posted`;
+      : `GL resync complete — ${entryCount} entries posted`) + shortageNote;
     res.json({ message: msg, period });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
@@ -388,6 +406,13 @@ router.patch('/periods/:id/reverse', verifyUser, can('reverse'), async (req, res
       } catch (glErr) {
         return res.status(500).json({ message: `GL reversal failed: ${glErr.message}. Period not reversed.` });
       }
+    }
+
+    // What the run took back on till shortages is owed again
+    try {
+      await reversePayrollShortageRecoveries({ period, companyId, userId });
+    } catch (shortErr) {
+      return res.status(500).json({ message: `Payroll GL reversed, but its till shortage deductions could not be undone: ${shortErr.message}. Try the reversal again.` });
     }
 
     // Reverse all payslips

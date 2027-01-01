@@ -35,6 +35,9 @@ export const APPROVAL_ACTIONS = Object.freeze({
   void:     { resource: "pos-terminal", action: "void",     label: "Void sale" },
   refund:   { resource: "pos-terminal", action: "refund",   label: "Refund" },
   cashout:  { resource: "pos-sessions", action: "cashout",  label: "Cash out" },
+  credit:      { resource: "pos-terminal", action: "credit", label: "Credit sale" },
+  creditLimit: { resource: "pos-credit",   action: "limit",  label: "Going over the credit limit" },
+  cashDiff:    { resource: "pos-sessions", action: "variance", label: "Closing with a cash difference" },
 });
 export const CASHIER_RIGHT = Object.freeze({ resource: "pos-terminal", action: "sell" });
 
@@ -237,7 +240,16 @@ const readClaims = (token, typ) => {
   }
 };
 
-const approvalTokenOf = (req) => req.body?.approvalToken || req.headers?.["x-pos-approval"] || null;
+// One sale can need several approvals (a price change and a credit sale): the till then sends them all
+// as approvalTokens { action: token }. A single approvalToken (older tills) still works for one.
+const approvalTokenOf = (req, action) => {
+  const many = req.body?.approvalTokens;
+  if (many && typeof many === "object") return typeof many[action] === "string" ? many[action] : null;
+  return req.body?.approvalToken || req.headers?.["x-pos-approval"] || null;
+};
+/** Did the till send an approval for `action` (not yet checked)? Lets a controller ask for every missing
+ *  approval before spending any of them. */
+export const hasApprovalToken = (req, action) => Boolean(approvalTokenOf(req, action));
 const cashierTokenOf = (req) => req.body?.cashierToken || req.headers?.["x-pos-cashier"] || null;
 
 /**
@@ -272,7 +284,7 @@ export const actingSubject = async (req) => (await readCashier(req))?.subject ||
 export const consumeApproval = async (req, action, { target = "" } = {}) => {
   req.posApprovals ||= {};
   if (req.posApprovals[action] !== undefined) return req.posApprovals[action];
-  const token = approvalTokenOf(req);
+  const token = approvalTokenOf(req, action);
   if (!token) return null;
   const spec = APPROVAL_ACTIONS[action];
   if (!spec) throw createError(400, "Unknown approval");

@@ -4,6 +4,7 @@ import { ReactNode } from 'react';
 import { View, Text, Pressable, Switch, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import PosSheet, { Chip } from './PosSheet';
+import CreditCustomerHint from './CreditCustomerHint';
 import { Button, FieldRow, TextField, theme, tones } from '../milik';
 import {
   changeDue, cleanPinInput, kes, payTotalOf, quickCash, type PayMethod, type PaymentLine,
@@ -31,6 +32,8 @@ export default function CheckoutSheet({
   const setPay = (i: number, patch: Partial<PaymentLine>) => setForm({ payments: payments.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   const allocated = r2(grandTotal - payTotal);
   const cashOnly = payments.length === 1 && payments[0].method === 'cash';
+  const onCredit = payments.some((p) => p.method === 'credit');
+  const creditAmount = r2(payments.reduce((t, p) => t + (p.method === 'credit' ? Number(p.amount || 0) : 0), 0));
 
   return (
     <PosSheet
@@ -52,8 +55,16 @@ export default function CheckoutSheet({
     >
       <FieldRow>
         <TextField label="Customer name" value={form.customerName} onChangeText={(v) => setForm({ customerName: v })} />
-        <TextField label="Phone" value={form.customerPhone} onChangeText={(v) => setForm({ customerPhone: v })} keyboardType="phone-pad" />
+        <TextField label={onCredit ? 'Phone *' : 'Phone'} value={form.customerPhone} onChangeText={(v) => setForm({ customerPhone: v })} keyboardType="phone-pad" />
       </FieldRow>
+      {onCredit ? (
+        <CreditCustomerHint
+          name={form.customerName}
+          phone={form.customerPhone}
+          creditAmount={creditAmount}
+          onPick={(n, p) => setForm({ customerName: n, customerPhone: p || '' })}
+        />
+      ) : null}
       {showPin ? (
         <TextField
           label="Customer KRA PIN"

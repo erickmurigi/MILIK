@@ -5,10 +5,10 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
 import PosSheet, { Chip, MoneyRow } from './PosSheet';
-import { Button, Notice, TextField, theme, tones } from '../milik';
+import { Button, Notice, TextField, theme, tones, milikAlert } from '../milik';
 import { posApi } from '../../services/posApi';
 import {
-  COINS, NOTES, cashCountTotal, kes, varianceLabel, type CashCount, type XRead,
+  CASH_DIFF_REASONS, COINS, NOTES, cashCountTotal, kes, varianceLabel, type CashCount, type CloseStep, type XRead,
 } from '../../utils/pos';
 import { fmtDateTime } from '../../utils/pmsFormat';
 
@@ -157,18 +157,32 @@ function CountRow({ denom, value, onChange }: { denom: number; value?: string | 
   );
 }
 
-export function CloseShiftSheet({ visible, sessionNumber, tillName, branchName, onClose, onConfirm }: {
-  visible: boolean; sessionNumber?: string; tillName?: string; branchName?: string; onClose: () => void;
-  onConfirm: (f: { byTotal: boolean; total: string; count: CashCount; notes: string }) => Promise<void>;
+/* A count off by more than the company's allowed gap: the parent moves `step` to "recount" (count again
+   from nothing) and then "reason" (say why; a manager approves), as the server asks. */
+export function CloseShiftSheet({ visible, sessionNumber, tillName, branchName, step, onRecount, onClose, onConfirm, overlay }: {
+  visible: boolean; sessionNumber?: string; tillName?: string; branchName?: string; step: CloseStep; onRecount: () => void; onClose: () => void;
+  onConfirm: (f: { byTotal: boolean; total: string; count: CashCount; notes: string; stage: CloseStep['stage']; reason: string; reasonNote: string }) => Promise<void>;
+  overlay?: ReactNode;
 }) {
   const [count, setCount] = useState<CashCount>({});
   const [byTotal, setByTotal] = useState(false);
   const [total, setTotal] = useState('');
   const [notes, setNotes] = useState('');
+  const [reason, setReason] = useState('');
+  const [reasonNote, setReasonNote] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (d: number, v: string) => setCount((p) => ({ ...p, [d]: v }));
   const counted = byTotal ? Number(total || 0) : cashCountTotal(count);
-  const confirm = async () => { setBusy(true); try { await onConfirm({ byTotal, total, count, notes }); } finally { setBusy(false); } };
+  // a recount starts from nothing, so the first figure can't just be typed back in
+  useEffect(() => { if (step.stage === 'recount') { setCount({}); setTotal(''); } }, [step.stage, step.message]);
+  const giving = step.stage === 'reason';
+  const confirm = async () => {
+    if (giving && !reason) { milikAlert('Reason needed', 'Choose why the count is off'); return; }
+    if (giving && reason === 'other' && !reasonNote.trim()) { milikAlert('Reason needed', 'Say what happened'); return; }
+    setBusy(true);
+    try { await onConfirm({ byTotal, total, count, notes, stage: step.stage, reason, reasonNote }); } finally { setBusy(false); }
+  };
+  const title = busy ? 'Closing…' : giving ? 'Close with this reason' : `${step.stage === 'recount' ? 'Recount: close' : 'Close'} with ${kes(counted)}`;
 
   return (
     <PosSheet
@@ -177,9 +191,27 @@ export function CloseShiftSheet({ visible, sessionNumber, tillName, branchName, 
       subtitle={`${tillName || ''}${branchName ? ` · ${branchName}` : ''} — count every note and coin in the drawer, float included. The till's figure is shown after you close.`}
       onClose={onClose}
       tall
-      footer={<Button title={busy ? 'Closing…' : `Close with ${kes(counted)}`} variant="danger" flex loading={busy} onPress={confirm} />}
+      overlay={overlay}
+      footer={<Button title={title} variant="danger" flex loading={busy} onPress={confirm} />}
     >
-      {byTotal ? (
+      {step.stage === 'recount' && step.message ? <Notice tone="warning" text={step.message} /> : null}
+      {giving ? (
+        <View style={{ gap: space.sm }}>
+          <Notice tone="danger" text={step.message || 'The count is still off.'} />
+          <View style={s.countedBar}>
+            <Text style={s.countedLbl}>CASH COUNTED</Text>
+            <Text style={s.countedVal}>{kes(counted)}</Text>
+          </View>
+          <View style={{ flexDirection: 'row' }}><Chip label="Count again" onPress={onRecount} /></View>
+          <Text style={theme.type.overline}>WHY IS IT OFF?</Text>
+          <View style={s.reasons}>
+            {CASH_DIFF_REASONS.filter((r) => step.short || !r.shortOnly).map((r) => (
+              <Chip key={r.value} label={r.label} active={reason === r.value} onPress={() => setReason(r.value)} />
+            ))}
+          </View>
+          <TextField label="What happened" hint={reason === 'other' ? 'needed' : 'optional'} value={reasonNote} onChangeText={setReasonNote} placeholder="e.g. Paid the cleaner KES 200 from the drawer" maxLength={500} />
+        </View>
+      ) : byTotal ? (
         <TextField label="Cash counted in drawer" prefix="KES" value={total} onChangeText={(v) => setTotal(v.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" autoFocus />
       ) : (
         <View style={s.countCols}>
@@ -193,15 +225,17 @@ export function CloseShiftSheet({ visible, sessionNumber, tillName, branchName, 
           </View>
         </View>
       )}
-      {!byTotal ? (
+      {!byTotal && !giving ? (
         <View style={s.countedBar}>
           <Text style={s.countedLbl}>CASH COUNTED</Text>
           <Text style={s.countedVal}>{kes(counted)}</Text>
         </View>
       ) : null}
-      <View style={{ flexDirection: 'row' }}>
-        <Chip label={byTotal ? 'Count note by note instead' : 'Type one total instead'} onPress={() => setByTotal((v) => !v)} />
-      </View>
+      {!giving ? (
+        <View style={{ flexDirection: 'row' }}>
+          <Chip label={byTotal ? 'Count note by note instead' : 'Type one total instead'} onPress={() => setByTotal((v) => !v)} />
+        </View>
+      ) : null}
       <TextField label="Closing note" hint="optional" value={notes} onChangeText={setNotes} placeholder="e.g. 1,000 note torn, kept aside" />
       <Notice tone="danger" text="Once closed, no further sales can be posted until a new shift is opened on this till." />
     </PosSheet>
@@ -238,6 +272,7 @@ const s = StyleSheet.create({
   radioOn:    { borderColor: color.primary, backgroundColor: color.primary },
   accTxt:     { flex: 1, fontSize: 13.5, color: color.text },
   countCols:  { flexDirection: 'row', gap: space.md },
+  reasons:    { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   countRow:   { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.divider },
   denom:      { width: 44, textAlign: 'right', fontSize: 13.5, fontWeight: '800', color: color.text, fontVariant: ['tabular-nums'] },
   times:      { color: color.textFaint },

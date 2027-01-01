@@ -147,7 +147,7 @@ export const getXRead = async (req, res, next) => {
     const nameOf = new Map(people.map((u) => [String(u._id),
       [u.surname, u.otherNames].filter(Boolean).join(" ").trim() || u.name || u.username || "Staff"]));
     const byCashier = t.byCashier
-      .map((r) => ({ ...r, name: r.cashier ? nameOf.get(r.cashier) || "Staff" : "Not recorded" }))
+      .map((r) => ({ ...r, name: r.cashier ? nameOf.get(r.cashier) || "Staff" : r.label || "Not recorded" }))
       .sort((a, b) => b.totalSales - a.totalSales);
     if (!showExpected) {
       return res.json({

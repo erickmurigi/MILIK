@@ -2741,22 +2741,24 @@ export const downloadProductsTemplate = () => {
     ["4. Item Type: Stock, Batch, Serial or Service. Defaults to Stock."],
     ["   Stock = counted by quantity. Batch = batch numbers and expiry dates."],
     ["   Serial = one serial / IMEI number per unit (phones, laptops). Service = no stock (delivery, labour)."],
-    ["5. Delete these instruction rows before saving if you prefer, they are ignored."],
+    ["5. Unit Number (Serial items only): Serial, IMEI or Dual IMEI. Defaults to Serial."],
+    ["   IMEI = single-SIM phones (15 digits, checked). Dual IMEI = dual-SIM phones: IMEI 1 and IMEI 2 per phone."],
+    ["6. Delete these instruction rows before saving if you prefer, they are ignored."],
   ];
   const wsInstr = XLSX.utils.aoa_to_sheet(instructions);
   wsInstr["!cols"] = [{ wch: 70 }];
   XLSX.utils.book_append_sheet(wb, wsInstr, "Instructions");
 
   // Data sheet
-  const headers = [["Name *", "SKU", "Barcode", "Category", "Unit of Measure", "Cost Price", "Selling Price *", "VAT Rate (0/8/16)", "Item Type (Stock/Batch/Serial/Service)", "Reorder Level", "Description"]];
+  const headers = [["Name *", "SKU", "Barcode", "Category", "Unit of Measure", "Cost Price", "Selling Price *", "VAT Rate (0/8/16)", "Item Type (Stock/Batch/Serial/Service)", "Unit Number (Serial/IMEI/Dual IMEI)", "Reorder Level", "Description"]];
   const sample = [
-    ["Monster Energy Drink", "MNSTR-500", "4533235465784", "Beverages", "pcs", "200", "400", "16", "Stock", "10", "500ml can"],
-    ["Samsung Galaxy A15", "SAM-GA15", "", "Smartphones", "pcs", "25000", "32800", "16", "Serial", "2", ""],
-    ["Bottled Water 500ml", "", "", "Beverages", "pcs", "30", "50", "0", "Stock", "50", ""],
-    ["Delivery", "DLV", "", "Services", "trip", "0", "300", "16", "Service", "0", "Delivery to the customer"],
+    ["Monster Energy Drink", "MNSTR-500", "4533235465784", "Beverages", "pcs", "200", "400", "16", "Stock", "", "10", "500ml can"],
+    ["Samsung Galaxy A15", "SAM-GA15", "", "Smartphones", "pcs", "25000", "32800", "16", "Serial", "Dual IMEI", "2", ""],
+    ["Bottled Water 500ml", "", "", "Beverages", "pcs", "30", "50", "0", "Stock", "", "50", ""],
+    ["Delivery", "DLV", "", "Services", "trip", "0", "300", "16", "Service", "", "0", "Delivery to the customer"],
   ];
   const wsData = XLSX.utils.aoa_to_sheet([...headers, ...sample]);
-  wsData["!cols"] = [22,14,18,16,16,12,16,18,30,14,30].map((w) => ({ wch: w }));
+  wsData["!cols"] = [22,14,18,16,16,12,16,18,30,30,14,30].map((w) => ({ wch: w }));
   // Style header row green
   const range = XLSX.utils.decode_range(wsData["!ref"]);
   for (let c = range.s.c; c <= range.e.c; c++) {
@@ -2815,6 +2817,10 @@ export const parseProductsExcel = (file) =>
           const trackStockRaw = (row["Track Stock (TRUE/FALSE)"] || row["Track Stock"] || row["trackStock"] || "TRUE").toString().toUpperCase();
           const serializedRaw = (row["Serialized (TRUE/FALSE)"] || row["Serialized"] || row["serialized"] || "FALSE").toString().toUpperCase();
           const itemType = typeRaw || (trackStockRaw === "FALSE" ? "service" : serializedRaw === "TRUE" ? "serial" : "stock");
+          // Unit Number column (Serial / IMEI / Dual IMEI), serial items only
+          const kindRaw = (row["Unit Number (Serial/IMEI/Dual IMEI)"] || row["Unit Number"] || row["serialKind"] || "").toString().trim().toLowerCase().replace(/[\s-]+/g, "_");
+          const serialKind = kindRaw === "imei" ? "imei" : ["dual_imei", "dual", "two_imeis", "dual_sim"].includes(kindRaw) ? "dual_imei" : "serial";
+          if (kindRaw && !["serial", "serial_number", "imei", "dual_imei", "dual", "two_imeis", "dual_sim"].includes(kindRaw)) { errors.push({ row: rowNum, name, errors: ["Unit Number must be Serial, IMEI or Dual IMEI"] }); return; }
 
           valid.push({
             name,
@@ -2826,6 +2832,7 @@ export const parseProductsExcel = (file) =>
             sellingPrice,
             vatRate,
             itemType,
+            serialKind,
             reorderLevel: parseInt(row["Reorder Level"] || row["reorderLevel"] || "0", 10) || 0,
             description: (row["Description"] || row["description"] || "").toString().trim(),
           });

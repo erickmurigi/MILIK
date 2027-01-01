@@ -13,12 +13,17 @@ import {
 import { nextSequenceNumber } from "../../../utils/sequenceService.js";
 import { logAuditEvent } from "../../../utils/auditLogger.js";
 import { round2 } from "../../../utils/math.js";
-import { tallyCashCount } from "../services/posBlindClose.js";
+import { tallyCashCount, canSeeExpectedCash } from "../services/posBlindClose.js";
+import InvPOSSettings from "../models/InvPOSSettings.js";
+import {
+  allowedGapOf, beyondGap, cleanVarianceReason, countOffError, reasonNeededError, alertCashDifference, VARIANCE_REASONS,
+} from "../services/tillShortages.js";
 import { assertBranch } from "../services/posBranches.js";
-import { readCashier } from "../services/posPins.js";
+import { readCashier, subjectCan, hasApprovalToken, consumeApproval, personName } from "../services/posPins.js";
 import { runInvTransaction } from "../services/stockLedger.js";
 import { postSessionVarianceLedger, refreshInvBalances } from "../services/inventoryAccountingService.js";
 import { dayStart } from "../services/inventoryScope.js";
+import { builtInAdminLabel, fillActor, SESSION_ACTORS } from "../services/posActor.js";
 
 // A shift still open from an earlier day (EAT) was forgotten: nobody counted the drawer at closing time.
 // Its sales keep piling into yesterday's shift, so it's flagged everywhere until a manager closes it.
@@ -89,6 +94,7 @@ export const listSessions = async (req, res, next) => {
     }
     const summary = { open: agg?.open || 0, leftOpen: agg?.leftOpen || 0, variance: round2(agg?.variance || 0), sales: round2((agg?.sales || 0) + liveSales) };
 
+    sessions.forEach((s) => fillActor(s, SESSION_ACTORS));
     res.json({ success: true, data: sessions, total, page, pages: Math.ceil(total / limit), summary });
   } catch (err) { next(err); }
 };
@@ -103,7 +109,7 @@ export const getSession = async (req, res, next) => {
       .populate("closedBy", "name username")
       .lean();
     if (!session) throw createError(404, "Session not found");
-    res.json({ success: true, data: session });
+    res.json({ success: true, data: fillActor(session, SESSION_ACTORS) });
   } catch (err) { next(err); }
 };
 
@@ -128,6 +134,7 @@ export const getActiveSession = async (req, res, next) => {
       .populate("openedBy", "name username surname otherNames")
       .lean();
     if (session) session.leftOpen = isLeftOpen(session, todayStartEAT());
+    fillActor(session, SESSION_ACTORS);
 
     res.json({ success: true, data: session || null });
   } catch (err) { next(err); }
@@ -178,6 +185,7 @@ export const openSession = async (req, res, next) => {
       sessionNumber,
       openingFloat:  float,
       openedBy:      userId,
+      ...(builtInAdminLabel(req) ? { openedByName: builtInAdminLabel(req) } : {}),
       openedAt:      new Date(),
       notes:         notes ? String(notes).trim() : "",
     });
@@ -204,7 +212,7 @@ export const openSession = async (req, res, next) => {
       .populate("openedBy", "name username")
       .lean();
 
-    res.status(201).json({ success: true, data: populated });
+    res.status(201).json({ success: true, data: fillActor(populated, SESSION_ACTORS) });
   } catch (err) { next(err); }
 };
 
@@ -212,7 +220,9 @@ export const closeSession = async (req, res, next) => {
   try {
     const business = resolveActiveBusinessId(req);
     // who closed it: the PIN cashier at the till when one is signed in, else the signed-in account
-    const userId   = (await readCashier(req))?.userId || currentUserId(req);
+    const closer   = await readCashier(req);
+    const userId   = closer?.userId || currentUserId(req);
+    const closerLabel = builtInAdminLabel(req, closer);
     const target   = await POSSession.findOne({ _id: req.params.id, business }).select("location").lean();
     if (target) await assertBranch(req, business, target.location);
     // A note-and-coin count, when given, is the closing figure; otherwise the single amount typed in.
@@ -220,13 +230,48 @@ export const closeSession = async (req, res, next) => {
     const closingFloat = counted ? counted.total : round2(Number(req.body.closingFloat ?? 0));
     if (!Number.isFinite(closingFloat) || closingFloat < 0) throw createError(400, "Counted cash cannot be negative");
 
+    // Cash difference beyond the allowed gap (services/tillShortages.js): count again, then a reason and an
+    // approval. Checked on the open shift before anything is claimed, so a refusal changes nothing but the
+    // record of counts, and an approval is spent only on a close that goes ahead.
+    const settings = await InvPOSSettings.findOne({ business }).select("cashDiffAllowed").lean();
+    const allowed = allowedGapOf(settings);
+    let diff = null; // { reason, note, approvedBy, approvedByName } when beyond the gap
+    const openShift = await POSSession.findOne({ _id: req.params.id, business, status: "open" }).select("business sessionNumber openedAt openingFloat countAttempts").lean();
+    if (openShift) {
+      const preview = round2(closingFloat - (await computeSessionTotals(openShift)).expectedCash);
+      if (beyondGap(preview, allowed)) {
+        const short = preview < 0;
+        const seesExpected = await canSeeExpectedCash(req, business);
+        const gapText = seesExpected ? ` (${short ? "short" : "over"} by KES ${Math.abs(preview).toFixed(2)})` : "";
+        if (req.body.recount !== true || !(openShift.countAttempts || []).length) {
+          await POSSession.updateOne({ _id: openShift._id, business, status: "open" }, { $push: { countAttempts: { total: closingFloat, at: new Date(), by: userId || null } } });
+          throw countOffError(`The count doesn't match the till${gapText}. Count the drawer again, note by note.`);
+        }
+        const reason = cleanVarianceReason(req.body.varianceReason, { short });
+        const note = String(req.body.varianceNote || "").trim().slice(0, 500);
+        if (!reason) throw reasonNeededError(`Still ${short ? "short" : "over"}${gapText}. Say why, and a manager must approve.`, short);
+        if (reason === "other" && !note) throw createError(400, "Say what happened");
+        const acting = closer?.subject || req.user;
+        let approver = null;
+        if (await subjectCan(req, acting, "pos-sessions", "variance")) {
+          approver = { userId: closer?.userId || userId || null, name: closer?.name || closerLabel || personName(req.user) };
+        } else {
+          const askManager = () => Object.assign(createError(403, "Closing with a cash difference needs a manager"), { data: { code: "APPROVAL_REQUIRED", approvalAction: "cashDiff" } });
+          if (!hasApprovalToken(req, "cashDiff")) throw askManager();
+          approver = await consumeApproval(req, "cashDiff", { target: `${openShift.sessionNumber} ${short ? "short" : "over"} KES ${Math.abs(preview).toFixed(2)}` });
+          if (!approver) throw askManager();
+        }
+        diff = { reason, note, approvedBy: approver.userId, approvedByName: approver.name };
+      }
+    }
+
     // One transaction: claim the session (a second click finds it closed), total it, record the
     // closing float and book any cash difference. A sale still in flight writes to this session row,
     // so it either lands before the totals or is refused as "session closed" — never missed.
     const { closed, touched } = await runInvTransaction(async (txn) => {
       const session = await POSSession.findOneAndUpdate(
         { _id: req.params.id, business, status: "open" },
-        { $set: { status: "closed", closedBy: userId || null, closedAt: new Date() } },
+        { $set: { status: "closed", closedBy: userId || null, closedAt: new Date(), ...(closerLabel ? { closedByName: closerLabel } : {}) } },
         { new: true, session: txn }
       );
       if (!session) {
@@ -252,6 +297,18 @@ export const closeSession = async (req, res, next) => {
       session.expectedCash = expectedCash;
       session.cashVariance = round2(closingFloat - expectedCash);
       if (req.body.notes) session.notes = String(req.body.notes).trim();
+      const v = session.cashVariance;
+      session.countAttempts.push({ total: closingFloat, at: new Date(), by: userId || null });
+      session.cashDiffAllowed = allowed;
+      session.hasCashDiff = Math.abs(v) >= 0.01 ? true : undefined;
+      if (diff) {
+        session.varianceReason = diff.reason;
+        session.varianceNote = diff.note;
+        session.varianceApprovedBy = mongoose.isValidObjectId(String(diff.approvedBy || "")) ? diff.approvedBy : null;
+        session.varianceApprovedByName = diff.approvedByName || "";
+      }
+      // a shortage beyond the gap waits for a manager (write off / charge the cashier); within it, the company's loss
+      session.varianceDecision = v <= -0.01 ? (beyondGap(v, allowed) ? "pending" : "written_off") : "";
       await session.save({ session: txn });
 
       if (session.till) {
@@ -286,6 +343,9 @@ export const closeSession = async (req, res, next) => {
       .populate("closedBy", "name username")
       .lean();
 
+    if (beyondGap(closed.cashVariance, allowed)) {
+      alertCashDifference({ business, session: closed, closerName: closer?.name || closerLabel || personName(req.user), closerId: userId });
+    }
     if (Math.abs(closed.cashVariance) > 0.01) {
       logAuditEvent({
         req, company: business, actor: { id: userId },
@@ -295,11 +355,11 @@ export const closeSession = async (req, res, next) => {
         targetType: "POSSession",
         targetId: closed._id,
         targetName: closed.sessionNumber,
-        message: `Till ${closed.cashVariance < 0 ? "shortage" : "overage"} of KES ${Math.abs(closed.cashVariance).toLocaleString()} on session close`,
-        metadata: { expectedCash: closed.expectedCash, closingFloat, cashVariance: closed.cashVariance },
+        message: `Till ${closed.cashVariance < 0 ? "shortage" : "overage"} of KES ${Math.abs(closed.cashVariance).toLocaleString()} on session close${closed.varianceReason ? ` · ${VARIANCE_REASONS[closed.varianceReason]}${closed.varianceNote ? `: ${closed.varianceNote}` : ""} · approved by ${closed.varianceApprovedByName || "—"}` : ""}`,
+        metadata: { expectedCash: closed.expectedCash, closingFloat, cashVariance: closed.cashVariance, allowed, counts: (closed.countAttempts || []).map((c) => c.total), reason: closed.varianceReason || "", approvedBy: closed.varianceApprovedBy || null },
       });
     }
 
-    res.json({ success: true, data: populated });
+    res.json({ success: true, data: fillActor(populated, SESSION_ACTORS) });
   } catch (err) { next(err); }
 };

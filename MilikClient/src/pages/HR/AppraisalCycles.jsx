@@ -176,11 +176,6 @@ export default function AppraisalCycles() {
 
         {/* ── Filter + stat bar ── */}
         <ListToolbar>
-          <span className="shrink-0 text-[9px] font-bold text-slate-600 tabular-nums whitespace-nowrap">{cycles.length} <span className="font-normal text-slate-400">total</span></span>
-          <span className="shrink-0 text-[9px] font-bold text-slate-500 tabular-nums whitespace-nowrap">{nDraft} <span className="font-normal text-slate-400">draft</span></span>
-          <span className="shrink-0 text-[9px] font-bold text-emerald-600 tabular-nums whitespace-nowrap">{nOpen} <span className="font-normal text-slate-400">open</span></span>
-          <span className="shrink-0 text-[9px] font-bold text-rose-500 tabular-nums whitespace-nowrap">{nClosed} <span className="font-normal text-slate-400">closed</span></span>
-          <ListToolbar.Divider />
           <AppSelect value={yearFilter} onChange={(v) => setYearFilter(v ?? "")} options={YEARS.map((y) => ({ value: y, label: String(y) }))} placeholder="All years" clearable compact />
           {STATUS_TABS.map((tab) => (
             <ListToolbar.Button
@@ -197,7 +192,6 @@ export default function AppraisalCycles() {
               Clear
             </ListToolbar.Button>
           )}
-          <span className="ml-auto shrink-0 pl-2 text-[9px] text-slate-400 whitespace-nowrap tabular-nums">{cycles.length} cycle{cycles.length !== 1 ? 's' : ''}</span>
         </ListToolbar>
 
         {/* ── Table ── */}
@@ -268,6 +262,11 @@ export default function AppraisalCycles() {
 
         {/* ── Pagination ── */}
         <PaginationBar
+          stats={[
+            { label: "Draft", value: nDraft },
+            { label: "Open", value: nOpen },
+            { label: "Closed", value: nClosed },
+          ]}
           page={page}
           pages={totalPages}
           total={cycles.length}

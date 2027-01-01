@@ -50,6 +50,9 @@ export const suggestQty = (i) => {
 };
 
 const serialIdsOf = (products) => new Set(products.filter((p) => p.serialized && p.trackStock !== false).map((p) => String(p._id)));
+/** id → { kind, barcode, sku } of the serial-tracked products (what identifies a unit, and the codes that aren't one). */
+const serialInfoOf = (products) => new Map(products.filter((p) => p.serialized && p.trackStock !== false)
+  .map((p) => [String(p._id), { kind: p.serialKind || "serial", barcode: p.barcode || "", sku: p.sku || "" }]));
 
 /** Cash / bank accounts money is paid from (supplier payments, extra costs paid on the spot), as picker options. */
 export const useCashbookOptions = () => {
@@ -122,22 +125,26 @@ export const useStockPickers = () => {
   });
   const locationOptions = useMemo(() => locations.map((l) => ({ value: l._id, label: l.name })), [locations]);
   const serialIds = useMemo(() => serialIdsOf(products), [products]);
+  const serialInfo = useMemo(() => serialInfoOf(products), [products]);
   const trackedOptions = useMemo(() => products.filter((p) => p.trackStock !== false)
     .map((p) => ({ value: p._id, label: p.sku ? `${p.name} · ${p.sku}` : p.name })), [products]);
-  return { locations, products, locationOptions, trackedOptions, serialIds };
+  return { locations, products, locationOptions, trackedOptions, serialIds, serialInfo };
 };
 
 /** Ids of the serial-tracked products (from the shared product cache) — for documents whose lines
  *  don't carry the product's serial switch (purchase orders, transfers, stock takes). */
 export const useSerialProductIds = () => useStockPickers().serialIds;
 
-/** The serials of a product in stock at a location, oldest first (react-query cached per product + location).
- *  pos: use the till's endpoint (cashier-permitted). */
+/** id → { kind: serial | imei | dual_imei, barcode, sku } of the serial-tracked products (same shared cache). */
+export const useSerialProductInfo = () => useStockPickers().serialInfo;
+
+/** The serials of a product in stock at a location, oldest first (react-query cached per product + location)
+ *  → { list: ["SN", …], seconds: { IMEI1: IMEI2 } for dual-SIM phones }. pos: use the till's endpoint (cashier-permitted). */
 export const useInStockSerials = (product, location, { pos = false, enabled = true, cashierToken } = {}) =>
   useQuery({
     queryKey: ["inv-serials-in-stock", pos ? "pos" : "stock", product || "", location || ""],
-    queryFn: ({ signal }) => (pos ? inventoryApi.posSerials : inventoryApi.serialsInStock)({ product, location }, { signal, cashierToken })
-      .then((d) => (Array.isArray(d) ? d : [])),
+    queryFn: ({ signal }) => (pos ? inventoryApi.posSerials : inventoryApi.serialsInStock)({ product, location }, { signal, cashierToken, full: true })
+      .then((d) => ({ list: Array.isArray(d?.data) ? d.data : [], seconds: d?.seconds || null })),
     enabled: enabled && !!product && !!location,
     staleTime: 30_000,
   });

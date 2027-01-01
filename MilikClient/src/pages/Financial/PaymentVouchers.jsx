@@ -1525,11 +1525,6 @@ const PaymentVouchers = () => {
 
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Vouchers: {serverTotal}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Total: KES {stats.total.toLocaleString()}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Paid: KES {stats.paid.toLocaleString()}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Draft: {stats.draft}</span>
-              <ListToolbar.Divider />
               <div className="relative shrink-0">
                 <FaSearch className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] text-slate-400" />
                 <ListToolbar.Input
@@ -1619,6 +1614,11 @@ const PaymentVouchers = () => {
               renderActions={renderVoucherActions}
             />
             <PaginationBar
+              stats={[
+                { label: "Total", value: `KES ${stats.total.toLocaleString()}` },
+                { label: "Paid", value: `KES ${stats.paid.toLocaleString()}` },
+                { label: "Draft", value: stats.draft },
+              ]}
               page={currentPage}
               pages={totalPages}
               total={serverTotal}

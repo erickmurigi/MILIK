@@ -255,7 +255,7 @@ export default function StockTakeScreen() {
         </ActionBar>
       )}
       {scanFor ? (
-        <SerialSheet mode="enter" title={scanFor.productName} subtitle="Scan every unit on the shelf: the units scanned are the count"
+        <SerialSheet mode="enter" title={scanFor.productName} subtitle="Scan every unit on the shelf (one IMEI per phone): the units scanned are the count"
           value={serials[String(scanFor.product)] ?? []} doneLabel="Use count"
           onClose={() => setScanFor(null)}
           onDone={list => { setScanned(String(scanFor.product), list); setScanFor(null); }} />

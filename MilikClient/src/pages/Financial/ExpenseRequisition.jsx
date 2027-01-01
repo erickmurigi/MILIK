@@ -540,13 +540,6 @@ const ExpenseRequisition = () => {
         <div className="mx-auto flex w-full max-w-full min-h-0 flex-1 flex-col gap-2">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden border border-slate-200 bg-white">
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Requisitions: {stats.total}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700" title="Submitted requisitions on this page">Submitted (page): {stats.submitted}</span>
-              {stats.approvedReady > 0 && (
-                <span className="shrink-0 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">Ready to Pay: {stats.approvedReady}</span>
-              )}
-
-              <ListToolbar.Divider />
 
               <div className="relative shrink-0">
                 <FaSearch className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] text-slate-400" />
@@ -621,6 +614,10 @@ const ExpenseRequisition = () => {
               renderActions={renderActions}
             />
             <PaginationBar
+              stats={[
+                { label: "Submitted (page)", value: stats.submitted, title: "Submitted requisitions on this page" },
+                stats.approvedReady > 0 && { label: "Ready to pay", value: stats.approvedReady, tone: "warn" },
+              ]}
               page={currentPage}
               pages={totalPages}
               total={serverTotal}

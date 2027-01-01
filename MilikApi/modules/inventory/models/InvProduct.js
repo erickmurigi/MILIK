@@ -16,6 +16,9 @@ const invProductSchema = new mongoose.Schema(
     vatType:       { type: String, enum: ["standard", "zero_rated", "exempt"], default: "standard" },
     trackStock:    { type: Boolean, default: true },
     serialized:    { type: Boolean, default: false },   // track individual units by serial/IMEI
+    // serial-tracked only: what identifies a unit — any serial, one IMEI (checked: 15 digits + check digit),
+    // or two IMEIs (dual-SIM phones: IMEI 1 is the unit's number, IMEI 2 is kept on the same unit)
+    serialKind:    { type: String, enum: ["serial", "imei", "dual_imei"], default: "serial" },
     trackBatches:  { type: Boolean, default: false },   // batch numbers + expiry dates (InvBatch); needs trackStock
     reorderLevel:  { type: Number, default: 0, min: 0 },
     reorderQty:    { type: Number, default: 0, min: 0 },     // how many to order when low (0 = Low Stock suggests)

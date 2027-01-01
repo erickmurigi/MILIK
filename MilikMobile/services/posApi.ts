@@ -5,7 +5,7 @@ import { forget, remember } from './memory';
 import { onSettingsStale } from '../utils/settingsSync';
 import {
   listOf, methodsFrom, unwrap,
-  type PayMethod, type PosProduct, type PosSession, type PosSettings, type SaleDoc, type Till, type XRead, type EtimsInfo,
+  type CreditCustomerHit, type PayMethod, type PosProduct, type PosSession, type PosSettings, type SaleDoc, type Till, type XRead, type EtimsInfo,
 } from '../utils/pos';
 
 type Body = Record<string, unknown>;
@@ -40,15 +40,21 @@ export const posApi = {
     catch (e: any) { if (e?.response?.status === 404) return null; throw e; }
   },
 
-  /** serial-tracked product: the units on the shelf at the till's branch, oldest first */
-  serialsInStock: async (product: string, location: string, signal?: AbortSignal): Promise<string[]> =>
-    listOf<string>((await api.get('/pos/sales/serials', { params: { product, location }, signal })).data),
+  /** serial-tracked product: the units on the shelf at the till's branch, oldest first, with IMEI 2 of each
+   *  dual-SIM phone (seconds: { IMEI1: IMEI2 }) so a phone is found by either number */
+  serialsInStock: async (product: string, location: string, signal?: AbortSignal): Promise<{ list: string[]; seconds: Record<string, string> | null }> => {
+    const { data } = await api.get('/pos/sales/serials', { params: { product, location }, signal });
+    return { list: listOf<string>(data), seconds: data?.seconds ?? null };
+  },
   /** a scanned serial / IMEI: which product it is, when it is on the shelf here (null when not) */
   serialLookup: async (serial: string, location: string): Promise<{ serial: string; product: PosProduct } | null> => {
     try { return unwrap<{ serial: string; product: PosProduct }>((await api.get('/pos/sales/serials', { params: { serial, location } })).data) || null; }
     catch (e: any) { if (e?.response?.status === 404) return null; throw e; }
   },
 
+  /** credit customers already known, by name or phone (at least 2 characters), with what each owes */
+  lookupCreditCustomers: async (q: string, signal?: AbortSignal): Promise<CreditCustomerHit[]> =>
+    listOf<CreditCustomerHit>((await api.get('/inventory/credit-customers/lookup', { params: { q }, signal })).data),
   createSale: async (body: Body): Promise<SaleDoc> => unwrap<SaleDoc>((await api.post('/pos/sales', body)).data),
   getSale: async (id: string): Promise<SaleDoc> => unwrap<SaleDoc>((await api.get(`/pos/sales/${id}`)).data),
   listSales: async (params: Body): Promise<SaleDoc[]> => listOf<SaleDoc>((await api.get('/pos/sales', { params })).data),

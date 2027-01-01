@@ -18,7 +18,7 @@ import { DateField } from '../../../../components/ui/DateField';
 import { cleanDecimal, fmtDate, fmtDateTime, fmtKES } from '../../../../utils/pmsFormat';
 import {
   PO_STATUS, PO_VAT_MODES, canCancelPO, canEditPO, canReceivePO, canSendPO, fmtQty, invError, markSentBody, termsText,
-  nameOf, outstanding, poCostLabel, poLineMoney, poReceiptValue, poSupplierExtras, poVatModeOf, receiveBody, round2, serialCountProblem, serialsText, toNum, userName, type POLine, type PurchaseOrder,
+  nameOf, outstanding, poCostLabel, poLineMoney, poReceiptValue, poSupplierExtras, poVatModeOf, receiveBody, round2, serialCountProblem, serialKindOf, serialsText, toNum, userName, type POLine, type PurchaseOrder,
 } from '../../../../utils/inventory';
 import { milikAlert } from '../../../../components/milik/dialog';
 
@@ -374,9 +374,12 @@ export default function PurchaseOrderDetailScreen() {
         {serialLine ? (() => {
           const l = openLines.find(x => x._id === serialLine);
           const want = toNum(rows[serialLine]?.qty ?? '');
+          const pid = String(l?.product?._id ?? '');
+          const p = prods.rows.find(x => x._id === pid);
           return (
             <SerialSheet mode="enter" title={l?.product?.name ?? 'Serial numbers'} subtitle={`Scan the ${want} unit${want === 1 ? '' : 's'} arriving`}
               value={rows[serialLine]?.serials ?? []} target={want}
+              incoming product={pid || undefined} kind={serialKindOf(p)} codes={{ barcode: p?.barcode, sku: p?.sku }}
               onClose={() => setSerialLine(null)}
               onDone={list => { setRows(r => ({ ...r, [serialLine]: { ...(r[serialLine] ?? { qty: '', cost: '' }), serials: list } })); setSerialLine(null); }} />
           );

@@ -35,6 +35,7 @@ export async function computeSessionTotals(session, txn = null) {
               $sum: { $map: { input: { $filter: { input: "$payments", cond: { $eq: ["$$this.method", "cash"] } } }, in: "$$this.amount" } },
             }, 0] } },
             voidCount: { $sum: { $cond: [{ $eq: ["$status", "voided"] }, 1, 0] } },
+            label: { $max: "$cashierName" }, // "Milik Admin" for the built-in admin (no user record)
           } },
         ],
       },
@@ -85,6 +86,7 @@ export async function computeSessionTotals(session, txn = null) {
       totalSales: round2(r.totalSales),
       cashSales: round2(r.cashSales),
       voidCount: r.voidCount,
+      ...(r.label ? { label: r.label } : {}),
     })),
   };
 }

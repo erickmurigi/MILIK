@@ -144,14 +144,15 @@ const DEFINITIONS = [
   { resource: 'inv-reports',         moduleKey: 'inventory',        actions: ['view', 'export'] },
 
   // ─── Point of Sale ────────────────────────────────────────────────────────
-  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void', 'override', 'refund'] },
-  { resource: 'pos-sessions',        moduleKey: 'inventory',        actions: ['view', 'open', 'close', 'expected', 'cashout'] },
+  { resource: 'pos-terminal',        moduleKey: 'inventory',        actions: ['view', 'sell', 'void', 'override', 'refund', 'credit'] },
+  { resource: 'pos-sessions',        moduleKey: 'inventory',        actions: ['view', 'open', 'close', 'expected', 'cashout', 'variance'] },
   // Staff till PINs (set / reset / remove another person's PIN). Everyone may set their own.
   { resource: 'pos-pins',            moduleKey: 'inventory',        actions: ['manage'] },
   { resource: 'pos-sales',           moduleKey: 'inventory',        actions: ['view', 'export'] },
   { resource: 'pos-reports',         moduleKey: 'inventory',        actions: ['view'] },
   // Credit customers: what they owe for sales put on credit at the till, and taking their payments
-  { resource: 'pos-credit',          moduleKey: 'inventory',        actions: ['view', 'receive', 'void'] },
+  { resource: 'pos-credit',          moduleKey: 'inventory',        actions: ['view', 'receive', 'void', 'limit'] },
+  { resource: 'pos-shortages',       moduleKey: 'inventory',        actions: ['view', 'decide', 'collect'] },
 
   // ─── Communications ───────────────────────────────────────────────────────
   { resource: 'sms',                 moduleKey: null,               actions: ['view', 'send', 'manage'] },

@@ -4,12 +4,38 @@ import { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import MilikLoader from '../../../../components/ui/MilikLoader';
-import { Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ErrorState, theme } from '../../../../components/milik';
-import { getSerialHistory } from '../../../../services/inventoryLookups';
+import { Screen, SummaryHeader, Section, KeyValue, ListRow, RowSeparator, ErrorState, TextField, Button, milikAlert, theme } from '../../../../components/milik';
+import { getSerialHistory, setSecondImei } from '../../../../services/inventoryLookups';
 import { fmtDate, fmtDateTime } from '../../../../utils/pmsFormat';
 import {
-  MOVEMENT_STYLE, SERIAL_STATUS, cleanSerial, invError, nameOf, serialSaleText, userName, type SerialHistory,
+  MOVEMENT_STYLE, SERIAL_STATUS, cleanSerial, invError, isImei, nameOf, serialSaleText, userName, type SerialHistory,
 } from '../../../../utils/inventory';
+
+/** A dual-SIM phone's IMEI 2: added for stock received before the product took two IMEIs, or corrected. */
+function SecondImei({ unit, onSaved }: { unit: SerialHistory; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(unit.serial2 ?? '');
+  const [saving, setSaving] = useState(false);
+  const code = cleanSerial(value);
+  const why = !code ? '' : !isImei(code) ? (/^\d{15}$/.test(code) ? 'Wrong check digit' : 'An IMEI is 15 digits') : code === unit.serial ? 'Same as IMEI 1' : '';
+  const save = async () => {
+    if (saving || !code || why || !unit.product?._id) return;
+    setSaving(true);
+    try { await setSecondImei(String(unit.product._id), unit.serial, code); setOpen(false); onSaved(); }
+    catch (e) { milikAlert('Not saved', invError(e, 'Could not save IMEI 2.')); }
+    finally { setSaving(false); }
+  };
+  if (!open) return <Button title={unit.serial2 ? 'Correct IMEI 2' : 'Add IMEI 2'} variant="outline" compact icon="create-outline" onPress={() => setOpen(true)} />;
+  return (
+    <View style={{ gap: 6 }}>
+      <TextField label="IMEI 2" value={value} onChangeText={setValue} placeholder="15 digits" keyboardType="number-pad" maxLength={15} error={why || undefined} />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button title="Cancel" variant="outline" flex onPress={() => setOpen(false)} />
+        <Button title={saving ? 'Saving…' : 'Save'} flex onPress={save} disabled={saving || !code || !!why} />
+      </View>
+    </View>
+  );
+}
 
 export default function SerialHistoryScreen() {
   const { serial: raw } = useLocalSearchParams<{ serial: string }>();
@@ -52,6 +78,13 @@ export default function SerialHistoryScreen() {
                   { icon: 'receipt-outline', text: u.soldAt ? `Sold ${fmtDate(u.soldAt)}` : null },
                 ]}
               />
+              {u.serial2 || u.product?.serialKind === 'dual_imei' ? (
+                <Section title="IMEIs">
+                  <KeyValue label="IMEI 1" value={u.serial} />
+                  <KeyValue label="IMEI 2" value={u.serial2 || 'Not recorded'} last={u.product?.serialKind !== 'dual_imei'} />
+                  {u.product?.serialKind === 'dual_imei' ? <SecondImei key={u.serial2 ?? ''} unit={u} onSaved={() => load('refresh')} /> : null}
+                </Section>
+              ) : null}
               {sale ? (
                 <Section title="Sale">
                   <KeyValue label="Receipt" value={sale.receiptNumber || '—'} />

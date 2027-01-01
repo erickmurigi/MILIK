@@ -70,6 +70,8 @@ export type SaleLineDoc = {
   qtyReturned?: number; amountReturned?: number; vatReturned?: number;
   /** serial-tracked: the units sold on this line, and those already brought back */
   serials?: string[]; serialsReturned?: string[];
+  /** dual-SIM phones: IMEI 2 of each unit in serials, same order */
+  serials2?: string[];
 };
 
 export type EtimsInfo = {
@@ -278,8 +280,8 @@ export const changeDue = (amountTendered: string, payments: PaymentLine[], grand
 
 /** Why the sale can't be charged yet ('' when it can) — the same checks as the web, in the same order. */
 export const checkoutProblem = (
-  { cartCount, payments, grandTotal, customerName, methods }:
-  { cartCount: number; payments: PaymentLine[]; grandTotal: number; customerName: string; methods: PayMethod[] },
+  { cartCount, payments, grandTotal, customerName, customerPhone = '', methods }:
+  { cartCount: number; payments: PaymentLine[]; grandTotal: number; customerName: string; customerPhone?: string; methods: PayMethod[] },
 ): string => {
   if (!cartCount) return 'Add items to the sale first';
   const payTotal = payTotalOf(payments);
@@ -287,7 +289,9 @@ export const checkoutProblem = (
   const methodOf = (code: string) => methods.find((m) => m.code === code);
   const missing = payments.find((p) => methodOf(p.method)?.requireRef && !String(p.ref || '').trim());
   if (missing) return `Enter the ${methodOf(missing.method)?.refLabel || 'reference'} for ${methodOf(missing.method)?.name || missing.method}`;
-  if (payments.some((p) => p.method === 'credit') && !customerName.trim()) return "A credit sale needs the customer's name";
+  const onCredit = payments.some((p) => p.method === 'credit');
+  if (onCredit && !customerName.trim()) return "A credit sale needs the customer's name";
+  if (onCredit && !normalizePhone(customerPhone)) return "A credit sale needs the customer's phone number";
   return '';
 };
 
@@ -303,7 +307,21 @@ export const outgoingPayments = (payments: PaymentLine[], amountTendered: string
   return out;
 };
 
-export type PinTokens = { cashierToken?: string; approvalToken?: string };
+export type PinTokens = { cashierToken?: string; approvalToken?: string; approvalTokens?: Record<string, string> };
+
+/** A credit customer as the till's lookup returns them (GET /inventory/credit-customers/lookup). */
+export type CreditCustomerHit = {
+  key: string; customerName: string; customerPhone: string; owes: number; openSales: number;
+  creditLimit: number | null; overLimit: boolean; oldestDays: number;
+};
+
+/** The same phone however it was typed (MilikApi services/posCredit.js normalizePhone): 07… / 01…, or '' when too short. */
+export const normalizePhone = (phone: string): string => {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.startsWith('254') && d.length === 12) d = `0${d.slice(3)}`;
+  else if (d.length === 9 && /^[17]/.test(d)) d = `0${d}`;
+  return d.length >= 9 ? d : '';
+};
 
 /** POST /pos/sales — the same body as the web's createSale. */
 export const saleBody = (f: {
@@ -322,9 +340,10 @@ export const saleBody = (f: {
 });
 
 /** cashierToken / approvalToken go in the body (the web does the same); undefined ones are left out. */
-export const withTokens = ({ cashierToken, approvalToken }: PinTokens) => ({
+export const withTokens = ({ cashierToken, approvalToken, approvalTokens }: PinTokens) => ({
   ...(cashierToken ? { cashierToken } : {}),
   ...(approvalToken ? { approvalToken } : {}),
+  ...(approvalTokens && Object.keys(approvalTokens).length ? { approvalTokens } : {}),
 });
 
 /** A KRA PIN as typed: capitals, at most 11 characters. */
@@ -332,7 +351,7 @@ export const cleanPinInput = (v: string) => v.toUpperCase().slice(0, 11);
 
 /* ── Till PINs and manager approval (web components/pos) ─────────────────── */
 
-type ApiErr = { response?: { status?: number; data?: { code?: string; approvalAction?: string; message?: string } }; message?: string } | null | undefined;
+type ApiErr = { response?: { status?: number; data?: { code?: string; approvalAction?: string; message?: string; direction?: string } }; message?: string } | null | undefined;
 
 /** Server said a manager must approve: the approval action ("override" | "void" | "refund" | "cashout") or null. */
 export const approvalNeeded = (err: unknown): string | null => {
@@ -349,6 +368,9 @@ export const APPROVAL_LABELS: Record<string, string> = {
   void: 'Void sale',
   refund: 'Refund',
   cashout: 'Cash out',
+  credit: 'Credit sale',
+  creditLimit: 'Going over the credit limit',
+  cashDiff: 'Closing with a cash difference',
 };
 
 export type CashierSignIn = { token: string; userId?: string; name?: string; expiresAt: number };
@@ -382,10 +404,32 @@ export const cashCountTotal = (count: CashCount | null | undefined) =>
   Math.round(cashCountRows(count).reduce((s, r) => s + r.denom * r.qty, 0) * 100) / 100;
 
 /** POST /pos/sessions/:id/close — the note-and-coin rows, or one typed total. */
-export const closeBody = (f: { byTotal: boolean; total: string; count: CashCount; notes?: string }) => ({
+export type CloseStage = 'count' | 'recount' | 'reason';
+export type CloseStep = { stage: CloseStage; message?: string; short?: boolean };
+
+export const closeBody = (f: { byTotal: boolean; total: string; count: CashCount; notes?: string; stage?: CloseStage; reason?: string; reasonNote?: string }) => ({
   ...(f.byTotal ? { closingFloat: Number(f.total || 0) } : { cashCount: cashCountRows(f.count) }),
   ...(f.notes?.trim() ? { notes: f.notes.trim() } : {}),
+  ...(f.stage && f.stage !== 'count' ? { recount: true } : {}),
+  ...(f.stage === 'reason' ? { varianceReason: f.reason || '', varianceNote: (f.reasonNote || '').trim() } : {}),
 });
+
+/** Closing a shift off by more than the allowed gap (MilikApi services/tillShortages.js): what to do next, or null. */
+export const closeStepFromError = (err: unknown): CloseStep | null => {
+  const d = (err as ApiErr)?.response?.data;
+  if (d?.code === 'CASH_COUNT_OFF') return { stage: 'recount', message: d.message };
+  if (d?.code === 'CASH_DIFF_REASON') return { stage: 'reason', message: d.message, short: d.direction !== 'over' };
+  return null;
+};
+
+// why a till count is off; "Cash missing" only when short (web posPinUtils CASH_DIFF_REASONS)
+export const CASH_DIFF_REASONS: { value: string; label: string; shortOnly?: boolean }[] = [
+  { value: 'miscount', label: 'Counting mistake' },
+  { value: 'wrong_change', label: 'Wrong change given' },
+  { value: 'unrecorded_movement', label: 'Cash in / out not recorded' },
+  { value: 'missing_cash', label: 'Cash missing', shortOnly: true },
+  { value: 'other', label: 'Other' },
+];
 
 export const varianceLabel = (v: number): { label: string; tone: 'success' | 'danger' | 'warning' } =>
   Math.abs(v) < 0.01 ? { label: 'Balanced', tone: 'success' } : v < 0 ? { label: 'Short', tone: 'danger' } : { label: 'Over', tone: 'warning' };

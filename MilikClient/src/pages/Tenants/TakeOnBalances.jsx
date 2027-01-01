@@ -989,23 +989,21 @@ const TakeOnBalances = () => {
     const meta = getTakeOnStatusMeta(row);
     return (
       <>
-        <td className="px-3 py-1.5 border-r border-gray-100">
-          <div className="font-semibold text-slate-900">{getTenantDisplayName(row.tenant)}</div>
+        <td className="truncate px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900" title={getTenantDisplayName(row.tenant)}>{getTenantDisplayName(row.tenant)}</td>
+        <td className="truncate px-3 py-1.5 border-r border-gray-100 text-slate-700" title={`${getRowPropertyName(row)} · ${getUnitDisplay(row.unit)}`}>
+          {getRowPropertyName(row)}<span className="ml-1.5 font-normal text-slate-500">· {getUnitDisplay(row.unit)}</span>
         </td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getRowPropertyName(row)}</td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getUnitDisplay(row.unit)}</td>
-        <td className="px-3 py-1.5 border-r border-gray-100">
-          <div className="font-semibold text-slate-900">{row.billItemLabel}</div>
-          <div className="text-[10px] text-slate-500">{row.invoiceNumber || "No invoice number"}</div>
+        <td className="truncate px-3 py-1.5 border-r border-gray-100 font-semibold text-slate-900" title={`${row.billItemLabel} · ${row.invoiceNumber || "No invoice number"}`}>
+          {row.billItemLabel}{row.invoiceNumber && <span className="ml-1.5 font-normal text-slate-500">· {row.invoiceNumber}</span>}
         </td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{getTakeOnTypeLabel(row)}</td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right font-semibold text-slate-900">{formatTakeOnSigned(row, row.amount)}</td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right text-slate-700">{formatCurrency(row.allocated)}</td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right">
-          <div className="font-semibold text-slate-900">{formatTakeOnSigned(row, row.balance)}</div>
+        <td className="truncate px-3 py-1.5 border-r border-gray-100 text-slate-700">{getTakeOnTypeLabel(row)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right tabular-nums font-semibold text-slate-900">{formatTakeOnSigned(row, row.amount)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right tabular-nums text-slate-700">{formatCurrency(row.allocated)}</td>
+        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-right tabular-nums font-bold text-slate-900">{formatTakeOnSigned(row, row.balance)}</td>
+        <td className="px-3 py-1 border-r border-gray-100 whitespace-nowrap">
           <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.classes}`}>{meta.label}</span>
         </td>
-        <td className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-slate-700">{fmtDate(row.effectiveDate)}</td>
+        <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">{fmtDate(row.effectiveDate)}</td>
       </>
     );
   }, [getRowPropertyName]);
@@ -1023,10 +1021,10 @@ const TakeOnBalances = () => {
   }, [termTenant, termProperty, termUnit, getRowPropertyName]);
 
   const renderTakeOnActions = useCallback((row) => (
-    <div className="inline-flex flex-wrap justify-end gap-1">
-      <button type="button" onClick={() => setSelectedRow(row)} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50" title="View"><FaEye size={11} /></button>
-      <button type="button" onClick={() => openEditModal(row)} disabled={!row.canEdit} className="h-6 border border-slate-300 bg-white px-1.5 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canEdit ? "Edit" : "Allocated rows cannot be edited"}><FaEdit size={11} /></button>
-      <button type="button" onClick={() => setRowToDelete(row)} disabled={!row.canDelete} className="h-6 border border-slate-300 bg-white px-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40" title={row.canDelete ? "Delete" : "Allocated rows cannot be deleted"}><FaTrash size={11} /></button>
+    <div className="inline-flex flex-nowrap items-center justify-end gap-0.5">
+      <button type="button" onClick={() => setSelectedRow(row)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="View"><FaEye size={12} /></button>
+      <button type="button" onClick={() => openEditModal(row)} disabled={!row.canEdit} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40" title={row.canEdit ? "Edit" : "Allocated rows cannot be edited"}><FaEdit size={12} /></button>
+      <button type="button" onClick={() => setRowToDelete(row)} disabled={!row.canDelete} className="p-1 text-red-600 hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-40" title={row.canDelete ? "Delete" : "Allocated rows cannot be deleted"}><FaTrash size={12} /></button>
     </div>
   ), [openEditModal, setSelectedRow]);
 
@@ -1036,13 +1034,6 @@ const TakeOnBalances = () => {
         <div className="flex h-full min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ListToolbar>
-              <span className="shrink-0 text-[10px] font-bold text-slate-500">Rows <span className="text-slate-900">{filteredRows.length}</span></span>
-              <ListToolbar.Divider />
-              <span className="shrink-0 text-[10px] font-bold text-slate-500">Total <span className="text-slate-900">{formatCurrency(totals.amount)}</span></span>
-              <span className="shrink-0 text-[10px] font-bold text-slate-500">Allocated <span className="text-slate-900">{formatCurrency(totals.allocated)}</span></span>
-              <span className="shrink-0 text-[10px] font-bold text-slate-500">Remaining <span className="text-slate-900">{formatCurrency(totals.balance)}</span></span>
-              <ListToolbar.Divider />
-              <ListToolbar.Divider />
               <ListToolbar.Input width="w-32" value={draftFilters.search} onChange={setFilter("search")} placeholder="Search…" />
               <AppSelect
                 value={draftFilters.propertyId}
@@ -1102,16 +1093,18 @@ const TakeOnBalances = () => {
 
             <MilikTable
               columns={[
-                { label: termTenant, width: "14%" },
-                { label: termProperty, width: "12%" },
-                { label: termUnit, width: "6%" },
-                { label: "Bill Item", width: "16%" },
-                { label: "Type", width: "8%" },
+                { label: termTenant },
+                { label: `${termProperty} / ${termUnit}`, width: "16%" },
+                { label: "Bill Item", width: "14%" },
+                { label: "Type", width: "9%" },
                 { label: "Amount", align: "right", width: "9%" },
                 { label: "Allocated", align: "right", width: "9%" },
-                { label: "Balance", align: "right", width: "12%" },
-                { label: "Effective Date", width: "9%" },
+                { label: "Balance", align: "right", width: "9%" },
+                { label: "Status", width: "8%" },
+                { label: "Effective", width: "8%" },
               ]}
+              tableFixed
+              actionsWidth={96}
               rows={paginatedRows}
               rowKey="_id"
               loading={loading && rows.length === 0}
@@ -1129,6 +1122,11 @@ const TakeOnBalances = () => {
               onPageSizeChange={(n) => { setPageSize(n); setCurrentPage(1); }}
               loading={false}
               label="take-on balance rows"
+              stats={[
+                { label: "Total", value: formatCurrency(totals.amount), title: "Opening balances in this list" },
+                { label: "Allocated", value: formatCurrency(totals.allocated), title: "Already cleared by receipts or allocations" },
+                { label: "Remaining", value: formatCurrency(totals.balance), title: "Still open", tone: totals.balance > 0 ? "warn" : undefined },
+              ]}
             />
           </div>
         </div>

@@ -18,10 +18,12 @@ import {
   FaExpand, FaCompress, FaUndoAlt, FaSms, FaLock,
 } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
-import { inventoryApi, approvalNeeded, cashierPinExpired } from "../../services/inventoryApi";
+import { inventoryApi, approvalNeeded, cashierPinExpired, closeCountProblem } from "../../services/inventoryApi";
 import CashierLock from "../../components/pos/CashierLock";
 import useCashierPin from "../../components/pos/useCashierPin";
 import useManagerApproval from "../../components/pos/useManagerApproval";
+import CreditCustomerPicker from "../../components/pos/CreditCustomerPicker";
+import { normalizePhone, CASH_DIFF_REASONS } from "../../components/pos/posPinUtils";
 import { fmtDateTime } from "../../utils/dates";
 import AppSelect from "../../components/common/AppSelect";
 import MilikLoader from "../../components/common/MilikLoader";
@@ -447,6 +449,10 @@ const POSTerminal = () => {
   const [closeCount,     setCloseCount]     = useState({});
   const [closeByTotal,   setCloseByTotal]   = useState(false);
   const [closingSession, setClosingSession] = useState(false);
+  // a count off by more than the allowed gap: "recount" (count again), then "reason" (say why + manager)
+  const [closeStep,      setCloseStep]      = useState({ stage: "count" });
+  const [closeReason,    setCloseReason]    = useState("");
+  const [closeNote,      setCloseNote]      = useState("");
   const [closeResult,    setCloseResult]    = useState(null); // Z-read of the shift just closed
 
   /* Screen mode + returns + SMS receipts */
@@ -459,22 +465,31 @@ const POSTerminal = () => {
   /* POS settings — whether shelf prices include VAT (shared cache; a settings save refreshes it) */
   const posSettings = usePosSettings({ enabled: Boolean(companyId), staleTime: 60_000 });
 
-  /* Till PINs: who is selling (cashier PIN, when the company turned it on) and manager approvals */
+  /* Till PINs: who is selling (cashier PIN, when the company turned it on) and manager approvals.
+     The built-in Milik admin has no user record, so no PIN: it skips the pad and the server stamps its
+     sales "Milik Admin" (MilikApi services/posActor.js). */
+  const pinsOn = Boolean(posSettings?.cashierPins) && !currentUser?.isSystemAdmin;
   const pin = useCashierPin(companyId, session?.till?._id || session?.till || selectedTill, {
     idleMinutes: posSettings?.pinIdleLockMinutes ?? 5,
-    enabled: Boolean(posSettings?.cashierPins && session),
+    enabled: Boolean(pinsOn && session),
   });
   const { requestApproval, approvalModal } = useManagerApproval();
-  // Send a gated write; if the server says a manager must approve, ask for the PIN and send once more.
+  /* Send a gated write; each time the server says a manager must approve something, ask for that PIN
+     and send again with every approval gathered so far (one sale can need a price change AND a credit
+     approval; the server spends none of them until all are there). `reason` is one text, or one per action. */
   const withApproval = useCallback(async (send, reason) => {
-    try { return await send({ cashierToken: pin.cashierToken || undefined }); }
-    catch (err) {
-      if (cashierPinExpired(err)) { pin.lock(); throw err; }
-      const action = approvalNeeded(err);
-      if (!action) throw err;
-      const approvalToken = await requestApproval(action, reason);
-      if (!approvalToken) throw Object.assign(new Error("cancelled"), { cancelled: true });
-      return send({ cashierToken: pin.cashierToken || undefined, approvalToken });
+    const tokens = {};
+    for (let round = 0; ; round += 1) {
+      try {
+        return await send({ cashierToken: pin.cashierToken || undefined, ...(round ? { approvalTokens: { ...tokens } } : {}) });
+      } catch (err) {
+        if (cashierPinExpired(err)) { pin.lock(); throw err; }
+        const action = approvalNeeded(err);
+        if (!action || tokens[action] || round >= 3) throw err;
+        const token = await requestApproval(action, typeof reason === "object" && reason ? reason[action] : reason);
+        if (!token) throw Object.assign(new Error("cancelled"), { cancelled: true });
+        tokens[action] = token;
+      }
     }
   }, [pin, requestApproval]);
 
@@ -500,6 +515,8 @@ const POSTerminal = () => {
   const totalVat      = priced.totalVat;
   const grandTotal    = priced.grandTotal;
   const payTotal      = round2(payments.reduce((s, p) => s + Number(p.amount || 0), 0));
+  const creditAmount  = round2(payments.reduce((s, p) => s + (p.method === "credit" ? Number(p.amount || 0) : 0), 0));
+  const onCredit      = payments.some((p) => p.method === "credit");
   const change        = round2(Number(amountTendered || payTotal) - grandTotal);
 
   /* Persist the sale being built (see LIVE_CART_KEY) */
@@ -824,17 +841,25 @@ const POSTerminal = () => {
     setCloseFloat("");
     setCloseCount({});
     setCloseByTotal(false);
+    setCloseStep({ stage: "count" });
+    setCloseReason("");
+    setCloseNote("");
     setShowCloseModal(true);
   };
 
   const confirmCloseSession = async () => {
+    const giving = closeStep.stage === "reason";
+    if (giving && !closeReason) { toast.error("Choose why the count is off"); return; }
+    if (giving && closeReason === "other" && !closeNote.trim()) { toast.error("Say what happened"); return; }
     setClosingSession(true);
     try {
       const closedId = session._id;
-      await inventoryApi.closeSession(closedId, {
+      await withApproval((x) => inventoryApi.closeSession(closedId, {
         ...(closeByTotal ? { closingFloat: Number(closeFloat || 0) } : { cashCount: cashCountRows(closeCount) }),
-        cashierToken: pin.cashierToken || undefined,
-      });
+        ...(closeStep.stage !== "count" ? { recount: true } : {}),
+        ...(giving ? { varianceReason: closeReason, varianceNote: closeNote.trim() } : {}),
+        ...x,
+      }), "Close this shift with a cash difference");
       setShowCloseModal(false);
       // now the count is in, show the shift's Z-read: counted vs expected
       inventoryApi.getXRead(closedId).then((r) => setCloseResult(r?.data ?? r)).catch(() => {});
@@ -842,7 +867,19 @@ const POSTerminal = () => {
       setCart(emptyCart());
       toast.success("Session closed");
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to close session");
+      if (err?.cancelled) return;
+      const problem = closeCountProblem(err);
+      const message = err?.response?.data?.message || "";
+      if (problem === "CASH_COUNT_OFF") {
+        // count again from nothing, so the first figure can't just be typed back in
+        setCloseStep({ stage: "recount", message });
+        setCloseCount({});
+        setCloseFloat("");
+      } else if (problem === "CASH_DIFF_REASON") {
+        setCloseStep({ stage: "reason", message, short: err.response.data.direction !== "over" });
+      } else {
+        toast.error(message || "Failed to close session");
+      }
     } finally {
       setClosingSession(false);
     }
@@ -917,8 +954,12 @@ const POSTerminal = () => {
       toast.error(`Enter the ${methodOf(missingRef.method)?.refLabel || "reference"} for ${methodOf(missingRef.method)?.name || missingRef.method}`);
       return;
     }
-    if (payments.some((p) => p.method === "credit") && !customerName.trim()) {
+    if (onCredit && !customerName.trim()) {
       toast.error("A credit sale needs the customer's name");
+      return;
+    }
+    if (onCredit && !normalizePhone(customerPhone)) {
+      toast.error("A credit sale needs the customer's phone number");
       return;
     }
     setSubmitting(true);
@@ -940,7 +981,11 @@ const POSTerminal = () => {
         customerPin,
         notes:          [notes, orderRef ? `Ref: ${orderRef}` : ""].filter(Boolean).join(" | "),
         ...x,
-      }), "Price or discount change on this sale");
+      }), {
+        override:    "Price or discount change on this sale",
+        credit:      `Sell ${kes(creditAmount)} on credit to ${customerName.trim()}`,
+        creditLimit: `${customerName.trim()} goes over their credit limit`,
+      });
       const receipt = sale?.data ?? sale;
       setLastReceipt(receipt);
       setShowReceipt(true);
@@ -949,7 +994,7 @@ const POSTerminal = () => {
       toast.success("Sale posted successfully");
       // the stock on the product cards changed: refresh the grid quietly (cards stay on screen meanwhile)
       queryClient.invalidateQueries({ queryKey: ["pos-grid"] });
-      if (posSettings?.cashierPins && posSettings?.requirePinPerSale) pin.lock();
+      if (pinsOn && posSettings?.requirePinPerSale) pin.lock();
       if (posSettings?.autoReceiptPrint !== false) printReceipt(receipt, company, { locationName, tillName, settings: posSettings });
       if (smsReceiptOn && receipt?.customerPhone) sendSmsReceipt(receipt);
     } catch (err) {
@@ -1350,17 +1395,40 @@ const POSTerminal = () => {
                 <strong>{tillName}</strong> · {locationName} — count every note and coin in the drawer, float included.
                 {" "}The till's figure is shown after you close.
               </p>
-              {closeByTotal ? (
-                <div>
-                  <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Cash counted in drawer</label>
-                  <CurrencyInput value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} autoFocus />
+              {closeStep.stage === "recount" && (
+                <div className="border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">{closeStep.message}</div>
+              )}
+              {closeStep.stage === "reason" ? (
+                <div className="space-y-2">
+                  <div className="border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">{closeStep.message}</div>
+                  <div className="flex items-center justify-between text-xs text-slate-700">
+                    <span>Counted <strong>{kes(closeByTotal ? Number(closeFloat || 0) : cashCountTotal(closeCount))}</strong></span>
+                    <button type="button" onClick={() => { setCloseStep({ stage: "recount", message: "Count the drawer again." }); setCloseCount({}); setCloseFloat(""); }} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">Count again</button>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Why is it off? <span className="text-red-600">*</span></label>
+                    <AppSelect value={closeReason} onChange={(v) => setCloseReason(v ?? "")} options={CASH_DIFF_REASONS.filter((r) => closeStep.short || !r.shortOnly)} placeholder="Choose a reason" compact />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">What happened{closeReason === "other" && <span className="text-red-600"> *</span>}</label>
+                    <TextArea minRows={2} maxLength={500} value={closeNote} onChange={(e) => setCloseNote(e.target.value)} placeholder="e.g. Paid the cleaner KES 200 from the drawer" />
+                  </div>
                 </div>
               ) : (
-                <CashCount value={closeCount} onChange={setCloseCount} />
+                <>
+                  {closeByTotal ? (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-extrabold uppercase tracking-wide text-slate-500">Cash counted in drawer</label>
+                      <CurrencyInput value={closeFloat} onChange={(e) => setCloseFloat(e.target.value)} autoFocus />
+                    </div>
+                  ) : (
+                    <CashCount value={closeCount} onChange={setCloseCount} />
+                  )}
+                  <button type="button" onClick={() => setCloseByTotal((v) => !v)} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">
+                    {closeByTotal ? "Count note by note instead" : "Type one total instead"}
+                  </button>
+                </>
               )}
-              <button type="button" onClick={() => setCloseByTotal((v) => !v)} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">
-                {closeByTotal ? "Count note by note instead" : "Type one total instead"}
-              </button>
               <div className="border border-red-100 bg-red-50 px-3 py-2 text-[11px] text-red-700">
                 Once closed, no further sales can be posted until a new session is opened on this till.
               </div>
@@ -1368,7 +1436,7 @@ const POSTerminal = () => {
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
               <button type="button" onClick={() => setShowCloseModal(false)} className="border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">Cancel</button>
               <button type="button" onClick={confirmCloseSession} disabled={closingSession} className="bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50">
-                {closingSession ? "Closing…" : `Close with ${kes(closeByTotal ? Number(closeFloat || 0) : cashCountTotal(closeCount))}`}
+                {closingSession ? "Closing…" : closeStep.stage === "reason" ? "Close with this reason" : `${closeStep.stage === "recount" ? "Recount: close" : "Close"} with ${kes(closeByTotal ? Number(closeFloat || 0) : cashCountTotal(closeCount))}`}
               </button>
             </div>
           </div>
@@ -1699,9 +1767,17 @@ const POSTerminal = () => {
                   <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Phone</label>
-                  <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Phone{onCredit && <span className="text-red-600"> *</span>}</label>
+                  <input value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} inputMode="tel" className="h-7 w-full border border-slate-300 px-2.5 text-xs outline-none focus:border-[#0B3B2E]" />
                 </div>
+                {onCredit && <div className="col-span-2">
+                  <CreditCustomerPicker
+                    name={customerName}
+                    phone={customerPhone}
+                    creditAmount={creditAmount}
+                    onPick={(n, p) => { setCustomerName(n); setCustomerPhone(p || ""); }}
+                  />
+                </div>}
                 {posSettings?.kraETIMSEnabled && posSettings?.etimsCompany?.enabled && <div className="col-span-2">
                   <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-slate-500">Customer KRA PIN <span className="font-normal normal-case text-slate-400">(optional, for a tax invoice)</span></label>
                   <input value={customerPin} onChange={(e) => setCustomerPin(e.target.value.toUpperCase())} maxLength={11} placeholder="A123456789B" className="h-7 w-full border border-slate-300 px-2.5 text-xs uppercase outline-none focus:border-[#0B3B2E]" />

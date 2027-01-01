@@ -80,6 +80,9 @@ const TILL_RIGHTS = [
   { key: "void", label: "Approve voiding a sale" },
   { key: "refund", label: "Approve refunds" },
   { key: "cashout", label: "Approve taking cash out" },
+  { key: "credit", label: "Sell on credit, and approve others' credit sales" },
+  { key: "creditLimit", label: "Approve going over a credit limit" },
+  { key: "cashDiff", label: "Approve closing a shift with a cash difference" },
 ];
 
 const StaffModal = ({ row, locations, onClose, onSave, onPin, onEditUser }) => {

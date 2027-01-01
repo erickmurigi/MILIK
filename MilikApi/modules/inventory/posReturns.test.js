@@ -150,7 +150,7 @@ describe("customer returns", () => {
     const t = await setup();
     const p = await t.product();
     const session = await t.open();
-    const sale = await t.sell(session, [{ product: String(p._id), qty: 3 }], [{ method: "cash", amount: 200 }, { method: "credit", amount: 100 }], { customerName: "Jane" });
+    const sale = await t.sell(session, [{ product: String(p._id), qty: 3 }], [{ method: "cash", amount: 200 }, { method: "credit", amount: 100 }], { customerName: "Jane", customerPhone: "0712345678" });
     const lineId = sale.lines[0]._id;
     await expect(t.giveBack({ sale: sale._id, lines: [{ saleLine: lineId, qty: 2 }], refunds: [{ method: "credit", amount: 200 }], reason: "x" }))
       .rejects.toThrow(/on credit/);

@@ -24,7 +24,7 @@ const UnitRow = memo(function UnitRow({ item, showProduct, onOpen }: { item: Ser
   return (
     <ListRow
       overline={showProduct ? item.product?.name || undefined : undefined}
-      title={item.serial}
+      title={item.serial2 ? `${item.serial} · ${item.serial2}` : item.serial}
       subtitle={[nameOf(item.location), item.lastRef].filter(Boolean).join(' · ') || null}
       meta={sold && item.posSale ? `${serialSaleText(item.posSale)}${item.soldAt ? ` · ${fmtDate(item.soldAt)}` : ''}` : item.receivedAt ? `In since ${fmtDate(item.receivedAt)}` : null}
       status={item.status}

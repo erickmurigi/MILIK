@@ -224,16 +224,6 @@ export default function HRAttendance() {
             <FaSearch size={8} className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <ListToolbar.Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name…" width="w-36" className="pl-5" />
           </div>
-          {records.length > 0 && (
-            <>
-              <ListToolbar.Divider />
-              <span className="shrink-0 border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">Shown {records.length}</span>
-              <span className="shrink-0 border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">Out {present}</span>
-              <span className="shrink-0 border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-600">Still in {absent}</span>
-              <span className="shrink-0 border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">Avg {fmtDur(Math.round(avgDur))}</span>
-            </>
-          )}
-          <span className="shrink-0 text-[9px] text-slate-400">{total} record{total !== 1 ? 's' : ''}</span>
           <ListToolbar.Button icon={FaRedoAlt} variant="outline" className="ml-auto" onClick={refetch}>Refresh</ListToolbar.Button>
           <ListToolbar.Button icon={FaPlus} onClick={() => setModal('add')}>Add Record</ListToolbar.Button>
         </ListToolbar>
@@ -289,6 +279,11 @@ export default function HRAttendance() {
 
         {/* Pagination */}
         <PaginationBar
+          stats={records.length > 0 ? [
+            { label: "Out", value: present },
+            { label: "Still in", value: absent, tone: absent > 0 ? "warn" : undefined },
+            { label: "Avg", value: fmtDur(Math.round(avgDur)) },
+          ] : null}
           page={page}
           pages={totalPages}
           total={total}

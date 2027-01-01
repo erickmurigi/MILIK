@@ -43,6 +43,9 @@ const invPOSSettingsSchema = new mongoose.Schema(
     pinIdleLockMinutes:   { type: Number, default: 5, min: 0, max: 240 },
     // Batch-tracked products: off = the till refuses to sell from a batch past its expiry date.
     allowExpiredSale:     { type: Boolean, default: false },
+    // Cash difference at close: a gap up to this (KES, either way) closes as normal. Beyond it the cashier
+    // counts again, then gives a reason and a manager approves (services/tillShortages.js).
+    cashDiffAllowed:      { type: Number, default: 100, min: 0, max: 1000000 },
   },
   { timestamps: true }
 );

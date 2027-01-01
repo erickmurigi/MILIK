@@ -423,8 +423,6 @@ const CommissionReports = () => {
 
           {/* Filter bar */}
           <ListToolbar>
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{totals.statements} rows</span>
-            <ListToolbar.Divider />
             <ListToolbar.Input type="month" width="w-32" value={appliedFilters.monthFrom} onChange={setFilter("monthFrom")} />
             <ListToolbar.Input type="month" width="w-32" value={appliedFilters.monthTo} onChange={setFilter("monthTo")} />
             <AppSelect

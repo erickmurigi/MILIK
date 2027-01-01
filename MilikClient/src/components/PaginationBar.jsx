@@ -13,13 +13,24 @@ import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
  *   loading          — disables all controls while fetching
  *   pageSizes        — options array (default: [25, 50, 100, 200, 500, 1000])
  *   label            — noun after count, e.g. "tenants" (default: "records")
- *   leftExtra        — optional ReactNode rendered after the count, e.g. a "Selected N" chip —
- *                       the Milik standard spot for bulk-selection status, not the toolbar
+ *   stats            — optional [{ label, value, title?, tone? }]: the page's summary figures (Total,
+ *                       Paid, Outstanding…), shown as neutral chips after the count. This footer is
+ *                       the Milik standard spot for list stats — never the toolbar, which must stay
+ *                       one short line. tone: "warn" (amber) / "bad" (red) only for figures that
+ *                       need action, e.g. an overdue amount above zero; falsy entries are skipped.
+ *   selected         — optional number: shows a "Selected N" chip when > 0
+ *   leftExtra        — optional ReactNode rendered after the stats, for anything page-specific
  *   onPrefetch(n)    — optional: called when the pointer/focus lands on a page button, so the
  *                       page can load page n before the click (usePagedList's prefetchPage).
  *                       Pages that pass it handle overlapping loads (latest reply wins), so page
  *                       buttons stay clickable while loading instead of locking.
  */
+
+const STAT_TONES = {
+  default: "border-slate-200 bg-white text-slate-700",
+  warn: "border-amber-200 bg-amber-50 text-amber-800",
+  bad: "border-red-200 bg-red-50 text-red-700",
+};
 
 export const PAGE_SIZES = [25, 50, 100, 200, 500, 1000];
 
@@ -49,6 +60,8 @@ const PaginationBar = ({
   loading = false,
   pageSizes = PAGE_SIZES,
   label = 'records',
+  stats = null,
+  selected = 0,
   leftExtra = null,
   onPrefetch,
 }) => {
@@ -63,15 +76,23 @@ const PaginationBar = ({
     <div className="flex-shrink-0 sticky bottom-0 z-20 bg-white border-t border-gray-200 px-3 py-1 flex items-center justify-between min-h-9 gap-2">
 
       {/* Left — record count (+ optional extra, e.g. a "Selected N" chip) */}
-      <div className="flex items-center gap-2 text-xs font-bold text-gray-600 whitespace-nowrap">
+      <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-xs font-bold text-gray-600 whitespace-nowrap [scrollbar-width:none]">
         {total != null
           ? `Showing ${from} to ${to} of ${Number(total).toLocaleString()} ${label}`
           : null}
+        {Array.isArray(stats) && stats.filter(Boolean).map((s) => (
+          <span key={s.label} title={s.title || undefined} className={`shrink-0 border px-1.5 py-0.5 text-[10px] font-bold ${STAT_TONES[s.tone] || STAT_TONES.default}`}>
+            {s.label}: <span className="tabular-nums">{s.value}</span>
+          </span>
+        ))}
+        {selected > 0 && (
+          <span className="shrink-0 border border-[#0B3B2E] bg-[#F1F6F3] px-1.5 py-0.5 text-[10px] font-bold text-[#0B3B2E]">Selected {selected}</span>
+        )}
         {leftExtra}
       </div>
 
       {/* Right — per-page selector + page nav */}
-      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+      <div className="flex shrink-0 items-center gap-1.5 flex-wrap justify-end">
 
         {onPageSizeChange && (
           <div className="flex items-center gap-1">

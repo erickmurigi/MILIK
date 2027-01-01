@@ -438,10 +438,6 @@ const UtilityBills = () => {
 
             {/* FILTER BAR */}
             <ListToolbar>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">Bills: {totals.count}</span>
-              <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">O/S: {formatCurrency(totals.outstanding)}</span>
-              {selectedCount > 0 && <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{selectedCount} selected</span>}
-              <ListToolbar.Divider />
               {STATUS_FILTERS.map(({ val, label }) => (
                 <ListToolbar.Button
                   key={val}
@@ -502,6 +498,10 @@ const UtilityBills = () => {
             />
 
             <PaginationBar
+              stats={[
+                { label: "Outstanding", value: formatCurrency(totals.outstanding), tone: totals.outstanding > 0 ? "warn" : undefined },
+              ]}
+              selected={selectedCount}
               page={safeCurrentPage}
               pages={totalPages}
               total={filteredRows.length}

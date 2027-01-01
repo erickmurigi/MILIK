@@ -4,6 +4,7 @@
 import mongoose from "mongoose";
 import POSSale from "../models/POSSale.js";
 import POSReturn from "../models/POSReturn.js";
+import InvCreditCustomer from "../models/InvCreditCustomer.js";
 import { round2 } from "../../../utils/math.js";
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -106,4 +107,18 @@ export const summarizeCustomers = (sales, now = new Date()) => {
     }
   }
   return [...byKey.values()];
+};
+
+/** Credit limits by customer key, as Map(key → limit). Only customers with a limit set are in it. */
+export const creditLimitsByKey = async (business, keys = null) => {
+  const rows = await InvCreditCustomer.find({ business: oid(business), creditLimit: { $ne: null }, ...(keys ? { key: { $in: keys } } : {}) })
+    .select("key creditLimit").lean();
+  return new Map(rows.map((r) => [r.key, round2(r.creditLimit)]));
+};
+
+/** What one customer owes now and their limit (null = none): used by the till before a credit sale. */
+export const creditPosition = async (business, key, { session = null } = {}) => {
+  const [sales, limits] = await Promise.all([loadCreditSales(business, { key, session }), creditLimitsByKey(business, [key])]);
+  const [c] = summarizeCustomers(sales);
+  return { owes: round2(c?.balance || 0), openSales: c?.openSales || 0, oldestOpen: c?.oldestOpen || null, creditLimit: limits.has(key) ? limits.get(key) : null };
 };

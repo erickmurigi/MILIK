@@ -22,6 +22,7 @@ const MODULE_LANDINGS = {
     ["/pos/sales", "pos-sales"],
     ["/pos/sessions", "pos-sessions"],
     ["/inventory/credit-customers", "pos-credit"],
+    ["/inventory/cash-differences", "pos-shortages"],
     ["/inventory/products", "inv-products"],
     ["/inventory/stock-movements", "inv-stock"],
     ["/inventory/purchase-orders", "inv-purchase-orders"],

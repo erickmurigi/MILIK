@@ -184,6 +184,8 @@ const routeNames = {
   '/pos/returns': 'Returns',
   '/inventory/credit-customers': 'Credit Customers',
   '/inventory/credit-payments': 'Credit Payments',
+  '/inventory/cash-differences': 'Cash Differences',
+  '/inventory/staff-shortages': 'Staff Shortages',
   '/inventory/suppliers/new': 'New Supplier',
   '/inventory/products/new': 'New Product',
   '/inventory/purchase-orders/new': 'New Purchase Order',

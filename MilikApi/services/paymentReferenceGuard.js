@@ -26,6 +26,7 @@ const SOURCE_LABELS = {
   ClientPayment:           "Client Payment",
   InvSupplierPayment:      "Supplier Payment",
   POSCreditPayment:        "Credit Customer Payment",
+  POSShortageRecovery:     "Till Shortage Repayment",
   POSSale:                 "POS Sale",
 };
 

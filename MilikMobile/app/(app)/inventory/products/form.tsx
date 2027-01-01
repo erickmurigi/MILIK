@@ -17,7 +17,7 @@ import { useSettingsOnFocus, useSettingsVersion } from '../../../../utils/settin
 import { cleanDecimal, fmtKES } from '../../../../utils/pmsFormat';
 import {
   ITEM_TYPES, UOM_OPTIONS, VAT_OPTIONS, emptyProductForm, invError, markupOf, perUnit, priceFromMarkup, productBody, productFormError,
-  productToForm, stockModeText, type ItemType, type ProductForm, type VatKey,
+  SERIAL_KINDS, productToForm, stockModeText, type ItemType, type ProductForm, type SerialKind, type VatKey,
 } from '../../../../utils/inventory';
 
 type Sheet = 'category' | 'uom' | 'supplier' | null;
@@ -155,6 +155,13 @@ export default function ProductFormScreen() {
                 <FieldLabel label="Item type" required />
                 <ChoiceChips items={ITEM_TYPES.map(t => ({ key: t.key, label: t.label }))} value={form.itemType} onChange={(k: ItemType) => set('itemType', k)} />
                 <Text style={styles.typeHelp}>{stockModeText(form)}</Text>
+                {form.itemType === 'serial' ? (
+                  <View style={{ gap: 6, marginTop: 4 }}>
+                    <FieldLabel label="Unit number" />
+                    <ChoiceChips items={SERIAL_KINDS.map(k => ({ key: k.key, label: k.label }))} value={form.serialKind} onChange={(k: SerialKind) => set('serialKind', k)} />
+                    <Text style={styles.typeHelp}>{SERIAL_KINDS.find(k => k.key === form.serialKind)?.help ?? ''}</Text>
+                  </View>
+                ) : null}
                 {isEdit && savedType && savedType !== 'serial' && form.itemType === 'serial' ? (
                   <Notice tone="warning" text="Only works with no stock on hand: adjust it to zero first, then enter the units again with their serials." />
                 ) : null}

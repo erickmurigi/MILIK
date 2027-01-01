@@ -16,7 +16,9 @@ import { useArrivalFilters, useTabState } from "../../hooks/useTabState";
 import { useLocation } from "react-router-dom";
 import { usePagedList } from "../../hooks/usePagedList";
 import { useChangeEffect } from "../../hooks/useChangeEffect";
-import { inventoryApi, inventoryPages, toPage } from "../../services/inventoryApi";
+import { inventoryApi, inventoryPages, toPage, approvalNeeded, closeCountProblem } from "../../services/inventoryApi";
+import useManagerApproval from "../../components/pos/useManagerApproval";
+import { CASH_DIFF_REASONS, cashDiffReasonLabel } from "../../components/pos/posPinUtils";
 import {
   NS_PAGE_SIZE, Section, Field, Pill, cell, cellLast, actionBtn, footerBtn, footerPrimary,
 } from "./invUi";
@@ -60,6 +62,11 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
   const [byTotal, setByTotal] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  // off by more than the allowed gap: "recount", then "reason" (and a manager PIN if this person can't approve)
+  const [step, setStep] = useState({ stage: "count" });
+  const [reason, setReason] = useState("");
+  const [reasonNote, setReasonNote] = useState("");
+  const { requestApproval, approvalModal } = useManagerApproval();
   const s = data?.summary;
   const blind = !!s?.blind; // blind close: this user counts without seeing what the till expects
   const expected = Number(s?.expectedCash || 0);
@@ -70,16 +77,39 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
     if (byTotal && counted === "") { toast.error("Enter the cash you counted in the drawer"); return; }
     if (byTotal && Number(counted) < 0) { toast.error("Counted cash cannot be negative"); return; }
     if (!byTotal && countedValue === null && !window.confirm("No notes or coins entered — close with an empty drawer (KES 0)?")) return;
+    const giving = step.stage === "reason";
+    if (giving && !reason) { toast.error("Choose why the count is off"); return; }
+    if (giving && reason === "other" && !reasonNote.trim()) { toast.error("Say what happened"); return; }
     setBusy(true);
+    const body = {
+      ...(byTotal ? { closingFloat: Number(counted) } : { cashCount: cashCountRows(count) }),
+      notes: notes.trim() || undefined,
+      ...(step.stage !== "count" ? { recount: true } : {}),
+      ...(giving ? { varianceReason: reason, varianceNote: reasonNote.trim() } : {}),
+    };
     try {
-      await inventoryApi.closeSession(session._id, {
-        ...(byTotal ? { closingFloat: Number(counted) } : { cashCount: cashCountRows(count) }),
-        notes: notes.trim() || undefined,
-      });
+      try {
+        await inventoryApi.closeSession(session._id, body);
+      } catch (err) {
+        if (approvalNeeded(err) !== "cashDiff") throw err;
+        const token = await requestApproval("cashDiff", "Close this shift with a cash difference");
+        if (!token) { setBusy(false); return; }
+        await inventoryApi.closeSession(session._id, { ...body, approvalTokens: { cashDiff: token } });
+      }
       toast.success(`Session ${session.sessionNumber} closed`);
       onClosed();
     } catch (err) {
-      toast.error(apiError(err, "Could not close the session"));
+      const problem = closeCountProblem(err);
+      const message = err?.response?.data?.message || "";
+      if (problem === "CASH_COUNT_OFF") {
+        setStep({ stage: "recount", message });
+        setCount({});
+        setCounted("");
+      } else if (problem === "CASH_DIFF_REASON") {
+        setStep({ stage: "reason", message, short: err.response.data.direction !== "over" });
+      } else {
+        toast.error(apiError(err, "Could not close the session"));
+      }
       setBusy(false);
     }
   };
@@ -160,7 +190,38 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
               ))}
             </Section>
           )}
-          {closing && (
+          {!closing && s.countedCash !== undefined && session.varianceReason && (
+            <Section title="Why the count was off">
+              <p className="text-slate-700">
+                {cashDiffReasonLabel(session.varianceReason)}{session.varianceNote ? `: ${session.varianceNote}` : ""}
+                {session.varianceApprovedByName && <span className="text-slate-500"> · approved by {session.varianceApprovedByName}</span>}
+                {(session.countAttempts || []).length > 1 && <span className="text-slate-500"> · counts {session.countAttempts.map((c) => fmtAmt(c.total)).join(" → ")}</span>}
+              </p>
+            </Section>
+          )}
+          {closing && step.stage === "recount" && (
+            <p className="border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold text-amber-800">{step.message}</p>
+          )}
+          {closing && step.stage === "reason" && (
+            <Section title="Why is it off?">
+              <p className="mb-2 border border-red-200 bg-red-50 px-2 py-1.5 text-[11px] font-semibold text-red-700">{step.message}</p>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                <Field label="Reason" required>
+                  <AppSelect value={reason} onChange={(v) => setReason(v ?? "")} options={CASH_DIFF_REASONS.filter((r) => step.short || !r.shortOnly)} placeholder="Choose a reason" size="sm" />
+                </Field>
+                <Field label="Counted">
+                  <div className="flex h-7 items-center justify-between border border-slate-200 bg-slate-50 px-2.5 font-bold tabular-nums">
+                    {fmtAmt(countedValue || 0)}
+                    <button type="button" onClick={() => { setStep({ stage: "recount", message: "Count the drawer again." }); setCount({}); setCounted(""); }} className="text-[11px] font-bold text-[#0B3B2E] hover:underline">Count again</button>
+                  </div>
+                </Field>
+                <Field label="What happened" required={reason === "other"} className="col-span-2">
+                  <TextArea maxLength={500} value={reasonNote} onChange={(e) => setReasonNote(e.target.value)} placeholder="e.g. Paid the cleaner KES 200 from the drawer" />
+                </Field>
+              </div>
+            </Section>
+          )}
+          {closing && step.stage !== "reason" && (
             <Section title="Count the drawer">
               {!byTotal && <div className="mb-2"><CashCount value={count} onChange={setCount} /></div>}
               <div className="grid grid-cols-2 gap-x-3 gap-y-2">
@@ -183,11 +244,12 @@ const SessionModal = ({ session, closing, onClose, onClosed }) => {
                   <TextArea maxLength={1000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. why the cash is short" />
                 </Field>
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-600">Any difference is booked to Cash Short / Over when you close.</p>
+              <p className="mt-1.5 text-[11px] text-slate-600">Any difference is booked to Cash Short / Over when you close. Beyond the allowed gap you count again and give a reason.</p>
             </Section>
           )}
         </div>
       )}
+      {approvalModal}
     </Modal>
   );
 };

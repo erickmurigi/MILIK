@@ -39,6 +39,7 @@ const invStockEntrySchema = new mongoose.Schema(
     }],
     // serial-tracked products: exactly which units this entry moved (services/stockSerials.js)
     serials:        { type: [String], default: undefined },
+    serials2:       { type: [String], default: undefined }, // dual-SIM phones: IMEI 2 of each unit, same order ("" = none on record)
     notes:          { type: String, trim: true, default: "" },
     createdBy:      { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },

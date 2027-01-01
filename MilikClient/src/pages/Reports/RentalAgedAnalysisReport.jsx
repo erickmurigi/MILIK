@@ -367,8 +367,6 @@ const RentalAgedAnalysisReport = () => {
               compact
             />
             <ListToolbar.Divider />
-            <span className="shrink-0 border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700">{totals.count} rows</span>
-            <ListToolbar.Divider />
             <ListToolbar.Button icon={FaFileDownload} variant="outline" onClick={exportCsv} disabled={!canExportReports}>Export</ListToolbar.Button>
             <ListToolbar.Button icon={FaPrint} variant="outline" onClick={handlePrint} disabled={!canExportReports}>Print</ListToolbar.Button>
             <ListToolbar.Button icon={FaSyncAlt} variant="outline" onClick={() => loadData(undefined, { force: true })}>Refresh</ListToolbar.Button>
