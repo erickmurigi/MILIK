@@ -1245,6 +1245,8 @@ const buildMpesaConfigRecord = async ({
     enabled: Boolean(existingConfig?.enabled),
     isActive: Boolean(existingConfig?.isActive),
     shortCode: normalizeText(existingConfig?.shortCode),
+    kind: existingConfig?.kind === "buygoods" ? "buygoods" : "paybill",
+    tillNumber: normalizeText(existingConfig?.tillNumber),
     consumerKey: normalizeText(existingConfig?.consumerKey),
     consumerSecret: normalizeText(existingConfig?.consumerSecret),
     passkey: normalizeText(existingConfig?.passkey),
@@ -1329,6 +1331,18 @@ const buildMpesaConfigRecord = async ({
   if (payload.initiatorName !== undefined) {
     const v = normalizeText(payload.initiatorName);
     if (nextConfig.initiatorName !== v) { nextConfig.initiatorName = v; hasChanges = true; }
+  }
+
+  // Buy Goods: the Store number (shortCode above) sends the prompt, the till receives the money
+  applyEnum("kind", ["paybill", "buygoods"], "paybill");
+  if (payload.tillNumber !== undefined) {
+    const till = normalizeText(payload.tillNumber);
+    if (till && !/^\d{5,8}$/.test(till)) throw createError(400, "Till number must contain 5 to 8 digits.");
+    if (nextConfig.tillNumber !== till) { nextConfig.tillNumber = till; hasChanges = true; }
+  }
+  if (nextConfig.kind === "paybill" && nextConfig.tillNumber) { nextConfig.tillNumber = ""; hasChanges = true; }
+  if (nextConfig.kind === "buygoods" && !nextConfig.tillNumber) {
+    throw createError(400, "Enter the Buy Goods till number (the Store number goes in the short code field).");
   }
 
   applyEnum("unmatchedPaymentMode", ["manual_review", "hold_unallocated"], "manual_review");

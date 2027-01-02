@@ -58,7 +58,7 @@ const DEFINITIONS = [
   { resource: 'commissions',      moduleKey: 'propertyManagement',  actions: ['view', 'create', 'process'] },
   { resource: 'maintenances',     moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'close', 'delete'] },
   { resource: 'inspections',      moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'close', 'delete'] },
-  { resource: 'meterReadings',    moduleKey: 'propertyManagement',  actions: ['view', 'create'] },
+  { resource: 'meterReadings',    moduleKey: 'propertyManagement',  actions: ['view', 'create', 'billEarly'] },
   { resource: 'utilities',        moduleKey: 'propertyManagement',  actions: ['view', 'create', 'update', 'delete'] },
   { resource: 'notifications',    moduleKey: 'propertyManagement',  actions: ['view', 'create', 'delete'] },
   { resource: 'latePenalties',    moduleKey: 'propertyManagement',  actions: ['view', 'process'] },

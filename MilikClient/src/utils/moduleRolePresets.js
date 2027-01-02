@@ -241,6 +241,7 @@ export const MODULE_ROLE_PRESETS = {
           { resource: 'inspections',      action: 'close'     },
           { resource: 'meterReadings',    action: 'view'      },
           { resource: 'meterReadings',    action: 'create'    },
+          { resource: 'meterReadings',    action: 'billEarly' },
           { resource: 'latePenalties',    action: 'view'      },
           { resource: 'propertyExpenses', action: 'view'      },
           { resource: 'propertyExpenses', action: 'create'    },

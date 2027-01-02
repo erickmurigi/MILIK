@@ -10,6 +10,7 @@ import {
   voidMeterReading,
   billMeterReading,
   billMeterReadingsBatch,
+  unscheduleMeterReading,
 } from "../../controllers/propertyController/meterReadings.js";
 import MeterReading from "../../models/MeterReading.js";
 import { scopeRecordParam, scopeWrites, enforceBodyIdsScope } from "../../utils/propertyScope.js";
@@ -22,9 +23,11 @@ router.param("id", scopeRecordParam(MeterReading, "Meter reading"));
 router.use(scopeWrites);
 router.use(enforceBodyIdsScope(MeterReading, ["readingIds"], "Meter reading"));
 const can = (action) => requireCompanyPermission("meterReadings", action, "propertyManagement");
-// Only view/create are real, separately-grantable rights for this resource (see accessMatrix.js) —
-// editing/deleting/voiding/billing a reading is treated as part of the same "record readings"
-// capability, not a finer grant nobody could ever actually be given.
+// The grantable rights for this resource are view, create and billEarly (see accessMatrix.js).
+// Editing/deleting/voiding/billing/unscheduling a reading is part of the same "record readings"
+// (create) capability. billEarly — billing a reading before its billing period starts
+// (body billNow: true on /:id/bill and /batch-bill) — is checked inside the controller, because
+// the same routes only schedule such a reading when billNow isn't asked for.
 
 router.get("/", verifyUser, can("view"), getMeterReadings);
 router.post("/", verifyUser, can("create"), createMeterReading);
@@ -35,5 +38,6 @@ router.put("/:id", verifyUser, can("create"), updateMeterReading);
 router.delete("/:id", verifyUser, can("create"), deleteMeterReading);
 router.patch("/:id/void", verifyUser, can("create"), voidMeterReading);
 router.post("/:id/bill", verifyUser, can("create"), billMeterReading);
+router.post("/:id/unschedule", verifyUser, can("create"), unscheduleMeterReading);
 
 export default router;

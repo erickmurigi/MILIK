@@ -5,7 +5,7 @@ import { forget, remember } from './memory';
 import { onSettingsStale } from '../utils/settingsSync';
 import {
   listOf, methodsFrom, unwrap,
-  type CreditCustomerHit, type PayMethod, type PosProduct, type PosSession, type PosSettings, type SaleDoc, type Till, type XRead, type EtimsInfo,
+  type CreditCustomerHit, type MpesaPrompt, type PayMethod, type PosProduct, type PosSession, type PosSettings, type SaleDoc, type Till, type XRead, type EtimsInfo,
 } from '../utils/pos';
 
 type Body = Record<string, unknown>;
@@ -63,6 +63,13 @@ export const posApi = {
     unwrap<{ phone?: string; sentAt?: string }>((await api.post(`/pos/sales/${id}/sms`, body)).data) || {},
   saleEtims: async (id: string) => unwrap<{ etims?: EtimsInfo; qrSvg?: string }>((await api.get(`/pos/sales/${id}/etims`)).data),
   createReturn: async (body: Body) => unwrap<{ returnNumber?: string }>((await api.post('/pos/returns', body)).data),
+
+  /** M-Pesa prompt (STK push) from the till; the PIN cashier's token rides along like the sale's */
+  sendMpesaPrompt: async (body: Body): Promise<MpesaPrompt> => unwrap<MpesaPrompt>((await api.post('/pos/mpesa', body)).data),
+  getMpesaPrompt: async (id: string, cashierToken?: string): Promise<MpesaPrompt> =>
+    unwrap<MpesaPrompt>((await api.get(`/pos/mpesa/${id}`, { headers: cashierToken ? { 'x-pos-cashier': cashierToken } : undefined })).data),
+  unclaimedMpesa: async (location: string, cashierToken?: string): Promise<MpesaPrompt[]> =>
+    listOf<MpesaPrompt>((await api.get('/pos/mpesa/unclaimed', { params: { location }, headers: cashierToken ? { 'x-pos-cashier': cashierToken } : undefined })).data),
 
   verifyPin: async (body: { pin: string; purpose: 'cashier' | 'approve'; action?: string }) =>
     unwrap<{ token: string; userId?: string; name?: string; expiresIn?: number }>((await api.post('/pos/pins/verify', body)).data),

@@ -381,6 +381,21 @@ const isFutureInvoiceDate = (value) => {
 
 const isActiveInvoiceStatus = (status = "") => !["cancelled", "reversed"].includes(safeLower(status));
 
+// A utility invoice raised from a meter reading (meterReadings.js performBillMeterReading).
+// Returns the reading id and its billing month, or null for every other invoice.
+const getMeterBillInfo = ({ category, metadata = {} } = {}) => {
+  if (String(category || "").toUpperCase() !== "UTILITY_CHARGE") return null;
+  if (safeLower(metadata?.sourceTransactionType) !== "meter_reading") return null;
+  const meterReadingId = String(metadata?.meterReadingId || "").trim();
+  if (!meterReadingId) return null;
+  const match = /^(\d{4})-(\d{2})$/.exec(String(metadata?.billingPeriod || "").trim());
+  return {
+    meterReadingId,
+    periodYear: match ? Number(match[1]) : null,
+    periodMonth: match ? Number(match[2]) - 1 : null, // 0-based, like Date#getMonth
+  };
+};
+
 const releaseMeterReadingLinkedToInvoice = async (invoice, actorUserId = null, reason = "") => {
   const meterReadingId =
     invoice?.metadata?.meterReadingId ||
@@ -3785,6 +3800,9 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     deferPostProcessing = false,
     actorUserId: preResolvedActorUserId = null,
     batchContext = null,
+    // Only honoured for meter bills: "Bill now" on a reading whose billing period hasn't started
+    // yet is dated the period start (meterReadings.js, needs meterReadings.billEarly).
+    allowFutureInvoiceDate = false,
   } = options || {};
   const {
     business,
@@ -3843,7 +3861,15 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     normalizedDueDate = normalizedInvoiceDate;
   }
 
-  if (isFutureInvoiceDate(normalizedInvoiceDate) || isFutureInvoiceDate(normalizedBookingDate)) {
+  // A meter bill is one reading's consumption: its duplicate guard is "this reading is already
+  // billed", not the monthly rent/utility period guard (a January reading taken on 31 Dec must not
+  // collide with December's water bill). Its period comes from the reading's billingPeriod.
+  const meterBill = getMeterBillInfo({ category, metadata });
+
+  if (
+    !(allowFutureInvoiceDate && meterBill) &&
+    (isFutureInvoiceDate(normalizedInvoiceDate) || isFutureInvoiceDate(normalizedBookingDate))
+  ) {
     const error = new Error("Future invoicing is disabled. Use the current date or an earlier billing period.");
     error.statusCode = 400;
     throw error;
@@ -4053,7 +4079,11 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     // silently resolves to the wrong month — the frontend's own period math (invoiceBookingUtils.js
     // addMonthsPreservingDay) is entirely local-calendar-based too, so staying in local time here is
     // what keeps this in agreement with it.
-    const invoiceMonth = new Date(normalizedInvoiceDate);
+    // A meter bill belongs to its reading's billing period, whatever date it is invoiced on.
+    const invoiceMonth =
+      meterBill?.periodYear != null
+        ? new Date(meterBill.periodYear, meterBill.periodMonth, 1)
+        : new Date(normalizedInvoiceDate);
     const periodStart = new Date(invoiceMonth.getFullYear(), invoiceMonth.getMonth(), 1);
     const periodEnd = new Date(invoiceMonth.getFullYear(), invoiceMonth.getMonth() + 1, 0, 23, 59, 59, 999);
     const lease = await Lease.findOne({
@@ -4099,7 +4129,10 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
   // authoritative backstop across every caller, cron included: a genuine race, or a manual booking
   // for a period cron already invoiced, now fails at the database with a duplicate-key error
   // instead of creating a second invoice for the same tenant/unit/period.
-  if (!normalizedIdempotencyKey && schedulePeriodKey && ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory)) {
+  // Not for meter bills: their period key is not unique per bill (a fixed water charge for the same
+  // month shares it), and a key would silently hand back that other invoice. A meter bill's
+  // database-level guard is the atomic claim on its reading (meterReadings.js claimReadingForBilling).
+  if (!meterBill && !normalizedIdempotencyKey && schedulePeriodKey && ["RENT_CHARGE", "UTILITY_CHARGE", "DEPOSIT_CHARGE"].includes(normalizedCategory)) {
     // Reuses the utilityType slot as a generic per-category sub-key: for DEPOSIT_CHARGE this is the
     // invoice's own billItemKey (every deposit invoice already sets one — e.g. "deposit:security",
     // "deposit:key" — see tenants.js's lease/deposit items and TenantDeposits.jsx's deposit module),
@@ -4127,7 +4160,26 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     statementPeriod,
     periodKey: schedulePeriodKey,
   });
-  const activeMonthlyInvoices = ["RENT_CHARGE", "UTILITY_CHARGE"].includes(normalizedCategory)
+  if (meterBill) {
+    // Same unit is always on the reading's invoice, so {business, unit, status} serves this lookup.
+    const billedBefore = await TenantInvoice.find({
+      business: businessId,
+      unit,
+      "metadata.meterReadingId": meterBill.meterReadingId,
+    })
+      .select("_id invoiceNumber status")
+      .lean();
+    const activeBill = billedBefore.find((inv) => isActiveInvoiceStatus(inv?.status));
+    if (activeBill) {
+      const error = new Error(
+        `This meter reading is already billed${activeBill.invoiceNumber ? ` on invoice ${activeBill.invoiceNumber}` : ""}.`
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+  }
+
+  const activeMonthlyInvoices = !meterBill && ["RENT_CHARGE", "UTILITY_CHARGE"].includes(normalizedCategory)
     ? await getOrLoadCachedValue(
         batchContext?.monthlyInvoiceCache,
         recurringInvoiceCacheKey,
@@ -4305,7 +4357,9 @@ export const createTenantInvoiceRecord = async ({ req, payload, options = {} }) 
     throw createError;
   }
 
-  if (["RENT_CHARGE", "UTILITY_CHARGE"].includes(normalizedCategory) && batchContext?.monthlyInvoiceCache) {
+  // (skipped for meter bills: they never loaded the period's invoices, so writing the cache here
+  // would replace it with just this one invoice)
+  if (!meterBill && ["RENT_CHARGE", "UTILITY_CHARGE"].includes(normalizedCategory) && batchContext?.monthlyInvoiceCache) {
     const nextCachedInvoices = [
       ...activeMonthlyInvoices,
       {

@@ -46,6 +46,10 @@ const invPOSSettingsSchema = new mongoose.Schema(
     // Cash difference at close: a gap up to this (KES, either way) closes as normal. Beyond it the cashier
     // counts again, then gives a reason and a manager approves (services/tillShortages.js).
     cashDiffAllowed:      { type: Number, default: 100, min: 0, max: 1000000 },
+    // M-Pesa prompt at the till (STK push): on = the cashier can send the payment request to the customer's
+    // phone. mpesaPromptShortCode picks the company M-Pesa account (Setup → M-Pesa); "" = the primary one.
+    mpesaPromptEnabled:   { type: Boolean, default: false },
+    mpesaPromptShortCode: { type: String, trim: true, default: "" },
   },
   { timestamps: true }
 );

@@ -39,7 +39,12 @@ export const statementCloseChecks = async ({ businessId, propertyId, landlordId,
         { $or: [{ landlord: oid(landlordId) }, { landlord: null }, { landlord: { $exists: false } }] },
       ],
     }).select("_id voucherNo amount narration").sort({ createdAt: 1 }).lean(),
-    MeterReading.find({ business, property, status: "draft", readingDate: { $lte: end } })
+    // drafts, plus scheduled readings whose billing period began by the statement end (the daily job
+    // should have billed those; one still waiting means it failed, e.g. the tenant moved out)
+    MeterReading.find({
+      business, property, readingDate: { $lte: end },
+      $or: [{ status: "draft" }, { status: "scheduled", scheduledFor: { $lte: end } }],
+    })
       .select("_id unit utilityType billingPeriod amount").populate("unit", "unitNumber").sort({ readingDate: 1 }).lean(),
     TenantInvoice.aggregate([
       { $match: { business, property, status: { $in: ["pending", "partially_paid"] }, outstanding: { $gt: 0.009 }, invoiceDate: { $lte: end } } },

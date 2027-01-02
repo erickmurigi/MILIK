@@ -5,6 +5,7 @@ import POSReturn from "../models/POSReturn.js";
 import InvProduct from "../models/InvProduct.js";
 import InvStockEntry from "../models/InvStockEntry.js";
 import InvPOSSettings from "../models/InvPOSSettings.js";
+import POSMpesaRequest from "../models/POSMpesaRequest.js";
 import { createError } from "../../../utils/error.js";
 import { round2 } from "../../../utils/math.js";
 import {
@@ -222,7 +223,23 @@ export const createSale = async (req, res, next) => {
       ? new Set(methodDocs.map((m) => String(m.code).toLowerCase()))
       : BUILT_IN_PAYMENT_CODES;
     const methodByCode = new Map(methodDocs.map((m) => [String(m.code).toLowerCase(), m]));
+    // M-Pesa prompts sent from the till (POSMpesaRequest): the amount and the M-Pesa code come from the
+    // paid request, never from the screen, and the request is marked used inside the sale's transaction.
+    const stkIds = payments.map((p) => p?.stkRequest).filter(Boolean).map(String);
+    if (new Set(stkIds).size !== stkIds.length) throw createError(400, "The same M-Pesa payment is on this sale twice");
+    if (stkIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) throw createError(400, "Invalid M-Pesa payment");
+    const stkDocs = stkIds.length ? await POSMpesaRequest.find({ _id: { $in: stkIds }, business }).lean() : [];
+    const stkById = new Map(stkDocs.map((r) => [String(r._id), r]));
     const payLines = payments.map((p) => {
+      if (p?.stkRequest) {
+        const r = stkById.get(String(p.stkRequest));
+        if (!r) throw createError(404, "That M-Pesa payment was not found");
+        if (r.status === "used") throw createError(409, "That M-Pesa payment is already on another sale");
+        if (r.status !== "paid") throw createError(400, "That M-Pesa payment has not been received yet");
+        if (String(r.location) !== String(location)) throw createError(400, "That M-Pesa payment was taken at another branch");
+        if (!validCodes.has("mpesa")) throw createError(400, "The M-Pesa payment method is switched off in Payment Methods");
+        return { method: "mpesa", amount: round2(r.paidAmount || r.amount), ref: r.receiptNumber || r.checkoutRequestId };
+      }
       const method = String(p.method || "").toLowerCase();
       const amount = round2(Number(p.amount));
       if (!validCodes.has(method)) throw createError(400, `Invalid payment method "${p.method}"`);
@@ -297,6 +314,14 @@ export const createSale = async (req, res, next) => {
         { session: txn }
       );
       if (!stamped.matchedCount) throw createError(400, "This till session was closed");
+      if (stkDocs.length) {
+        const took = await POSMpesaRequest.updateMany(
+          { _id: { $in: stkDocs.map((r) => r._id) }, business, status: "paid", sale: null },
+          { $set: { status: "used", sale: saleId } },
+          { session: txn }
+        );
+        if (took.modifiedCount !== stkDocs.length) throw createError(409, "That M-Pesa payment was just used on another sale");
+      }
 
       const tracked = priced.lines.filter((l) => l.trackStock);
       const stockRows = await postStockEntries(
@@ -423,6 +448,8 @@ export const voidSale = async (req, res, next) => {
         { new: true, session: txn }
       );
       if (!doc) throw createError(400, "This sale has already been voided");
+      // M-Pesa prompts this sale used: the money is still received, so it goes back to the till's unclaimed payments
+      await POSMpesaRequest.updateMany({ business, sale: doc._id, status: "used" }, { $set: { status: "paid", sale: null } }, { session: txn });
 
       // Put back exactly what the sale took, at the cost it left at.
       const taken = await InvStockEntry.find({ business, posSale: doc._id, type: "sale" }).session(txn).lean();

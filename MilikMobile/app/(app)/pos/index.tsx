@@ -723,6 +723,7 @@ export default function TillScreen() {
       <CheckoutSheet
         visible={free && sheet === 'checkout'} onClose={shut} grandTotal={grandTotal} methods={methods} form={form} setForm={setForm}
         showPin={showKraPin(settings)} smsOn={smsOn} setSmsOn={setSmsOn} submitting={submitting} onComplete={checkout} overlay={approvalSheet}
+        mpesaPrompt={settings?.mpesaPromptEnabled && sessionId ? { sessionId, locationId, cashierToken: pin.cashierToken || undefined } : null}
       />
       <ReceiptSheet
         key={lastSale?._id || 'none'} sale={lastSale} visible={free && sheet === 'receipt'} onClose={shut} company={company} ctx={receiptCtx}

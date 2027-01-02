@@ -135,6 +135,10 @@ export const inventoryApi = {
   resendSaleEtims:  (id)     => adminRequests.post(`/pos/sales/${id}/etims/resend`).then((r) => r.data),
   getSalesSummary:  (p = {}) => adminRequests.get("/pos/sales/summary", { params: p }).then(unwrap),
   createReturn:     (b)      => adminRequests.post("/pos/returns", b).then(unwrap),
+  // M-Pesa prompt (STK push) from the till; cashier-permitted (PIN token in the body / header)
+  sendMpesaPrompt:  (b)      => adminRequests.post("/pos/mpesa", b).then(unwrap),
+  getMpesaPrompt:   (id, o = {}) => adminRequests.get(`/pos/mpesa/${id}`, { headers: o.cashierToken ? { "x-pos-cashier": o.cashierToken } : undefined }).then(unwrap),
+  listUnclaimedMpesa: (p = {}, o = {}) => adminRequests.get("/pos/mpesa/unclaimed", { params: p, signal: o.signal, headers: o.cashierToken ? { "x-pos-cashier": o.cashierToken } : undefined }).then(unwrap),
   listReturns:      (p = {}, o = {}) => adminRequests.get("/pos/returns", { params: p, signal: o.signal }).then(unwrap),
 
   // Tax Groups

@@ -789,6 +789,7 @@ const INV_POS_DEFAULTS = {
   vatPIN: "", kraETIMSEnabled: false, decimalPlaces: 2, defaultMarkupPercent: 0, minMarginPercent: 10, pricesIncludeVat: true, maxDiscountPercent: 100, maxDiscountType: "percent", maxDiscountAmount: 0,
   blindClose: true, cashierPins: false, requirePinPerSale: false, pinIdleLockMinutes: 5, pinLength: "4",
   allowExpiredSale: false, cashDiffAllowed: 100,
+  mpesaPromptEnabled: false, mpesaPromptShortCode: "",
 };
 
 const COLLECTION_COLUMNS = {
@@ -1508,6 +1509,7 @@ const CompanySettings = () => {
   const queryClient = useQueryClient();
 
   const [invPOSForm, setInvPOSForm] = useState(INV_POS_DEFAULTS);
+  const [invMpesaAccounts, setInvMpesaAccounts] = useState([]); // M-Pesa accounts from Company Setup (read-only here)
   const [invEtimsCompany, setInvEtimsCompany] = useState(null); // company KRA eTIMS status (read-only here)
   const [loadingInvPOS, setLoadingInvPOS] = useState(false);
   const [savingInvPOS, setSavingInvPOS] = useState(false);
@@ -1842,7 +1844,10 @@ const CompanySettings = () => {
           pinLength: String(d.pinLength ?? 4),
           allowExpiredSale:  d.allowExpiredSale  ?? false,
           cashDiffAllowed:   d.cashDiffAllowed   ?? 100,
+          mpesaPromptEnabled: d.mpesaPromptEnabled ?? false,
+          mpesaPromptShortCode: d.mpesaPromptShortCode ?? "",
         });
+        setInvMpesaAccounts(Array.isArray(d.mpesaAccounts) ? d.mpesaAccounts : []);
         setInvEtimsCompany(d.etimsCompany || null);
         setDirtyInvPOS(false);
       }
@@ -4656,6 +4661,46 @@ const CompanySettings = () => {
                   <p className="mt-0.5 text-[10px] text-slate-400">The till signs in on the last digit. Changing it means everyone resets their PIN.</p>
                 </div>
               </div>
+            </div>
+          </Card>
+
+          <Card title="M-Pesa at the till" subtitle="Send an M-Pesa PIN prompt to the customer's phone from checkout.">
+            <div className="space-y-3">
+              <ToggleRow checked={invPOSForm.mpesaPromptEnabled}
+                onChange={(e) => { setInvPOSForm((f) => ({ ...f, mpesaPromptEnabled: e.target.checked })); setDirtyInvPOS(true); }}
+                title="Send M-Pesa prompts from the till"
+                description="The cashier types the customer's number, the customer enters their PIN, and the sale takes the amount and M-Pesa code from Safaricom — no typing codes. Typing a code by hand still works." />
+              {(() => {
+                const accounts = invMpesaAccounts;
+                const picked = accounts.find((a) => a.shortCode === invPOSForm.mpesaPromptShortCode);
+                const inUse = picked || accounts.find((a) => a.primary) || accounts[0];
+                return (
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-slate-700">Prompt from</label>
+                      <AppSelect
+                        value={invPOSForm.mpesaPromptShortCode || ""}
+                        onChange={(v) => { setInvPOSForm((f) => ({ ...f, mpesaPromptShortCode: v ?? "" })); setDirtyInvPOS(true); }}
+                        options={[{ value: "", label: "Company's main M-Pesa account" }, ...accounts.map((a) => ({
+                          value: a.shortCode,
+                          label: `${a.name || a.shortCode} · ${a.kind === "buygoods" ? `Till ${a.tillNumber || "?"}` : `Paybill ${a.shortCode}`}${a.ready ? "" : " (not ready)"}`,
+                        }))]}
+                        size="md"
+                        disabled={!invPOSForm.mpesaPromptEnabled}
+                      />
+                    </div>
+                    <div className="col-span-2 self-end">
+                      <div className={`border px-3 py-2 text-[11px] ${inUse?.ready ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+                        {!accounts.length
+                          ? <>No M-Pesa account is set up yet. Add one under Company Setup → Payment Integrations.</>
+                          : inUse?.ready
+                            ? <>Customers pay to {inUse.kind === "buygoods" ? `till ${inUse.tillNumber}` : `paybill ${inUse.shortCode}`} ({inUse.name || inUse.shortCode}).</>
+                            : <>{inUse?.name || inUse?.shortCode} is missing its Daraja keys or passkey{inUse?.kind === "buygoods" ? " or till number" : ""}. Finish it under Company Setup → Payment Integrations.</>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </Card>
 

@@ -372,7 +372,9 @@ const createBlankPaymentForm = (sequence = 1) => ({
   name: `Paybill Configuration ${sequence}`,
   enabled: false,
   isActive: false,
+  kind: "paybill",
   shortCode: "",
+  tillNumber: "",
   consumerKey: "",
   consumerSecret: "",
   passkey: "",
@@ -407,7 +409,9 @@ const normalizePaymentEditor = (config = {}) => {
     name: config.name || "",
     enabled: Boolean(config.enabled),
     isActive: Boolean(config.isActive),
+    kind: config.kind === "buygoods" ? "buygoods" : "paybill",
     shortCode: config.shortCode || "",
+    tillNumber: config.tillNumber || "",
     consumerKey: "",
     consumerSecret: "",
     passkey: "",
@@ -1718,9 +1722,15 @@ export default function CompanySetupPage() {
       return;
     }
 
+    const isBuyGoods = paymentForm.kind === "buygoods";
+    if (isBuyGoods && !String(paymentForm.tillNumber || "").trim()) {
+      toast.error("Enter the Buy Goods till number (the Store number goes in the short code field)");
+      return;
+    }
+
     if (paymentForm.isActive) {
       const missing = [];
-      if (!paymentForm.shortCode.trim()) missing.push("Paybill number");
+      if (!paymentForm.shortCode.trim()) missing.push(isBuyGoods ? "Store number" : "Paybill number");
       if (!(paymentForm.hasConsumerKey || paymentForm.consumerKey.trim())) missing.push("Consumer key");
       if (!(paymentForm.hasConsumerSecret || paymentForm.consumerSecret.trim())) missing.push("Consumer secret");
       if (!(paymentForm.hasPasskey || paymentForm.passkey.trim())) missing.push("Passkey");
@@ -1736,7 +1746,9 @@ export default function CompanySetupPage() {
       name: trimmedName,
       enabled: Boolean(paymentForm.enabled),
       isActive: Boolean(paymentForm.enabled && paymentForm.isActive),
+      kind: isBuyGoods ? "buygoods" : "paybill",
       shortCode: paymentForm.shortCode.trim(),
+      tillNumber: isBuyGoods ? String(paymentForm.tillNumber || "").trim() : "",
       defaultCashbookAccountId: paymentForm.defaultCashbookAccountId || "",
       unmatchedPaymentMode: paymentForm.unmatchedPaymentMode,
       postingMode: paymentForm.postingMode,
@@ -4826,9 +4838,27 @@ export default function CompanySetupPage() {
                 <Input value={paymentForm.name} onChange={(e) => setPaymentForm((prev) => ({ ...prev, name: e.target.value }))} placeholder="Example: Main Residential Paybill" />
               </div>
               <div>
-                <label className="text-xs font-bold text-slate-700">Paybill Number<Required /></label>
-                <Input value={paymentForm.shortCode} onChange={(e) => setPaymentForm((prev) => ({ ...prev, shortCode: e.target.value.replace(/[^\d]/g, "") }))} placeholder="Example: 522522" maxLength={7} />
+                <label className="text-xs font-bold text-slate-700">Account Type<Required /></label>
+                <AppSelect
+                  value={paymentForm.kind || "paybill"}
+                  onChange={(v) => setPaymentForm((prev) => ({ ...prev, kind: v === "buygoods" ? "buygoods" : "paybill" }))}
+                  options={[
+                    { value: "paybill", label: "Paybill" },
+                    { value: "buygoods", label: "Buy Goods (Till)" },
+                  ]}
+                  size="md"
+                />
               </div>
+              <div>
+                <label className="text-xs font-bold text-slate-700">{paymentForm.kind === "buygoods" ? "Store Number" : "Paybill Number"}<Required /></label>
+                <Input value={paymentForm.shortCode} onChange={(e) => setPaymentForm((prev) => ({ ...prev, shortCode: e.target.value.replace(/[^\d]/g, "") }))} placeholder={paymentForm.kind === "buygoods" ? "Head office / store number" : "Example: 522522"} maxLength={7} />
+              </div>
+              {paymentForm.kind === "buygoods" && (
+                <div>
+                  <label className="text-xs font-bold text-slate-700">Till Number<Required /></label>
+                  <Input value={paymentForm.tillNumber || ""} onChange={(e) => setPaymentForm((prev) => ({ ...prev, tillNumber: e.target.value.replace(/[^\d]/g, "") }))} placeholder="The till customers pay to" maxLength={8} />
+                </div>
+              )}
               <div>
                 <label className="text-xs font-bold text-slate-700">Default Receiving Cashbook<Required /></label>
                 <AppSelect

@@ -13,13 +13,50 @@ import { resolvePropertyAccountingContext } from "../../services/propertyAccount
 import { ensureSystemChartOfAccounts } from "../../services/chartOfAccountsService.js";
 import { enqueueJob } from "../../services/jobQueue.js";
 import { resolveAuditActorUserId } from "../../utils/systemActor.js";
-import { getAccessibleCompanyIds } from "../../utils/permissionControl.js";
+import { getAccessibleCompanyIds, hasCompanyActionPermission } from "../../utils/permissionControl.js";
+import { attachResolvedCompany } from "../verifyToken.js";
 import { createError } from "../../utils/error.js";
 import { resolveBusinessId } from "../../utils/requestContext.js";
 
-const PREVIOUS_READING_STATUSES = ["draft", "billed"];
-const DUPLICATE_BLOCKING_STATUSES = ["draft", "billed"];
+// "scheduled" is an unbilled reading waiting for its billing period, so it counts wherever a
+// draft does.
+const UNBILLED_STATUSES = ["draft", "scheduled"];
+const PREVIOUS_READING_STATUSES = [...UNBILLED_STATUSES, "billed"];
+const DUPLICATE_BLOCKING_STATUSES = [...UNBILLED_STATUSES, "billed"];
 const ACTIVE_TENANT_STATUSES = ["active", "overdue"];
+
+// Billing periods are Nairobi calendar months. Africa/Nairobi is UTC+3 all year (no daylight
+// saving), so the month maths is done explicitly here and does not depend on the server's TZ.
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+const BILL_CLAIM_TTL_MS = 5 * 60 * 1000;
+
+/** Nairobi midnight on the 1st of a "YYYY-MM" billing period, or null if it isn't one. */
+export const meterPeriodStart = (billingPeriod) => {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(billingPeriod || "").trim());
+  if (!match) return null;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1) - EAT_OFFSET_MS);
+};
+
+const nairobiMonthOf = (date) => {
+  const shifted = new Date(new Date(date).getTime() + EAT_OFFSET_MS);
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+
+/**
+ * A meter bill is dated inside its billing period: the reading date when it falls in the period,
+ * otherwise the period's first day (a January reading taken on 31 Dec is billed on 1 Jan).
+ */
+export const defaultMeterInvoiceDate = ({ readingDate, billingPeriod }) => {
+  const start = meterPeriodStart(billingPeriod);
+  const date = normalizeDate(readingDate);
+  if (!start || nairobiMonthOf(date) === String(billingPeriod).trim()) return date;
+  return start;
+};
+
+const formatNairobiDate = (date) =>
+  new Date(date)
+    .toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Nairobi" })
+    .replace("Sept", "Sep");
 
 const normalizeDate = (value, fallback = new Date()) => {
   const date = value ? new Date(value) : new Date(fallback);
@@ -458,7 +495,7 @@ export const getMeterReadings = async (req, res, next) => {
       if (query.property) {
         const foSet = new Set(foPropertyIds.map(String));
         if (!foSet.has(String(query.property))) {
-          return res.status(200).json({ success: true, data: [], total: 0, page: 1, pages: 1 });
+          return res.status(200).json({ success: true, data: [], total: 0, page: 1, pages: 1, scheduledCount: 0, scheduledAmount: 0 });
         }
       } else {
         query.property = { $in: foPropertyIds };
@@ -468,13 +505,19 @@ export const getMeterReadings = async (req, res, next) => {
     const pageNum = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(req.query.limit, 10) || 5000, 1), 5000);
 
-    const [readings, total] = await Promise.all([
+    // Readings waiting on the billing schedule, across the whole filter (not just this page).
+    const scheduledOnly = !req.query.status || req.query.status === "scheduled";
+    // (find, not aggregate, so mongoose casts the string ids in the filter; scheduled readings are few)
+    const [readings, total, scheduledRows] = await Promise.all([
       populateReadingQuery(MeterReading.find(query))
         .sort({ readingDate: -1, createdAt: -1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum),
       MeterReading.countDocuments(query),
+      scheduledOnly ? MeterReading.find({ ...query, status: "scheduled" }).select("amount -_id").lean() : [],
     ]);
+    const scheduledCount = scheduledRows.length;
+    const scheduledAmount = Number(scheduledRows.reduce((sum, row) => sum + Number(row.amount || 0), 0).toFixed(2));
 
     const lastSmsByReading = await getLastSentByRecord({ businessId, contextTypes: ["meter_reading"], recordIds: readings.map((r) => r._id) });
     const readingsWithSms = readings.map((r) => ({ ...(r.toObject ? r.toObject() : r), lastSmsAt: lastSmsByReading.get(String(r._id))?.sms || null, lastEmailAt: lastSmsByReading.get(String(r._id))?.email || null }));
@@ -485,6 +528,8 @@ export const getMeterReadings = async (req, res, next) => {
       total,
       page: pageNum,
       pages: Math.ceil(total / limitNum),
+      scheduledCount,
+      scheduledAmount,
     });
   } catch (err) {
     next(err);
@@ -762,8 +807,8 @@ export const updateMeterReading = async (req, res, next) => {
 
     ensureReadingAccess(req, reading);
 
-    if (reading.status !== "draft") {
-      return next(createError(400, "Only draft meter readings can be edited."));
+    if (!UNBILLED_STATUSES.includes(reading.status)) {
+      return next(createError(400, "Only draft or scheduled meter readings can be edited."));
     }
 
     const payload = await buildReadingPayload({ req, existingReading: reading });
@@ -779,6 +824,11 @@ export const updateMeterReading = async (req, res, next) => {
     Object.assign(reading, payload, {
       updatedBy: await resolveActorUserId(req, { businessId: payload.business }),
     });
+    // A scheduled reading stays scheduled and follows its (possibly new) billing period. If that
+    // period has already started, the next daily run bills it.
+    if (reading.status === "scheduled") {
+      reading.scheduledFor = meterPeriodStart(reading.billingPeriod);
+    }
 
     await reading.save();
 
@@ -856,6 +906,8 @@ export const deleteMeterReading = async (req, res, next) => {
       reason:
         reading.status === "void"
           ? "Voided meter reading deleted from register."
+          : reading.status === "scheduled"
+          ? "Scheduled meter reading deleted from register (taken off the billing schedule)."
           : "Draft meter reading deleted from register.",
       deletedInvoiceId: null,
     });
@@ -909,11 +961,101 @@ export const voidMeterReading = async (req, res, next) => {
   }
 };
 
-// Shared by the single-item route and the batch-bill loop below. The batch loop passes a
-// `batchContext` so createTenantInvoiceRecord reuses one set of property/unit/tenant/account
-// caches across the whole batch instead of every reading cold-resolving its own; see the
-// identical pattern in latePenalties.js's processLatePenalties.
-const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDateOverride, dueDate: dueDateOverride, description: descriptionOverride, chartAccountId: chartAccountIdOverride, actorUserId: actorUserIdOverride = null, batchContext = null }) => {
+// Whether this user may bill a reading before its billing period starts ("Bill now").
+const canBillEarly = async (req) => {
+  if (req.user?.isSystemAdmin || req.user?.superAdminAccess) return true;
+  const company = await attachResolvedCompany(req);
+  return hasCompanyActionPermission({
+    user: req.user,
+    company,
+    moduleKey: "propertyManagement",
+    resource: "meterReadings",
+    action: "billEarly",
+  });
+};
+
+// Two Bill clicks, or a click racing the daily job, must never create two invoices for one
+// reading. The TenantInvoice {business, idempotencyKey} unique index can't be used for this: it
+// ignores status, and cancelling a meter invoice puts its reading back to draft so it can be billed
+// again (releaseMeterReadingLinkedToInvoice) — a fixed "meter_reading:<id>" key would block that
+// re-bill forever, or worse hand back the cancelled invoice. So the reading itself is claimed
+// atomically instead: only one caller can move billingClaimedAt from empty to "now". A claim older
+// than BILL_CLAIM_TTL_MS is treated as abandoned (e.g. the process died mid-bill) and can be retaken.
+const claimReadingForBilling = async (readingId) => {
+  const now = new Date();
+  const claimed = await MeterReading.findOneAndUpdate(
+    {
+      _id: readingId,
+      status: { $in: UNBILLED_STATUSES },
+      billedInvoice: null,
+      $or: [
+        { billingClaimedAt: null },
+        { billingClaimedAt: { $lt: new Date(now.getTime() - BILL_CLAIM_TTL_MS) } },
+      ],
+    },
+    { $set: { billingClaimedAt: now } },
+    { new: true }
+  );
+  if (!claimed) {
+    throw createError(409, "This meter reading is already billed or is being billed right now.");
+  }
+  return claimed;
+};
+
+const releaseBillingClaim = (reading) =>
+  MeterReading.updateOne(
+    { _id: reading._id, billingClaimedAt: reading.billingClaimedAt },
+    { $set: { billingClaimedAt: null } }
+  ).catch(() => null);
+
+// Puts a reading whose billing period hasn't started on the schedule instead of billing it.
+const scheduleReading = async ({ req, reading, periodStart, actorUserId = null }) => {
+  if (reading.status !== "scheduled" || String(reading.scheduledFor?.getTime?.()) !== String(periodStart.getTime())) {
+    const actor = actorUserId || (await resolveActorUserId(req, { businessId: String(reading.business || "") }).catch(() => null));
+    const updated = await MeterReading.findOneAndUpdate(
+      { _id: reading._id, status: { $in: UNBILLED_STATUSES }, billedInvoice: null },
+      {
+        $set: {
+          status: "scheduled",
+          scheduledFor: periodStart,
+          ...(reading.status === "scheduled" ? {} : { scheduledAt: new Date(), scheduledBy: actor }),
+          updatedBy: actor || reading.updatedBy || null,
+        },
+      },
+      { new: true }
+    );
+    if (!updated) throw createError(409, "This meter reading is already billed or is being billed right now.");
+  }
+
+  return {
+    scheduled: true,
+    reading: await populateReadingQuery(MeterReading.findById(reading._id)),
+    message: `Scheduled: bills on ${formatNairobiDate(periodStart)}`,
+  };
+};
+
+// Shared by the single-item route, the batch-bill loop below and the daily scheduled-billing job
+// (scheduledMeterBillingService.js). The batch loop passes a `batchContext` so
+// createTenantInvoiceRecord reuses one set of property/unit/tenant/account caches across the whole
+// batch instead of every reading cold-resolving its own; see the identical pattern in
+// latePenalties.js's processLatePenalties.
+//
+// A reading whose billing period hasn't started (period start after now, Nairobi time) is put on
+// the schedule instead of billed — unless billNow is asked for by someone with meterReadings.billEarly.
+// Returns { scheduled: true, reading, message } in that case.
+export const performBillMeterReading = async ({
+  req,
+  readingId,
+  invoiceDate: invoiceDateOverride,
+  dueDate: dueDateOverride,
+  description: descriptionOverride,
+  chartAccountId: chartAccountIdOverride,
+  actorUserId: actorUserIdOverride = null,
+  batchContext = null,
+  billNow = false,
+  billEarlyAllowed = false,
+  now = new Date(),
+}) => {
   const reading = await MeterReading.findById(readingId);
   if (!reading) {
     throw createError(404, "Meter reading not found.");
@@ -930,7 +1072,22 @@ const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDat
   }
 
   if (reading.status === "billed" || reading.billedInvoice) {
-    throw createError(400, "This meter reading has already been billed.");
+    throw createError(409, "This meter reading has already been billed.");
+  }
+
+  const periodStart = meterPeriodStart(reading.billingPeriod);
+  const periodNotStarted = Boolean(periodStart) && periodStart.getTime() > new Date(now).getTime();
+
+  if (periodNotStarted) {
+    if (!billNow) {
+      return scheduleReading({ req, reading, periodStart, actorUserId: actorUserIdOverride });
+    }
+    if (!billEarlyAllowed) {
+      throw createError(
+        403,
+        `You don't have the right to bill a meter reading before its billing period starts (${reading.billingPeriod}). Leave it scheduled, or ask an administrator for "Bill a meter reading before its period starts".`
+      );
+    }
   }
 
   const accountingContext = await resolvePropertyAccountingContext({
@@ -941,39 +1098,54 @@ const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDat
 
   const activeTenant = await resolveBillableTenantForReading(reading);
 
-  const invoiceDate = normalizeDate(invoiceDateOverride || reading.readingDate || new Date());
+  const invoiceDate = invoiceDateOverride
+    ? normalizeDate(invoiceDateOverride)
+    : defaultMeterInvoiceDate({ readingDate: reading.readingDate, billingPeriod: reading.billingPeriod });
   const dueDate = normalizeDate(dueDateOverride || invoiceDate, invoiceDate);
 
   const invoiceDescription =
     descriptionOverride ||
     `${reading.utilityType} meter reading for ${reading.billingPeriod} (${reading.previousReading} to ${reading.currentReading}, ${reading.unitsConsumed} units @ ${reading.rate})`;
 
-  const creationResult = await createTenantInvoiceRecord({
-    req,
-    payload: {
-      business: String(reading.business),
-      property: String(accountingContext.propertyId),
-      landlord: String(accountingContext.landlordId),
-      tenant: String(activeTenant._id),
-      unit: String(reading.unit),
-      category: "UTILITY_CHARGE",
-      amount: Number(reading.amount || 0),
-      description: invoiceDescription,
-      invoiceDate,
-      dueDate,
-      chartAccountId: chartAccountIdOverride || null,
-      metadata: {
-        includeInLandlordStatement: true,
-        includeInCategoryTotals: true,
-        sourceTransactionType: "meter_reading",
-        meterReadingId: String(reading._id),
-        utilityType: reading.utilityType,
-        meterUtilityType: reading.utilityType,
-        billingPeriod: reading.billingPeriod,
+  const claimedReading = await claimReadingForBilling(reading._id);
+
+  let creationResult;
+  try {
+    creationResult = await createTenantInvoiceRecord({
+      req,
+      payload: {
+        business: String(reading.business),
+        property: String(accountingContext.propertyId),
+        landlord: String(accountingContext.landlordId),
+        tenant: String(activeTenant._id),
+        unit: String(reading.unit),
+        category: "UTILITY_CHARGE",
+        amount: Number(reading.amount || 0),
+        description: invoiceDescription,
+        invoiceDate,
+        dueDate,
+        chartAccountId: chartAccountIdOverride || null,
+        metadata: {
+          includeInLandlordStatement: true,
+          includeInCategoryTotals: true,
+          sourceTransactionType: "meter_reading",
+          meterReadingId: String(reading._id),
+          utilityType: reading.utilityType,
+          meterUtilityType: reading.utilityType,
+          billingPeriod: reading.billingPeriod,
+        },
       },
-    },
-    options: batchContext ? { skipEnsureSystemAccounts: true, deferPostProcessing: true, batchContext } : {},
-  });
+      options: {
+        ...(batchContext ? { skipEnsureSystemAccounts: true, deferPostProcessing: true, batchContext } : {}),
+        ...(actorUserIdOverride ? { actorUserId: actorUserIdOverride } : {}),
+        // "Bill now" before the period starts: the invoice is still dated the period start.
+        allowFutureInvoiceDate: periodNotStarted && billNow && billEarlyAllowed,
+      },
+    });
+  } catch (err) {
+    await releaseBillingClaim(claimedReading);
+    throw err;
+  }
 
   const invoice = batchContext ? creationResult.invoice : creationResult;
   const touchedAccountIds = batchContext ? creationResult.touchedAccountIds || [] : [];
@@ -983,12 +1155,15 @@ const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDat
   reading.status = "billed";
   reading.billedInvoice = invoice._id;
   reading.billedAt = new Date();
+  reading.billingClaimedAt = null;
+  reading.markModified("billingClaimedAt"); // the claim was set in the DB, not on this doc
   reading.updatedBy = actorUserId;
   await reading.save();
 
   const populatedReading = await populateReadingQuery(MeterReading.findById(reading._id));
 
   return {
+    scheduled: false,
     reading: populatedReading,
     invoice,
     tenantId: String(activeTenant._id),
@@ -999,6 +1174,7 @@ const performBillMeterReading = async ({ req, readingId, invoiceDate: invoiceDat
 
 export const billMeterReading = async (req, res, next) => {
   try {
+    const billNow = req.body?.billNow === true || req.body?.billNow === "true";
     const result = await performBillMeterReading({
       req,
       readingId: req.params.id,
@@ -1006,13 +1182,58 @@ export const billMeterReading = async (req, res, next) => {
       dueDate: req.body.dueDate,
       description: req.body.description,
       chartAccountId: req.body.chartAccountId,
+      billNow,
+      billEarlyAllowed: billNow ? await canBillEarly(req) : false,
     });
+
+    if (result.scheduled) {
+      return res.status(200).json({
+        success: true,
+        scheduled: true,
+        data: result.reading,
+        message: result.message,
+      });
+    }
 
     return res.status(200).json({
       message: "Meter reading billed successfully.",
       reading: result.reading,
       invoice: result.invoice,
+      scheduled: false,
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Takes a scheduled reading off the billing schedule: it goes back to an ordinary draft.
+export const unscheduleMeterReading = async (req, res, next) => {
+  try {
+    const reading = await MeterReading.findById(req.params.id).select("business status").lean();
+    if (!reading) {
+      return next(createError(404, "Meter reading not found."));
+    }
+
+    ensureReadingAccess(req, reading);
+
+    if (reading.status !== "scheduled") {
+      return next(createError(400, "Only scheduled meter readings can be unscheduled."));
+    }
+
+    const actorUserId = await resolveActorUserId(req, { businessId: String(reading.business || "") }).catch(() => null);
+    const updated = await MeterReading.findOneAndUpdate(
+      { _id: reading._id, status: "scheduled", billedInvoice: null },
+      {
+        $set: { status: "draft", scheduledFor: null, scheduledAt: null, scheduledBy: null, ...(actorUserId ? { updatedBy: actorUserId } : {}) },
+      },
+      { new: true }
+    );
+    if (!updated) {
+      return next(createError(409, "This meter reading was billed or changed just now. Refresh and try again."));
+    }
+
+    const populated = await populateReadingQuery(MeterReading.findById(reading._id));
+    return res.status(200).json({ success: true, data: populated });
   } catch (err) {
     next(err);
   }
@@ -1072,12 +1293,16 @@ export const billMeterReadingsBatch = async (req, res, next) => {
       return next(createError(400, "At least one meter reading id is required."));
     }
 
+    const billNow = req.body?.billNow === true || req.body?.billNow === "true";
+    const billEarlyAllowed = billNow ? await canBillEarly(req) : false;
+
     const readings = await MeterReading.find({ _id: { $in: validIds } })
       .select("business property unit tenant readingDate")
       .lean();
     const readingById = new Map(readings.map((r) => [String(r._id), r]));
 
     const succeeded = [];
+    const scheduled = [];
     const failed = [];
 
     // Group by business so one ensureSystemChartOfAccounts + one $in prefetch of property/unit/tenant
@@ -1132,16 +1357,22 @@ export const billMeterReadingsBatch = async (req, res, next) => {
       const touchedAccountIds = new Set();
 
       for (const readingId of groupIds) {
-        const readingDoc = readingById.get(readingId);
         try {
+          // No invoiceDate here: each bill gets the same default as a single bill (the reading
+          // date inside its billing period, else the period start).
           const result = await performBillMeterReading({
             req,
             readingId,
-            invoiceDate: readingDoc?.readingDate,
-            dueDate: readingDoc?.readingDate,
             actorUserId,
             batchContext,
+            billNow,
+            billEarlyAllowed,
           });
+
+          if (result.scheduled) {
+            scheduled.push({ id: readingId, reading: result.reading, scheduled: true, message: result.message });
+            continue;
+          }
 
           if (result.tenantId) touchedTenantIds.add(result.tenantId);
           for (const accountId of result.touchedAccountIds || []) {
@@ -1162,6 +1393,7 @@ export const billMeterReadingsBatch = async (req, res, next) => {
             id: readingId,
             reading: result.reading,
             invoice: result.invoice,
+            scheduled: false,
             message: "Meter reading billed successfully.",
           });
         } catch (error) {
@@ -1183,6 +1415,9 @@ export const billMeterReadingsBatch = async (req, res, next) => {
       failed,
       succeededCount: succeeded.length,
       failedCount: failed.length,
+      // readings put on the billing schedule are not billed: they are kept out of succeeded
+      scheduled,
+      scheduledCount: scheduled.length,
     });
   } catch (err) {
     next(err);

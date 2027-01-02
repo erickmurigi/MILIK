@@ -1,13 +1,14 @@
 // Checkout (web POSTerminal checkout modal): customer, payment lines (split across methods, with the M-Pesa
 // code / card auth the method needs), amount handed over with quick-cash buttons, change due, notes, SMS receipt.
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 import { View, Text, Pressable, Switch, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import PosSheet, { Chip } from './PosSheet';
 import CreditCustomerHint from './CreditCustomerHint';
+import MpesaPromptBox from './MpesaPromptBox';
 import { Button, FieldRow, TextField, theme, tones } from '../milik';
 import {
-  changeDue, cleanPinInput, kes, payTotalOf, quickCash, type PayMethod, type PaymentLine,
+  changeDue, cleanPinInput, kes, payTotalOf, quickCash, type MpesaPrompt, type PayMethod, type PaymentLine,
 } from '../../utils/pos';
 import { r2 } from '../../utils/posPricing';
 
@@ -20,12 +21,15 @@ export type CheckoutForm = {
 };
 
 export default function CheckoutSheet({
-  visible, onClose, grandTotal, methods, form, setForm, showPin, smsOn, setSmsOn, submitting, onComplete, overlay,
+  visible, onClose, grandTotal, methods, form, setForm, showPin, smsOn, setSmsOn, submitting, onComplete, overlay, mpesaPrompt,
 }: {
   visible: boolean; onClose: () => void; grandTotal: number; methods: PayMethod[];
   form: CheckoutForm; setForm: (patch: Partial<CheckoutForm>) => void; showPin: boolean;
   smsOn: boolean; setSmsOn: (v: boolean) => void; submitting: boolean; onComplete: () => void; overlay?: ReactNode;
+  /** M-Pesa prompts from the till are on (POS settings): the session / branch / PIN cashier they go out under */
+  mpesaPrompt?: { sessionId: string; locationId: string; cashierToken?: string } | null;
 }) {
+  const [promptLine, setPromptLine] = useState<number | null>(null);
   const { payments, amountTendered } = form;
   const payTotal = payTotalOf(payments);
   const change = changeDue(amountTendered, payments, grandTotal);
@@ -34,6 +38,16 @@ export default function CheckoutSheet({
   const cashOnly = payments.length === 1 && payments[0].method === 'cash';
   const onCredit = payments.some((p) => p.method === 'credit');
   const creditAmount = r2(payments.reduce((t, p) => t + (p.method === 'credit' ? Number(p.amount || 0) : 0), 0));
+  const usedStk = payments.map((p) => p.stkRequest).filter((x): x is string => !!x);
+  // a prompt paid: the line becomes that payment (the server reads amount + code from it); the rest goes on cash
+  const promptPaid = (i: number, r: MpesaPrompt) => {
+    setPromptLine(null);
+    const paid = r2(Number(r.paidAmount || r.amount || 0));
+    const next = payments.map((p, j) => (j === i ? { method: 'mpesa', amount: String(paid), ref: r.receiptNumber || '', stkRequest: String(r._id) } : p));
+    const owed = r2(grandTotal - payTotalOf(next));
+    setForm({ payments: owed > 0 ? [...next, { method: 'cash', amount: String(owed) }] : next, amountTendered: '' });
+  };
+  const remainingFor = (i: number) => Math.max(0, r2(grandTotal - payTotalOf(payments.filter((_, j) => j !== i))));
 
   return (
     <PosSheet
@@ -87,6 +101,17 @@ export default function CheckoutSheet({
         </View>
         {payments.map((p, i) => {
           const m = methods.find((x) => x.code === p.method);
+          if (p.stkRequest) return (
+            <View key={i} style={[s.payBox, s.paidBox]}>
+              <Ionicons name="checkmark-circle" size={18} color={tones.success.fg} />
+              <Text style={s.paidTxt} numberOfLines={1}>M-Pesa paid · {p.ref || 'confirmed'}</Text>
+              <Text style={s.paidAmt}>{kes(Number(p.amount || 0))}</Text>
+              <Pressable onPress={() => setForm({ payments: payments.filter((_, j) => j !== i).length ? payments.filter((_, j) => j !== i) : [{ method: 'cash', amount: '' }] })}
+                hitSlop={6} accessibilityLabel="Take this M-Pesa payment off the sale">
+                <Ionicons name="close" size={18} color={tones.danger.fg} />
+              </Pressable>
+            </View>
+          );
           return (
             <View key={i} style={s.payBox}>
               <View style={s.chips}>
@@ -103,6 +128,17 @@ export default function CheckoutSheet({
                   <TextField value={p.ref || ''} onChangeText={(v) => setPay(i, { ref: v.toUpperCase() })} placeholder={m.refLabel || 'Reference'} autoCapitalize="characters" />
                 ) : null}
               </FieldRow>
+              {mpesaPrompt && p.method === 'mpesa' ? (promptLine === i ? (
+                <MpesaPromptBox
+                  sessionId={mpesaPrompt.sessionId} locationId={mpesaPrompt.locationId} cashierToken={mpesaPrompt.cashierToken}
+                  defaultPhone={form.customerPhone} defaultAmount={Number(p.amount || 0) || remainingFor(i)} usedIds={usedStk}
+                  onPaid={(r) => promptPaid(i, r)}
+                />
+              ) : (
+                <Pressable onPress={() => setPromptLine(i)} hitSlop={6} accessibilityRole="button">
+                  <Text style={s.link}>Send M-Pesa prompt to the customer’s phone</Text>
+                </Pressable>
+              )) : null}
             </View>
           );
         })}
@@ -150,6 +186,9 @@ const s = StyleSheet.create({
   payBox:    { gap: space.sm, padding: space.sm, borderWidth: StyleSheet.hairlineWidth, borderColor: color.border, borderRadius: radius.md },
   chips:     { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   remove:    { marginLeft: 'auto', padding: 4 },
+  paidBox:   { flexDirection: 'row', alignItems: 'center', borderColor: tones.success.border, backgroundColor: tones.success.bg },
+  paidTxt:   { flex: 1, fontSize: 13, fontWeight: '700', color: tones.success.fg },
+  paidAmt:   { fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'], color: tones.success.fg },
   alloc:     { fontSize: 12, fontWeight: '700' },
   lbl:       { fontSize: 12.5, fontWeight: '700', color: color.text },
   change:    { minHeight: theme.control.height, borderWidth: 1, borderRadius: radius.sm, justifyContent: 'center', alignItems: 'flex-end', paddingHorizontal: space.md },

@@ -103,6 +103,8 @@ import posReturnRoutes from "./modules/inventory/routes/posReturns.js";
 import posPinRoutes from "./modules/inventory/routes/posPins.js";
 import invTillRoutes          from "./modules/inventory/routes/tills.js";
 import posTillMovementRoutes  from "./modules/inventory/routes/tillMovements.js";
+import posMpesaRoutes        from "./modules/inventory/routes/posMpesa.js";
+import posPayCallbackRoutes  from "./modules/inventory/routes/posPayCallbacks.js";
 import invTaxGroupRoutes      from "./modules/inventory/routes/taxGroups.js";
 import invUnitRoutes          from "./modules/inventory/routes/units.js";
 import invCostTypeRoutes      from "./modules/inventory/routes/costTypes.js";
@@ -130,6 +132,7 @@ import carWashDisplayRoutes from "./modules/carwash/routes/display.js";
 import carWashCreditsRoutes from "./modules/carwash/routes/credits.js";
 import { processDueBilling } from "./modules/carwash/controllers/creditAccountsController.js";
 import { processAutoRentInvoices } from "./services/autoRentInvoicingService.js";
+import { processScheduledMeterBills } from "./services/scheduledMeterBillingService.js";
 import { applyDueRentReviews } from "./services/rentEscalationService.js";
 import { createPage } from "./services/browserService.js";
 import { processRenewalReminders } from "./modules/clients/services/renewalReminderService.js";
@@ -848,6 +851,8 @@ app.use("/api/pos/pins/verify",           posPinLimiter);
 app.use("/api/pos/pins",                  posPinRoutes);
 app.use("/api/inventory/tills",           invTillRoutes);
 app.use("/api/pos/till-movements",        posTillMovementRoutes);
+app.use("/api/pos/mpesa",               posMpesaRoutes);
+app.use("/api/pos/pay",                 posPayCallbackRoutes); // Safaricom STK callbacks (no login, IP-whitelisted)
 app.use("/api/inventory/tax-groups",      invTaxGroupRoutes);
 app.use("/api/inventory/units",           invUnitRoutes);
 app.use("/api/inventory/cost-types",      invCostTypeRoutes);
@@ -1100,6 +1105,31 @@ async function startServer() {
       console.log("[AutoInvoicing Cron] Scheduled — daily at 08:00 EAT");
     } catch (cronErr) {
       console.error("[AutoInvoicing Cron] Failed to schedule:", cronErr?.message || cronErr);
+    }
+
+    // ── Scheduled meter-reading bills ───────────────────────────────────────
+    // Runs at 00:10 EAT daily. Bills meter readings that were scheduled because their billing
+    // period hadn't started (e.g. a January reading taken 31 Dec), dated the period start.
+    // Catches up anything overdue; safe to run twice (readings are claimed before billing).
+    try {
+      const cron = await import("node-cron");
+      cron.default.schedule("10 0 * * *", trackJob("Scheduled meter bills", { schedule: "10 0 * * *", everyMinutes: 1440 }, async (job) => {
+        try {
+          const result = await processScheduledMeterBills();
+          if (result.due) {
+            console.log(`[MeterBilling Cron] Billed ${result.billed} of ${result.due} scheduled reading(s), ${result.failed} failed`);
+          }
+          if (result.errors.length) {
+            console.error("[MeterBilling Cron] Failures:", result.errors.slice(0, 20));
+          }
+        } catch (err) {
+          console.error("[MeterBilling Cron] Error:", err?.message || err);
+          job.fail(err);
+        }
+      }), { timezone: "Africa/Nairobi" });
+      console.log("[MeterBilling Cron] Scheduled — daily at 00:10 EAT");
+    } catch (cronErr) {
+      console.error("[MeterBilling Cron] Failed to schedule:", cronErr?.message || cronErr);
     }
 
     // ── Overdue invoice + pending_renewal contract cron ───────────────────────

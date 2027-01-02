@@ -35,6 +35,8 @@ export type PosSettings = {
   blindClose?: boolean;
   /** till PINs are this many digits for the whole company (4 or 6) */
   pinLength?: number;
+  /** the cashier can send an M-Pesa PIN prompt to the customer's phone from checkout */
+  mpesaPromptEnabled?: boolean;
 };
 
 export type PayMethod = { code: string; name: string; requireRef: boolean; refLabel: string };
@@ -56,7 +58,14 @@ export type CartLine = {
 };
 
 export type CartDiscount = { type: 'amount' | 'percent'; value: string };
-export type PaymentLine = { method: string; amount: string; ref?: string };
+/** stkRequest: paid through an M-Pesa prompt from the till — the server takes the amount and code from it */
+export type PaymentLine = { method: string; amount: string; ref?: string; stkRequest?: string };
+
+/** An M-Pesa prompt sent from the till (GET /pos/mpesa/:id). */
+export type MpesaPrompt = {
+  _id: string; status: 'pending' | 'paid' | 'failed' | 'used'; phone?: string; amount: number;
+  paidAmount?: number; receiptNumber?: string; paidAt?: string; message?: string;
+};
 
 export type HeldSale = {
   id: number; label: string; cart: CartLine[]; payments: PaymentLine[];
@@ -287,7 +296,7 @@ export const checkoutProblem = (
   const payTotal = payTotalOf(payments);
   if (payTotal < grandTotal) return `Short by ${kes(grandTotal - payTotal)} — adjust payment amount`;
   const methodOf = (code: string) => methods.find((m) => m.code === code);
-  const missing = payments.find((p) => methodOf(p.method)?.requireRef && !String(p.ref || '').trim());
+  const missing = payments.find((p) => !p.stkRequest && methodOf(p.method)?.requireRef && !String(p.ref || '').trim());
   if (missing) return `Enter the ${methodOf(missing.method)?.refLabel || 'reference'} for ${methodOf(missing.method)?.name || missing.method}`;
   const onCredit = payments.some((p) => p.method === 'credit');
   if (onCredit && !customerName.trim()) return "A credit sale needs the customer's name";
@@ -300,7 +309,9 @@ export const checkoutProblem = (
  * line so the server works out the change and keeps only the money actually taken (web handleCheckout).
  */
 export const outgoingPayments = (payments: PaymentLine[], amountTendered: string) => {
-  const out = payments.map((p) => ({ method: p.method, amount: Number(p.amount || 0), ...(p.ref ? { ref: String(p.ref).trim() } : {}) }));
+  const out = payments.map((p) => (p.stkRequest
+    ? { method: 'mpesa', amount: Number(p.amount || 0), stkRequest: p.stkRequest }
+    : { method: p.method, amount: Number(p.amount || 0), ...(p.ref ? { ref: String(p.ref).trim() } : {}) }));
   const extraCash = r2(Number(amountTendered || 0) - payTotalOf(payments));
   const cashIdx = out.map((p) => p.method).lastIndexOf('cash');
   if (extraCash > 0 && cashIdx >= 0) out[cashIdx].amount = r2(out[cashIdx].amount + extraCash);

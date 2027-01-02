@@ -94,6 +94,7 @@ const TRANSACTIONS = [
   ["CarWashLoyaltyCard", "Car Wash", "Loyalty cards"],
   ["CarWashJob", "Car Wash", "Jobs"],
 
+  ["POSMpesaRequest", "Inventory", "M-Pesa prompts sent from the till"],
   ["POSTillMovement", "Inventory", "Till movements"],
   ["POSApprovalUse", "Inventory", "Used manager PIN approvals"],
   ["POSReturn", "Inventory", "POS customer returns"],

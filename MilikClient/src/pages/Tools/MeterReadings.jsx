@@ -22,6 +22,7 @@ import {
   FaArrowRight,
   FaBan,
   FaBolt,
+  FaCalendarTimes,
   FaEdit,
   FaEnvelope,
   FaFileInvoiceDollar,
@@ -42,7 +43,7 @@ import { hasCompanyPermission } from "../../utils/permissions";
 import { adminRequests } from "../../utils/requestMethods";
 import { useConfirm } from "../../context/ConfirmContext";
 import { formatMoney } from "../../utils/money";
-import { fmtDate } from "../../utils/dates";
+import { fmtDate, localISODate } from "../../utils/dates";
 import { printTabularList } from "../../utils/printKit";
 import {
   billMeterReading,
@@ -53,6 +54,7 @@ import {
   deleteMeterReadingsBatch,
   downloadInvoicePdf,
   getMeterReadings,
+  unscheduleMeterReading,
   updateMeterReading,
   voidMeterReading,
 } from "../../redux/apiCalls";
@@ -127,6 +129,8 @@ const ACTIVE_TENANT_STATUSES = new Set(["active", "overdue"]);
 
 const getMeterPaymentStatus = (reading) => {
   if (reading.status === "void") return "voided";
+  // Waiting for its billing period to start — not a receivable yet.
+  if (reading.status === "scheduled") return "scheduled";
   const s = String(reading?.billedInvoice?.status || "").toLowerCase();
   if (s === "paid") return "paid";
   if (s === "partial") return "partial";
@@ -144,6 +148,7 @@ const PAYMENT_BADGE = {
   unpaid:  "border border-red-200 bg-red-50 text-red-700",
   vacant:  "border border-slate-300 bg-slate-50 text-slate-600",
   voided:  "border border-slate-200 bg-slate-100 text-slate-500",
+  scheduled: "border border-sky-200 bg-sky-50 text-sky-700",
 };
 
 const PAYMENT_LABEL = {
@@ -152,10 +157,48 @@ const PAYMENT_LABEL = {
   unpaid:  "Unpaid",
   vacant:  "Vacant",
   voided:  "Voided",
+  scheduled: "Scheduled",
 };
+
+// First day of a "YYYY-MM" billing period as a local Date (null if the period is malformed).
+const periodStartDate = (billingPeriod) => {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(billingPeriod || ""));
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, 1) : null;
+};
+
+// The day a scheduled reading bills: the server's scheduledFor, else its period start.
+const scheduledBillDate = (reading) => reading?.scheduledFor || periodStartDate(reading?.billingPeriod);
+
+// Invoice date for billing a reading: the reading date when it falls inside the billing
+// period, otherwise the first day of the period (e.g. a January reading taken 31 Dec).
+const billingInvoiceDate = ({ readingDate, billingPeriod }) => {
+  const period = String(billingPeriod || "");
+  const day = readingDate ? localISODate(readingDate) : "";
+  if (!/^\d{4}-\d{2}$/.test(period)) return day || undefined;
+  return day.slice(0, 7) === period ? day : `${period}-01`;
+};
+
+// Batch-bill result split into real invoices vs readings put on schedule. Scheduled items
+// may sit inside `succeeded` flagged `scheduled: true`; those are not counted as billed.
+const summarizeBatchBill = (response) => {
+  const succeeded = Array.isArray(response?.succeeded) ? response.succeeded : null;
+  const flagged = succeeded ? succeeded.filter((item) => item?.scheduled).length : 0;
+  return {
+    billedCount: succeeded ? succeeded.length - flagged : Number(response?.succeededCount ?? 0),
+    scheduledCount: Number(response?.scheduledCount ?? flagged),
+  };
+};
+
+// "12 billed · 60 scheduled for their period"
+const batchBillText = ({ billedCount, scheduledCount }) =>
+  [
+    (billedCount > 0 || scheduledCount === 0) && `${billedCount} billed`,
+    scheduledCount > 0 && `${scheduledCount} scheduled for their period`,
+  ].filter(Boolean).join(" · ");
 
 const METER_STATUS_MAP = {
   draft:   "border-orange-200 bg-orange-100 text-orange-700",
+  scheduled: "border-sky-200 bg-sky-50 text-sky-700",
   billed:  "border-green-200 bg-green-100 text-green-700",
   void:    "border-slate-200 bg-slate-100 text-slate-700",
   deleted: "border-red-200 bg-red-100 text-red-700",
@@ -234,6 +277,14 @@ const MeterReadings = () => {
     currentCompany,
     "meterReadings",
     "create", // server uses meterReadings.create for create, edit, delete, void and bill
+    "propertyManagement"
+  );
+  // Bill a scheduled reading before its period starts.
+  const canBillEarly = hasCompanyPermission(
+    currentUser || {},
+    currentCompany,
+    "meterReadings",
+    "billEarly",
     "propertyManagement"
   );
 
@@ -450,7 +501,7 @@ const MeterReadings = () => {
     const candidates = readings
       .filter((reading) => {
         if (editingId && String(reading?._id || "") === String(editingId)) return false;
-        if (!["draft", "billed"].includes(String(reading?.status || "").trim().toLowerCase())) return false;
+        if (!["draft", "scheduled", "billed"].includes(String(reading?.status || "").trim().toLowerCase())) return false;
         if (String(reading?.property?._id || reading?.property || "") !== String(form.property)) return false;
         if (String(reading?.unit?._id || reading?.unit || "") !== String(form.unit)) return false;
         if (String(reading?.utilityType || "").trim().toLowerCase() !== targetUtility) return false;
@@ -523,7 +574,7 @@ const MeterReadings = () => {
     const candidatesByUnit = new Map();
 
     readings.forEach((reading) => {
-      if (!["draft", "billed"].includes(String(reading?.status || "").trim().toLowerCase())) return;
+      if (!["draft", "scheduled", "billed"].includes(String(reading?.status || "").trim().toLowerCase())) return;
       if (String(reading?.property?._id || reading?.property || "") !== String(batchForm.property)) return;
       if (String(reading?.utilityType || "").trim().toLowerCase() !== targetUtility) return;
 
@@ -730,12 +781,13 @@ const MeterReadings = () => {
       // step, unless the admin explicitly wants to review the drafts first (the "Bill
       // Selected" bulk action already covers that path for any reading left as a draft).
       let billedCount = 0;
+      let scheduledCount = 0;
       let billFailedCount = 0;
       let billFailedList = [];
       if (batchForm.generateInvoices && createdIds.length) {
         try {
           const billResponse = await billMeterReadingsBatch(createdIds);
-          billedCount = billResponse?.succeededCount ?? billResponse?.succeeded?.length ?? 0;
+          ({ billedCount, scheduledCount } = summarizeBatchBill(billResponse));
           billFailedCount = billResponse?.failedCount ?? billResponse?.failed?.length ?? 0;
           billFailedList = Array.isArray(billResponse?.failed) ? billResponse.failed : [];
         } catch (billError) {
@@ -755,7 +807,7 @@ const MeterReadings = () => {
       if (createdCount > 0) {
         parts.push(
           batchForm.generateInvoices
-            ? `${billedCount} of ${createdCount} captured reading${createdCount > 1 ? "s" : ""} invoiced`
+            ? `${createdCount} reading${createdCount > 1 ? "s" : ""} captured: ${batchBillText({ billedCount, scheduledCount })}`
             : `${createdCount} meter reading${createdCount > 1 ? "s" : ""} captured`
         );
       }
@@ -894,6 +946,8 @@ const MeterReadings = () => {
   const paidAmount = filteredReadings
     .filter((item) => getMeterPaymentStatus(item) === "paid")
     .reduce((sum, item) => sum + Number(item?.amount || 0), 0);
+  const scheduledRows = filteredReadings.filter((item) => item.status === "scheduled");
+  const scheduledAmount = scheduledRows.reduce((sum, item) => sum + Number(item?.amount || 0), 0);
   const vacantCount = filteredReadings.filter((item) => getMeterPaymentStatus(item) === "vacant").length;
   const vacantAmount = filteredReadings
     .filter((item) => getMeterPaymentStatus(item) === "vacant")
@@ -928,8 +982,8 @@ const MeterReadings = () => {
   };
 
   const handleEdit = useCallback((reading) => {
-    if (reading.status !== "draft") {
-      toast.info("Only draft meter readings can be edited.");
+    if (reading.status !== "draft" && reading.status !== "scheduled") {
+      toast.info("Only draft or scheduled meter readings can be edited.");
       return;
     }
 
@@ -1008,12 +1062,19 @@ const MeterReadings = () => {
         const newId = created?._id || created?.reading?._id || created?.data?._id;
         if (newId) {
           try {
-            await billMeterReading(newId, { invoiceDate: payload.readingDate, dueDate: payload.readingDate });
+            const invoiceDate = billingInvoiceDate(payload);
+            const billResponse = await billMeterReading(newId, { invoiceDate, dueDate: invoiceDate });
+            toast.success(
+              billResponse?.scheduled
+                ? `Meter reading saved. ${billResponse?.message || "Scheduled to bill when its period starts."}`
+                : "Meter reading saved and invoiced."
+            );
           } catch {
             toast.warn("Reading saved but invoice generation failed — check utility billing setup.");
           }
+        } else {
+          toast.success("Meter reading saved.");
         }
-        toast.success("Meter reading saved and invoiced.");
       }
 
       await refreshReadings();
@@ -1089,21 +1150,41 @@ const MeterReadings = () => {
     }
   }, [canDeleteReading, confirm, editingId, refreshReadings, resetForm]);
 
-  const handleBillSingle = useCallback(async (reading) => {
+  // billNow: a scheduled reading billed before its period starts (needs meterReadings.billEarly).
+  const handleBillSingle = useCallback(async (reading, { billNow = false } = {}) => {
     if (!canProcessReading) return;
-    if (!await confirm({ title: "Generate Utility Invoice", message: "Convert this meter reading into a tenant utility invoice?", confirmText: "Generate Invoice" })) return;
+    const periodStart = periodStartDate(reading?.billingPeriod);
+    const futurePeriod = Boolean(periodStart && periodStart > new Date());
+    const ok = billNow
+      ? await confirm({
+          title: "Bill Now",
+          message: `Bill this reading now instead of waiting for ${fmtDate(scheduledBillDate(reading))}? The invoice is still dated the first day of its period.`,
+          confirmText: "Bill now",
+        })
+      : await confirm({
+          title: "Generate Utility Invoice",
+          message: futurePeriod
+            ? `This reading's period has not started yet. It will be scheduled and billed automatically on ${fmtDate(periodStart)}.`
+            : "Convert this meter reading into a tenant utility invoice?",
+          confirmText: futurePeriod ? "Schedule" : "Generate Invoice",
+        });
+    if (!ok) return;
 
     setRowActionKey(`bill-${reading._id}`);
     try {
+      const invoiceDate = billingInvoiceDate(reading);
       const response = await billMeterReading(reading._id, {
-        invoiceDate: reading.readingDate,
-        dueDate: reading.readingDate,
+        invoiceDate,
+        dueDate: invoiceDate,
+        ...(billNow ? { billNow: true } : {}),
       });
       toast.success(
         response?.message ||
-          `Meter reading billed${
-            response?.invoice?.invoiceNumber ? ` as ${response.invoice.invoiceNumber}` : ""
-          }.`
+          (response?.scheduled
+            ? `Scheduled: bills on ${fmtDate(scheduledBillDate(response?.data || reading))}`
+            : `Meter reading billed${
+                response?.invoice?.invoiceNumber ? ` as ${response.invoice.invoiceNumber}` : ""
+              }.`)
       );
       await refreshReadings();
       if (editingId === reading._id) {
@@ -1121,6 +1202,27 @@ const MeterReadings = () => {
       setRowActionKey("");
     }
   }, [canProcessReading, confirm, editingId, refreshReadings, resetForm]);
+
+  // Takes a scheduled reading off the schedule — it goes back to draft.
+  const handleUnschedule = useCallback(async (reading) => {
+    if (!canProcessReading) return;
+    if (!await confirm({ title: "Unschedule Reading", message: "Take this reading off the billing schedule? It goes back to draft and will not bill on its own.", confirmText: "Unschedule" })) return;
+
+    setRowActionKey(`unschedule-${reading._id}`);
+    try {
+      await unscheduleMeterReading(reading._id);
+      toast.success("Reading taken off the schedule.");
+      await refreshReadings();
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          error.response?.data?.error ||
+          "Failed to unschedule meter reading."
+      );
+    } finally {
+      setRowActionKey("");
+    }
+  }, [canProcessReading, confirm, refreshReadings]);
 
   // Reuses the same PDF endpoint/template as Rental Invoices — a billed meter reading
   // is a real TenantInvoice (category UTILITY_CHARGE) under the hood, so no separate
@@ -1179,7 +1281,8 @@ const MeterReadings = () => {
     setBulkBilling(true);
     try {
       const response = await billMeterReadingsBatch(selectedDraftRows.map((reading) => reading._id));
-      const successCount = response?.succeededCount ?? response?.succeeded?.length ?? 0;
+      const summary = summarizeBatchBill(response);
+      const successCount = summary.billedCount + summary.scheduledCount;
       const failedCount = response?.failedCount ?? response?.failed?.length ?? 0;
       const failedList = Array.isArray(response?.failed) ? response.failed : [];
       const failedReasons = failedList.slice(0, 4).map((f) => f.reason).filter(Boolean).join("; ");
@@ -1188,14 +1291,14 @@ const MeterReadings = () => {
       setSelectedReadingIds([]);
 
       if (successCount > 0 && failedCount === 0) {
-        toast.success(
-          `${successCount} meter reading${successCount > 1 ? "s" : ""} billed successfully.`
-        );
+        toast.success(batchBillText(summary));
       } else if (successCount > 0 && failedCount > 0) {
-        toast.warn(`${successCount} billed, ${failedCount} failed${failedReasons ? ` — ${failedReasons}` : ""}.`);
+        toast.warn(`${batchBillText(summary)} · ${failedCount} failed${failedReasons ? ` — ${failedReasons}` : ""}.`);
       } else {
         toast.error(`No selected meter readings were billed.${failedReasons ? ` ${failedReasons}` : ""}`);
       }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Failed to bill the selected meter readings.");
     } finally {
       setBulkBilling(false);
     }
@@ -1324,15 +1427,23 @@ const MeterReadings = () => {
       <td className="px-3 py-1 border-r border-gray-100 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
         {formatMoney(reading.amount)}
       </td>
-      <td className="px-3 py-1 border-r border-gray-100 text-center">
+      <td className="px-3 py-1 border-r border-gray-100 text-center whitespace-nowrap">
         {(() => {
           const ps = getMeterPaymentStatus(reading);
+          const billsOn = ps === "scheduled" ? fmtDate(scheduledBillDate(reading)) : "";
           return (
             <span
-              className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${PAYMENT_BADGE[ps]}`}
-              title={ps === "vacant" ? "No active tenant to bill yet — edit and save once a tenant moves in, or void it" : undefined}
+              className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold ${PAYMENT_BADGE[ps]}`}
+              title={
+                ps === "vacant"
+                  ? "No active tenant to bill yet — edit and save once a tenant moves in, or void it"
+                  : ps === "scheduled"
+                    ? `Bills automatically on ${billsOn}, the first day of its period`
+                    : undefined
+              }
             >
               {PAYMENT_LABEL[ps]}
+              {billsOn && <span className="font-normal"> · bills {billsOn}</span>}
               {reading.isMeterReset && <span className="ml-1 opacity-70">· Reset</span>}
             </span>
           );
@@ -1349,6 +1460,8 @@ const MeterReadings = () => {
     // Billable one at a time: draft, has a linked tenant (vacant readings have
     // no tenant to invoice — bill via bulk-select once one is attached instead).
     const canBillThis = reading.status === "draft" && Boolean(reading?.tenant);
+    const isScheduled = reading.status === "scheduled";
+    const unscheduleBusy = rowActionKey === `unschedule-${reading._id}`;
     return (
       <div className="flex justify-end gap-1">
         {!isVoid && (
@@ -1359,6 +1472,16 @@ const MeterReadings = () => {
         {canBillThis && (
           <button onClick={() => handleBillSingle(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Generate utility invoice" disabled={!canProcessReading || billBusy}>
             <FaFileInvoiceDollar size={12} />
+          </button>
+        )}
+        {isScheduled && canBillEarly && (
+          <button onClick={() => handleBillSingle(reading, { billNow: true })} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Bill now (don't wait for the period to start)" disabled={!canProcessReading || billBusy}>
+            <FaFileInvoiceDollar size={12} />
+          </button>
+        )}
+        {isScheduled && (
+          <button onClick={() => handleUnschedule(reading)} className="p-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Unschedule (back to draft)" disabled={!canProcessReading || unscheduleBusy}>
+            <FaCalendarTimes size={12} />
           </button>
         )}
         {reading.status === "billed" && reading?.billedInvoice && (
@@ -1381,7 +1504,7 @@ const MeterReadings = () => {
         </button>
       </div>
     );
-  }, [rowActionKey, canUpdateReading, canProcessReading, canDeleteReading, handleEdit, handleBillSingle, handlePrintInvoice, handleVoidSingle, handleDeleteSingle]);
+  }, [rowActionKey, canUpdateReading, canProcessReading, canBillEarly, canDeleteReading, handleEdit, handleBillSingle, handleUnschedule, handlePrintInvoice, handleVoidSingle, handleDeleteSingle]);
 
   return (
     <DashboardLayout lockContentScroll>
@@ -1926,6 +2049,7 @@ const MeterReadings = () => {
                     { value: "paid", label: "Paid" },
                     { value: "unpaid", label: "Unpaid" },
                     { value: "partial", label: "Partial" },
+                    { value: "scheduled", label: "Scheduled" },
                     { value: "vacant", label: "Vacant" },
                     { value: "voided", label: "Voided" },
                   ]}
@@ -1946,6 +2070,14 @@ const MeterReadings = () => {
                   disabled={selectedDeletableRows.length === 0 || bulkDeleting || !canDeleteReading}
                 >
                   Delete
+                </ListToolbar.Button>
+                <ListToolbar.Button
+                  icon={FaFileInvoiceDollar}
+                  onClick={handleBulkBill}
+                  disabled={selectedDraftCount === 0 || bulkBilling || !canProcessReading}
+                  title={selectedDraftCount === 0 ? "Select draft readings to bill" : `Bill ${selectedDraftCount} draft reading${selectedDraftCount !== 1 ? "s" : ""} (future periods are scheduled)`}
+                >
+                  {bulkBilling ? "Billing…" : "Bill"}
                 </ListToolbar.Button>
                 <ListToolbar.Button
                   icon={FaSms}
@@ -1972,7 +2104,7 @@ const MeterReadings = () => {
             <MilikTable
               columns={[
                 { label: 'Period', width: '8%' },
-                { label: 'Tenant', width: '13%' },
+                { label: 'Tenant', width: '10%' },
                 { label: 'Property', width: '11%' },
                 { label: 'Unit', width: '6%' },
                 { label: 'Utility', width: '9%' },
@@ -1981,7 +2113,7 @@ const MeterReadings = () => {
                 { label: 'Consumed', align: 'right', width: '7%' },
                 { label: 'Rate', align: 'right', width: '7%' },
                 { label: 'Amount', align: 'right', width: '9%' },
-                { label: 'Status', align: 'center', width: '8%' },
+                { label: 'Status', align: 'center', width: '11%' },
               ]}
               rows={currentPageReadings}
               loading={loading && readings.length === 0}
@@ -2002,6 +2134,7 @@ const MeterReadings = () => {
               stats={[
                 { label: "Unpaid", value: `KES ${unpaidAmount.toLocaleString()}`, tone: unpaidAmount > 0 ? "warn" : undefined },
                 { label: "Paid", value: `KES ${paidAmount.toLocaleString()}` },
+                scheduledRows.length > 0 && { label: `Scheduled (${scheduledRows.length})`, value: `KES ${scheduledAmount.toLocaleString()}`, title: "Readings that bill on the first day of their period" },
                 vacantCount > 0 && { label: `Vacant (${vacantCount})`, value: `KES ${vacantAmount.toLocaleString()}`, title: "Readings on vacant units" },
               ]}
               page={currentSafePage}

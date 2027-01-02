@@ -9,7 +9,8 @@ import {
 } from '../../../../components/milik';
 import { Dropdown, DropdownItem } from '../../../../components/ui/Dropdown';
 import { DateField } from '../../../../components/ui/DateField';
-import { apiError, cleanDecimal, fmtKES, fmtNumber, todayISO } from '../../../../utils/pmsFormat';
+import { apiError, cleanDecimal, fmtDate, fmtKES, fmtNumber, todayISO } from '../../../../utils/pmsFormat';
+import { meterInvoiceDate, periodNotStarted, periodStart } from '../../../../utils/meterBilling';
 import { milikAlert } from '../../../../components/milik/dialog';
 import { useTerms, lower, currentTerms } from '../../../../utils/terms';
 
@@ -153,7 +154,7 @@ export default function NewMeterReadingScreen() {
   }, [unit, utilityType]);
 
   const liveReadings = useMemo(
-    () => pastReadings.filter(r => r.status === 'draft' || r.status === 'billed'),
+    () => pastReadings.filter(r => r.status === 'draft' || r.status === 'scheduled' || r.status === 'billed'),
     [pastReadings],
   );
   const duplicate = useMemo(() => liveReadings.some(r => r.billingPeriod === billingPeriod), [liveReadings, billingPeriod]);
@@ -221,9 +222,12 @@ export default function NewMeterReadingScreen() {
 
       if (generateInvoice && savedId) {
         try {
-          const { data } = await api.post(`/meter-readings/${savedId}/bill`, { invoiceDate: readingDate, dueDate: readingDate });
+          const invoiceDate = meterInvoiceDate({ readingDate, billingPeriod });
+          const { data } = await api.post(`/meter-readings/${savedId}/bill`, { invoiceDate, dueDate: invoiceDate });
           const no = data?.invoice?.invoiceNumber;
-          milikAlert('Saved and billed', no ? `Reading saved. ${T.utility} ${lower(T.invoice)} ${no} created.` : 'Reading saved and invoiced.', [{ text: 'OK', onPress: () => router.back() }]);
+          if (data?.scheduled) {
+            milikAlert('Saved and scheduled', `Reading saved. ${data?.message || `Bills on ${fmtDate(periodStart(billingPeriod))}.`}`, [{ text: 'OK', onPress: () => router.back() }]);
+          } else milikAlert('Saved and billed', no ? `Reading saved. ${T.utility} ${lower(T.invoice)} ${no} created.` : 'Reading saved and invoiced.', [{ text: 'OK', onPress: () => router.back() }]);
         } catch (err) {
           milikAlert(
             'Reading saved, not billed',
@@ -239,9 +243,12 @@ export default function NewMeterReadingScreen() {
     };
 
     if (generateInvoice) {
+      const later = periodNotStarted(billingPeriod);
       milikAlert(
         'Save and bill',
-        `Save the reading and generate a ${fmtKES(estimatedAmount)} utility invoice for ${unit.tenantName ?? 'the tenant'}?`,
+        later
+          ? `Save the reading? The ${billingPeriod} period has not started yet, so the ${fmtKES(estimatedAmount)} utility invoice for ${unit.tenantName ?? 'the tenant'} is created automatically on ${fmtDate(periodStart(billingPeriod))}.`
+          : `Save the reading and generate a ${fmtKES(estimatedAmount)} utility invoice for ${unit.tenantName ?? 'the tenant'}?`,
         [{ text: 'Cancel', style: 'cancel' }, { text: 'Save & Bill', onPress: doSave }],
       );
     } else {

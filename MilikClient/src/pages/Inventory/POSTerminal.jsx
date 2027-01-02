@@ -15,7 +15,7 @@ import {
   FaBarcode, FaCheck, FaMinus, FaPlus, FaSearch,
   FaTimes, FaTrash, FaCashRegister, FaPrint, FaChevronDown, FaChevronUp,
   FaPause, FaPlay, FaArrowDown, FaArrowUp, FaListAlt, FaPowerOff, FaChartBar,
-  FaExpand, FaCompress, FaUndoAlt, FaSms, FaLock,
+  FaExpand, FaCompress, FaUndoAlt, FaSms, FaLock, FaMobileAlt,
 } from "react-icons/fa";
 import DashboardLayout from "../../components/Layout/DashboardLayout";
 import { inventoryApi, approvalNeeded, cashierPinExpired, closeCountProblem } from "../../services/inventoryApi";
@@ -23,6 +23,7 @@ import CashierLock from "../../components/pos/CashierLock";
 import useCashierPin from "../../components/pos/useCashierPin";
 import useManagerApproval from "../../components/pos/useManagerApproval";
 import CreditCustomerPicker from "../../components/pos/CreditCustomerPicker";
+import MpesaPromptModal from "../../components/pos/MpesaPromptModal";
 import { normalizePhone, CASH_DIFF_REASONS } from "../../components/pos/posPinUtils";
 import { fmtDateTime } from "../../utils/dates";
 import AppSelect from "../../components/common/AppSelect";
@@ -416,6 +417,7 @@ const POSTerminal = () => {
   const [customerPhone,   setCustomerPhone]   = useTabState("/pos/terminal:customerPhone", () => liveDraftRef.current?.customerPhone || "");
   const [customerPin,     setCustomerPin]     = useState(""); // customer's KRA PIN for eTIMS (optional)
   const [payments,        setPayments]        = useState(emptyPayment());
+  const [mpesaPromptLine, setMpesaPromptLine] = useState(null); // payment line the M-Pesa prompt window fills
   const [amountTendered,  setAmountTendered]  = useState("");
   const [notes,           setNotes]           = useTabState("/pos/terminal:notes", () => liveDraftRef.current?.notes || "");
   const [showCheckout,    setShowCheckout]    = useState(false);
@@ -826,6 +828,23 @@ const POSTerminal = () => {
   const addPaymentLine    = () => setPayments((p) => [...p, { method: "cash", amount: "" }]);
   const removePaymentLine = (idx) => setPayments((p) => p.filter((_, i) => i !== idx));
   const setPayLine        = (idx, field, value) => setPayments((p) => p.map((l, i) => i === idx ? { ...l, [field]: value } : l));
+  /* M-Pesa prompt paid: that line becomes the confirmed payment (the server reads the amount and code
+     from the request); whatever is still owed goes on a cash line (M-Pesa takes whole shillings). */
+  const mpesaPromptOn = Boolean(posSettings?.mpesaPromptEnabled);
+  const mpesaPaid = useCallback((r) => {
+    const idx = mpesaPromptLine;
+    setMpesaPromptLine(null);
+    if (idx == null || !r?._id) return;
+    const paid = round2(Number(r.paidAmount || r.amount || 0));
+    setPayments((lines) => {
+      const next = lines.map((l, i) => i === idx ? { method: "mpesa", amount: String(paid), ref: r.receiptNumber || "", stkRequest: String(r._id) } : l);
+      const owed = round2(grandTotal - next.reduce((s, l) => s + Number(l.amount || 0), 0));
+      return owed > 0 ? [...next, { method: "cash", amount: String(owed) }] : next;
+    });
+    setAmountTendered("");
+  }, [mpesaPromptLine, grandTotal]);
+  const mpesaRemaining = mpesaPromptLine == null ? 0
+    : Math.max(0, round2(grandTotal - payments.reduce((s, l, i) => s + (i === mpesaPromptLine ? 0 : Number(l.amount || 0)), 0)));
 
   /* Session operations */
   const handleOpenSession = async () => {
@@ -949,7 +968,7 @@ const POSTerminal = () => {
       return;
     }
     const methodOf = (code) => availableMethods.find((m) => m.code === code);
-    const missingRef = payments.find((p) => methodOf(p.method)?.requireRef && !String(p.ref || "").trim());
+    const missingRef = payments.find((p) => !p.stkRequest && methodOf(p.method)?.requireRef && !String(p.ref || "").trim());
     if (missingRef) {
       toast.error(`Enter the ${methodOf(missingRef.method)?.refLabel || "reference"} for ${methodOf(missingRef.method)?.name || missingRef.method}`);
       return;
@@ -966,7 +985,9 @@ const POSTerminal = () => {
     try {
       // Cash handed over beyond the payment lines is change: add it to the cash line so the server
       // works out the change and keeps only the money actually taken.
-      const outPayments = payments.map((p) => ({ method: p.method, amount: Number(p.amount || 0), ...(p.ref ? { ref: String(p.ref).trim() } : {}) }));
+      const outPayments = payments.map((p) => (p.stkRequest
+        ? { method: "mpesa", amount: Number(p.amount || 0), stkRequest: p.stkRequest }
+        : { method: p.method, amount: Number(p.amount || 0), ...(p.ref ? { ref: String(p.ref).trim() } : {}) }));
       const extraCash = round2(Number(amountTendered || 0) - payTotal);
       const cashIdx = outPayments.map((p) => p.method).lastIndexOf("cash");
       if (extraCash > 0 && cashIdx >= 0) outPayments[cashIdx].amount = round2(outPayments[cashIdx].amount + extraCash);
@@ -1801,10 +1822,23 @@ const POSTerminal = () => {
                   <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Payment</label>
                   <button type="button" onClick={addPaymentLine} className="text-[10px] font-bold text-[#0B3B2E] hover:underline">+ Add Method</button>
                 </div>
-                {payments.map((p, idx) => (
+                {payments.map((p, idx) => p.stkRequest ? (
+                  <div key={idx} className="mb-1.5 flex h-7 items-center gap-2 border border-emerald-300 bg-emerald-50 px-2.5 text-xs">
+                    <FaCheck className="shrink-0 text-emerald-600" />
+                    <span className="min-w-0 flex-1 truncate font-bold text-emerald-800">M-Pesa paid{p.ref ? ` · ${p.ref}` : " · confirmed"}</span>
+                    <span className="shrink-0 font-extrabold tabular-nums text-emerald-800">{kes(p.amount)}</span>
+                    <button onClick={() => removePaymentLine(idx)} title="Take off this sale (the payment stays under Already paid)"><FaTimes className="text-red-400 text-xs" /></button>
+                  </div>
+                ) : (
                   <div key={idx} className="mb-1.5 flex items-center gap-2">
                     <AppSelect value={p.method} onChange={(v) => setPayLine(idx, "method", v ?? "")} options={availableMethods.map((m) => ({ value: m.code, label: m.name }))} size="sm" />
                     <CurrencyInput className="flex-1" value={p.amount} onChange={(e) => setPayLine(idx, "amount", e.target.value)} />
+                    {mpesaPromptOn && p.method === "mpesa" && (
+                      <button type="button" onClick={() => setMpesaPromptLine(idx)} title="Send an M-Pesa PIN prompt to the customer's phone"
+                        className="flex h-7 shrink-0 items-center gap-1 border border-[#0B3B2E] px-2 text-[11px] font-bold text-[#0B3B2E] hover:bg-emerald-50">
+                        <FaMobileAlt /> Prompt
+                      </button>
+                    )}
                     {availableMethods.find((m) => m.code === p.method)?.requireRef && (
                       <input type="text" value={p.ref || ""} onChange={(e) => setPayLine(idx, "ref", e.target.value.toUpperCase())}
                         className="w-28 border border-slate-200 px-2 py-1.5 text-xs uppercase outline-none focus:border-[#0B3B2E]"
@@ -1877,6 +1911,17 @@ const POSTerminal = () => {
           </div>
         </div>
       )}
+      <MpesaPromptModal
+        open={mpesaPromptLine != null}
+        onClose={() => setMpesaPromptLine(null)}
+        onPaid={mpesaPaid}
+        session={session?._id}
+        location={selectedLocation}
+        defaultPhone={customerPhone}
+        defaultAmount={mpesaRemaining}
+        cashierToken={pin.cashierToken || undefined}
+        usedIds={payments.filter((p) => p.stkRequest).map((p) => p.stkRequest)}
+      />
     </PosShell>
   );
 };

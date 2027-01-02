@@ -17,14 +17,19 @@ import { usePmsList, useReloadOnFocus } from '../../../../hooks/usePmsList';
 import { apiError, fmtDate, fmtKES, fmtMoney, fmtNumber } from '../../../../utils/pmsFormat';
 import { milikAlert } from '../../../../components/milik/dialog';
 import { useTerms, lower, currentTerms } from '../../../../utils/terms';
+import { hasCompanyPermission } from '../../../../utils/permissions';
+import { meterInvoiceDate, periodNotStarted, periodStart, scheduledBillDate } from '../../../../utils/meterBilling';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../../../redux/store';
 
 // Field names follow the MeterReading model: unitsConsumed / rate (not consumption / ratePerUnit).
 type MeterReading = {
   _id:             string;
   utilityType:     string;
   billingPeriod:   string;
-  status:          string;   // draft | billed | void
+  status:          string;   // draft | scheduled | billed | void
   readingDate:     string;
+  scheduledFor?:   string;   // scheduled: the day it bills (its period start)
   previousReading: number;
   currentReading:  number;
   unitsConsumed:   number;
@@ -39,6 +44,7 @@ type MeterReading = {
 
 const STATUS_TONE: Record<string, Tone> = {
   draft:  'warning',
+  scheduled: 'info',
   billed: 'success',
   void:   'neutral',
 };
@@ -49,7 +55,7 @@ const UTILITY_ICONS: Record<string, string> = {
   gas:         'flame-outline',
 };
 
-const FILTER_TABS = ['all', 'draft', 'billed', 'void'] as const;
+const FILTER_TABS = ['all', 'draft', 'scheduled', 'billed', 'void'] as const;
 type FilterTab = typeof FILTER_TABS[number];
 
 const UTILITY_TABS = ['all', 'water', 'electricity', 'gas'] as const;
@@ -65,6 +71,9 @@ export default function MetersScreen() {
   const [filter,    setFilter]    = useState<FilterTab>('draft');
   const [utility,   setUtility]   = useState<UtilityTab>('all');
   const [busyId,    setBusyId]    = useState<string | null>(null);
+  const { user, company } = useSelector((st: RootState) => st.auth);
+  // Bill a scheduled reading before its period starts.
+  const canBillEarly = hasCompanyPermission(user, company, 'meterReadings', 'billEarly', 'propertyManagement');
 
   const [properties, setProperties] = useState<{ key: string; label: string }[]>([]);
   const [propId,     setPropId]     = useState('');
@@ -91,24 +100,38 @@ export default function MetersScreen() {
   });
   useReloadOnFocus(list.reload);
 
-  const handleBill = useCallback((item: MeterReading) => {
+  // billNow: a scheduled reading billed before its period starts (needs meterReadings.billEarly).
+  const handleBill = useCallback((item: MeterReading, billNow = false) => {
+    const willSchedule = !billNow && periodNotStarted(item.billingPeriod);
+    const who = item.tenant?.name ?? "the unit's active tenant";
+    const [title, message, action] = billNow
+      ? ['Bill now', `Bill ${fmtKES(item.amount)} to ${who} now instead of waiting for ${fmtDate(scheduledBillDate(item))}?\n\nThe invoice is still dated the first day of its period.`, 'Bill now']
+      : willSchedule
+        ? ['Schedule bill', `The ${item.billingPeriod} period has not started yet. This reading will bill ${fmtKES(item.amount)} to ${who} automatically on ${fmtDate(periodStart(item.billingPeriod))}.`, 'Schedule']
+        : ['Generate utility invoice', `Bill ${fmtKES(item.amount)} to ${who} for ${item.utilityType} · ${item.billingPeriod}?\n\nThis posts a utility invoice to the tenant's account.`, 'Generate'];
     milikAlert(
-      'Generate utility invoice',
-      `Bill ${fmtKES(item.amount)} to ${item.tenant?.name ?? "the unit's active tenant"} for ${item.utilityType} · ${item.billingPeriod}?\n\nThis posts a utility invoice to the tenant's account.`,
+      title,
+      message,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Generate',
+          text: action,
           onPress: async () => {
             setBusyId(item._id);
             try {
-              // Same payload as the web: invoice and due date follow the reading date.
+              // Same payload as the web: the reading date if it is inside the period, else the period start.
+              const invoiceDate = meterInvoiceDate(item);
               const { data } = await api.post(`/meter-readings/${item._id}/bill`, {
-                invoiceDate: item.readingDate,
-                dueDate:     item.readingDate,
+                invoiceDate,
+                dueDate: invoiceDate,
+                ...(billNow ? { billNow: true } : {}),
               });
               const no = data?.invoice?.invoiceNumber;
-              milikAlert('Invoice generated', no ? `${currentTerms().utility} ${lower(currentTerms().invoice)} ${no} created.` : `${currentTerms().utility} ${lower(currentTerms().invoice)} created.`);
+              if (data?.scheduled) {
+                milikAlert('Scheduled', data?.message || `Bills on ${fmtDate(scheduledBillDate(data?.data ?? item))}.`);
+              } else {
+                milikAlert('Invoice generated', no ? `${currentTerms().utility} ${lower(currentTerms().invoice)} ${no} created.` : `${currentTerms().utility} ${lower(currentTerms().invoice)} created.`);
+              }
               list.reload();
             } catch (err) {
               milikAlert('Not done', apiError(err, 'Failed to generate invoice.'));
@@ -118,6 +141,24 @@ export default function MetersScreen() {
         },
       ],
     );
+  }, [list]);
+
+  const handleUnschedule = useCallback((item: MeterReading) => {
+    milikAlert('Unschedule', 'Take this reading off the billing schedule? It goes back to draft and will not bill on its own.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Unschedule',
+        onPress: async () => {
+          setBusyId(item._id);
+          try {
+            await api.post(`/meter-readings/${item._id}/unschedule`);
+            list.reload();
+          } catch (err) {
+            milikAlert('Not done', apiError(err, 'Failed to unschedule reading.'));
+          } finally { setBusyId(null); }
+        },
+      },
+    ]);
   }, [list]);
 
   const handleVoid = useCallback((item: MeterReading) => {
@@ -161,6 +202,10 @@ export default function MetersScreen() {
     const propName = item.property?.propertyName ?? '';
     const busy     = busyId === item._id;
     const draft    = item.status === 'draft';
+    const scheduled = item.status === 'scheduled';
+    const statusLabel = scheduled
+      ? `Scheduled · bills ${fmtDate(scheduledBillDate(item))}`
+      : cap(item.status ?? '');
 
     return (
       <View style={styles.item}>
@@ -179,7 +224,7 @@ export default function MetersScreen() {
           </View>
           <View style={styles.rowRight}>
             <Text style={styles.amount}>{fmtKES(item.amount)}</Text>
-            <StatusPill size="sm" label={cap(item.status ?? '')} tone={STATUS_TONE[item.status] ?? 'warning'} />
+            <StatusPill size="sm" label={statusLabel} tone={STATUS_TONE[item.status] ?? 'warning'} />
           </View>
         </View>
 
@@ -206,7 +251,7 @@ export default function MetersScreen() {
             <ActivityIndicator size="small" color={theme.color.primary} />
           ) : (
             <View style={styles.footerBtns}>
-              {draft || item.status === 'void' ? (
+              {draft || scheduled || item.status === 'void' ? (
                 <IconButton icon="trash-outline" label="Delete reading" tone="danger" onPress={() => { if (!busyId) handleDelete(item); }} />
               ) : null}
               {draft ? (
@@ -214,6 +259,12 @@ export default function MetersScreen() {
               ) : null}
               {draft ? (
                 <Button title="Generate bill" icon="receipt-outline" compact disabled={!!busyId} onPress={() => handleBill(item)} />
+              ) : null}
+              {scheduled ? (
+                <Button title="Unschedule" variant="outline" compact disabled={!!busyId} onPress={() => handleUnschedule(item)} />
+              ) : null}
+              {scheduled && canBillEarly ? (
+                <Button title="Bill now" icon="receipt-outline" compact disabled={!!busyId} onPress={() => handleBill(item, true)} />
               ) : null}
             </View>
           )}

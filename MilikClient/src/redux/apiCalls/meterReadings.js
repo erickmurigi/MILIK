@@ -46,13 +46,20 @@ export const billMeterReading = async (id, payload = {}) => {
   return res.data;
 };
 
+// A scheduled reading goes back to draft.
+export const unscheduleMeterReading = async (id) => {
+  const res = await adminRequests.post(`/meter-readings/${id}/unschedule`);
+  return res.data;
+};
+
 export const createMeterReadingsBatch = async (payload) => {
   const res = await adminRequests.post("/meter-readings/batch", payload);
   return res.data;
 };
 
-export const billMeterReadingsBatch = async (readingIds) => {
-  const res = await adminRequests.post("/meter-readings/batch-bill", { readingIds });
+// billNow: bill readings whose period has not started yet right away instead of scheduling them.
+export const billMeterReadingsBatch = async (readingIds, { billNow = false } = {}) => {
+  const res = await adminRequests.post("/meter-readings/batch-bill", billNow ? { readingIds, billNow: true } : { readingIds });
   return res.data;
 };
 

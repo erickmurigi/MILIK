@@ -1648,6 +1648,8 @@ export const sanitizePaymentIntegrationForClient = (paymentIntegration = {}) => 
       enabled: Boolean(config.enabled),
       isActive: status.code === 'active',
       shortCode: normalizeText(config.shortCode),
+      kind: config.kind === 'buygoods' ? 'buygoods' : 'paybill',
+      tillNumber: config.kind === 'buygoods' ? normalizeText(config.tillNumber) : '',
       defaultCashbookAccountId: config.defaultCashbookAccountId ? String(config.defaultCashbookAccountId) : '',
       defaultCashbookAccountName: normalizeText(config.defaultCashbookAccountName),
       unmatchedPaymentMode:

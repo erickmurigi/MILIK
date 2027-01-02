@@ -230,6 +230,7 @@ export const ACCESS_SECTIONS = [
       { resource: 'inspections',       action: 'delete',  label: 'Delete inspections',               moduleKey: 'propertyManagement' },
       { resource: 'meterReadings',     action: 'view',    label: 'View meter readings',              moduleKey: 'propertyManagement' },
       { resource: 'meterReadings',     action: 'create',  label: 'Create, edit, bill or delete meter readings', moduleKey: 'propertyManagement' },
+      { resource: 'meterReadings',     action: 'billEarly', label: 'Bill a meter reading before its period starts', moduleKey: 'propertyManagement' },
       { resource: 'utilities',         action: 'view',    label: 'View utilities',                   moduleKey: 'propertyManagement' },
       { resource: 'utilities',         action: 'create',  label: 'Create utilities',                 moduleKey: 'propertyManagement' },
       { resource: 'utilities',         action: 'update',  label: 'Edit utilities',                   moduleKey: 'propertyManagement' },
